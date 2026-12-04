@@ -1,0 +1,28 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.aps
+
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio Code
+.vscode/
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+
+# Build logs
+*.log
+
+# Local backup/archive files
+*.rar
+*.zip
+
+# Ephemeral Unreal source and extracted licensed engine definitions
+/epic-unreal-source/
+/Src/Generated/Unreal/
