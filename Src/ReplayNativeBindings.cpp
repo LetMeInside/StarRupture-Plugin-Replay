@@ -1,10 +1,12 @@
 /**
- * Resolves native finished-spawner state and runs a fail-closed ordinary-spawner proof.
- * Resident actor inspection follows only the authoritative world's loaded-level arrays.
+ * Resolves native finished-spawner state and runs fail-closed ordinary and finale proofs.
+ * Resident actor inspection follows only the authoritative world's relevant loaded levels.
  */
 #include "ReplayNativeBindings.h"
 #include "ReplayFacilityBounds.h"
+#include "ReplayFinaleSpawnerCatalog.h"
 #include "ReplaySpawnerCatalog.h"
+#include "Config/Config.h"
 
 #include "plugin_helpers.h"
 
@@ -23,6 +25,7 @@
 #include "Chimera_structs.hpp"
 #include "CoreUObject_classes.hpp"
 #include "Engine_classes.hpp"
+#include "LevelSequence_classes.hpp"
 #include "MassEntity_classes.hpp"
 #include "MassAIPrototypeEnemyRuntime_classes.hpp"
 #include "MassAIPrototypeEnemyRuntime_structs.hpp"
@@ -89,9 +92,17 @@ bool ReplayNativeBindings::_saveLoadRearmPending = false;
 bool ReplayNativeBindings::_resetBatchAttempted = false;
 bool ReplayNativeBindings::_resetBatchApplied = false;
 bool ReplayNativeBindings::_runtimeEvaluationQueued = false;
+bool ReplayNativeBindings::_finaleReplayAttempted = false;
+bool ReplayNativeBindings::_finaleReplayPrepared = false;
+bool ReplayNativeBindings::_finaleActorEvaluationQueued = false;
+std::uint8_t ReplayNativeBindings::_finaleChildTimelineMask = 0;
+int32_t ReplayNativeBindings::_finaleRadiationBefore = -1;
 SDK::UWorld* ReplayNativeBindings::_pendingRearmWorld = nullptr;
 SDK::UWorld* ReplayNativeBindings::_eligibleWorld = nullptr;
 SDK::UWorld* ReplayNativeBindings::_resetBatchWorld = nullptr;
+SDK::UWorld* ReplayNativeBindings::_finaleReplayWorld = nullptr;
+SDK::ULevel* ReplayNativeBindings::_finaleReplayLevel = nullptr;
+std::uint8_t ReplayNativeBindings::_finaleActorBeginPlayMask = 0;
 std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::_observedSpawnerGuids{};
 std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::_resetSpawnerGuids{};
 
@@ -360,12 +371,26 @@ void ReplayNativeBindings::MarkSaveLoadRearmPending()
         return;
     }
 
+    if (_finaleReplayAttempted && _finaleReplayWorld == currentWorld)
+    {
+        LOG_INFO("Replay: FE finale replay already attempted for this loaded world");
+        return;
+    }
+
     _eligibleWorld = nullptr;
     _observedSpawnerGuids.clear();
     _resetBatchAttempted = false;
     _resetBatchApplied = false;
     _resetBatchWorld = nullptr;
     _resetSpawnerGuids.clear();
+    _finaleReplayAttempted = false;
+    _finaleReplayPrepared = false;
+    _finaleActorEvaluationQueued = false;
+    _finaleReplayLevel = nullptr;
+    _finaleActorBeginPlayMask = 0;
+    _finaleChildTimelineMask = 0;
+    _finaleRadiationBefore = -1;
+    _finaleReplayWorld = nullptr;
     _pendingRearmWorld = currentWorld;
     _saveLoadRearmPending = _pendingRearmWorld != nullptr;
     if (_saveLoadRearmPending)
@@ -431,7 +456,816 @@ void ReplayNativeBindings::EvaluatePendingSaveLoad()
         return;
     }
 
+    if (!IsCompletedSaveEligible(requestedWorld))
+    {
+        return;
+    }
+
     ResetOrdinarySpawnerBatch(requestedWorld);
+    PrepareFinaleReplayForWorld(requestedWorld);
+#endif
+}
+
+/** Receives a prepared actor request after the native engine tick returns. */
+void ReplayNativeBindings::RunPendingFinaleActorInitialization(void* context)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    SDK::ULevel* level = static_cast<SDK::ULevel*>(context);
+    SDK::UWorld* world = _finaleReplayWorld;
+    _finaleActorEvaluationQueued = false;
+    if (!_finaleReplayPrepared || world == nullptr || level == nullptr
+        || level != _finaleReplayLevel || world != CurrentWorld()
+        || _self == nullptr || _self->hooks == nullptr
+        || _self->hooks->Engine == nullptr || _self->hooks->Engine->IsGameThread == nullptr
+        || !_self->hooks->Engine->IsGameThread())
+    {
+        LOG_WARN("Replay: finale resident rearm deferred; prepared world or post-tick thread changed");
+        return;
+    }
+
+    if (!IsLevelResidentInWorld(world, level))
+    {
+        _finaleReplayLevel = nullptr;
+        _finaleActorBeginPlayMask = 0;
+        LOG_INFO("Replay: finale resident rearm deferred; callback-supplied cell level streamed out before post-tick continuation");
+        return;
+    }
+
+    ApplyPreparedFinaleToResidentActors(world, level);
+#else
+    (void)context;
+#endif
+}
+
+/** Prepares only the existing station record after the full unloaded-case gate passes. */
+bool ReplayNativeBindings::PrepareFinaleReplayForWorld(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    _finaleReplayAttempted = true;
+    _finaleReplayWorld = world;
+    _finaleReplayLevel = nullptr;
+    _finaleActorBeginPlayMask = 0;
+    if (world == nullptr || world != CurrentWorld())
+    {
+        LOG_WARN("Replay: finale reset denied; authoritative world is unavailable");
+        return false;
+    }
+
+    SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
+    int32_t radiation = -1;
+    if (!InspectFinaleReplayOwnerState(world, &record, &radiation))
+    {
+        LOG_WARN("Replay: finale reset denied; standalone authority, Active completion, outside player, or completed station record is unverified");
+        return false;
+    }
+
+    std::size_t residentActors = 0;
+    if (!InspectFinaleCellResidency(world, &residentActors) || residentActors != 0)
+    {
+        LOG_WARN("Replay: finale reset denied; authored station, child, or finale spawner actors are resident or their levels are unreadable count=%llu",
+            static_cast<unsigned long long>(residentActors));
+        return false;
+    }
+
+    if (!ConfirmNoFinaleSpawnerWork(world))
+    {
+        LOG_WARN("Replay: finale reset denied; native timeline-owned spawner state is not clean");
+        return false;
+    }
+
+    return ApplyFinaleReplayPreparation(world, record, radiation);
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Holds station interaction closed until its resident timeline set is ready. */
+bool ReplayNativeBindings::ApplyFinaleReplayPreparation(SDK::UWorld* world,
+    SDK::FMegamachineTimelineDeviceSaveData* record, int32_t radiation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || record == nullptr || radiation < 0)
+    {
+        return false;
+    }
+
+    record->State = SDK::ECrMegamachineDeviceState::Running;
+    record->CurrentTime = 0.0f;
+    _finaleRadiationBefore = radiation;
+    _finaleReplayPrepared = true;
+    _finaleChildTimelineMask = 0;
+    LOG_INFO("Replay: finale save-load preparation passed; station record held Running at time 0, activation and contamination retained, global Active=yes radiation=%d; awaiting natural station and three child BeginPlay callbacks",
+        radiation);
+    if (!VerifyPreparedFinaleState(world, radiation))
+    {
+        _finaleReplayPrepared = false;
+        LOG_WARN("Replay: finale reset denied after preparation; authoritative state verification failed");
+        return false;
+    }
+
+    return true;
+#else
+    (void)world;
+    (void)record;
+    (void)radiation;
+    return false;
+#endif
+}
+
+/** Validates the known completed station record and untouched global progression. */
+bool ReplayNativeBindings::InspectFinaleReplayOwnerState(SDK::UWorld* world,
+    SDK::FMegamachineTimelineDeviceSaveData** record, int32_t* radiation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || record == nullptr || radiation == nullptr)
+    {
+        return false;
+    }
+
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    bool globalActive = false;
+    const bool recordKnown = ReadStationRecord(gameState, record);
+    const bool completionKnown = IsForgottenEngineActive(gameState, &globalActive);
+    const auto occupancy = ReadLocalPlayerOccupancy(world);
+    *radiation = gameState != nullptr && gameState->MapMenuDataReplicationHelper != nullptr
+        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+    const bool eligible = world->NetDriver == nullptr && gameState != nullptr
+        && gameState->Role == SDK::ENetRole::ROLE_Authority && completionKnown && globalActive
+        && occupancy == OccupancyResult::Outside && recordKnown && *record != nullptr
+        && (*record)->bWasActivated
+        && (*record)->State == SDK::ECrMegamachineDeviceState::ReadyToStart
+        && (*record)->CurrentTime > 0.0f && *radiation >= 0;
+    if (!eligible)
+    {
+        const char* occupancyName = occupancy == OccupancyResult::Outside ? "outside"
+            : occupancy == OccupancyResult::Inside ? "inside" : "unknown";
+        LOG_WARN("Replay: finale owner preflight standalone=%s authority=%s Active=%s occupancy=%s station-record=%s activated=%s state=%d time=%.3f radiation=%d",
+            world->NetDriver == nullptr ? "yes" : "no",
+            gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority ? "yes" : "no",
+            completionKnown && globalActive ? "yes" : "no", occupancyName,
+            recordKnown ? "present" : "missing",
+            *record != nullptr && (*record)->bWasActivated ? "yes" : "no",
+            *record != nullptr ? static_cast<int32_t>((*record)->State) : -1,
+            *record != nullptr ? (*record)->CurrentTime : -1.0f, *radiation);
+    }
+
+    return eligible;
+#else
+    (void)world;
+    (void)record;
+    (void)radiation;
+    return false;
+#endif
+}
+
+/** Requires the verified finale GUIDs to have no saved finish, live entity, or request. */
+bool ReplayNativeBindings::ConfirmNoFinaleSpawnerWork(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || g_getMassEnemySpawnSubsystem == nullptr)
+    {
+        LOG_WARN("Replay: finale native preflight unavailable; authoritative spawn subsystem binding or world is missing");
+        return false;
+    }
+
+    std::vector<std::array<std::uint32_t, 4>> finaleGuids(
+        ReplayFinaleSpawnerCatalog::GuidWords().begin(), ReplayFinaleSpawnerCatalog::GuidWords().end());
+    SDK::UMassEnemySpawnSubsystem* spawnSubsystem = g_getMassEnemySpawnSubsystem(world);
+    void* finishedGuids = nullptr;
+    if (spawnSubsystem == nullptr || !ReadFinishedSpawnerGuids(spawnSubsystem, &finishedGuids))
+    {
+        LOG_WARN("Replay: finale native preflight unavailable; live finished-spawner set could not be read");
+        return false;
+    }
+
+    const std::size_t finishedMatches = CountGuidSnapshot(finishedGuids, finaleGuids);
+    std::size_t validEntities = 0;
+    std::size_t invalidHandles = 0;
+    if (!InspectRegisteredSpawnerEntities(world, finaleGuids, &validEntities, &invalidHandles))
+    {
+        LOG_WARN("Replay: finale native preflight unavailable; handler map or Mass entity manager could not be inspected");
+        return false;
+    }
+
+    std::size_t pendingRequests = 0;
+    if (!InspectPendingSpawnRequests(world, finaleGuids, &pendingRequests))
+    {
+        LOG_WARN("Replay: finale native preflight unavailable; pending spawn request collection could not be inspected");
+        return false;
+    }
+
+    LOG_INFO("Replay: timeline-owned finale admission GUIDs=%llu finished=%llu Mass-registrations-valid/invalid=%llu/%llu pending-requests=%llu",
+        static_cast<unsigned long long>(finaleGuids.size()),
+        static_cast<unsigned long long>(finishedMatches),
+        static_cast<unsigned long long>(validEntities),
+        static_cast<unsigned long long>(invalidHandles),
+        static_cast<unsigned long long>(pendingRequests));
+    return finishedMatches == 0 && validEntities == 0 && invalidHandles == 0
+        && pendingRequests == 0;
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Counts resident finale actors from the direct, SDK-validated ULevel::Actors array. */
+bool ReplayNativeBindings::InspectFinaleCellResidency(SDK::UWorld* world,
+    std::size_t* residentFinaleActors)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || residentFinaleActors == nullptr)
+    {
+        return false;
+    }
+
+    *residentFinaleActors = 0;
+    for (SDK::ULevel* level : world->Levels)
+    {
+        std::string packageName;
+        if (!GetLevelCellPackageName(level, &packageName))
+        {
+            return false;
+        }
+
+        if (!ReplayFinaleSpawnerCatalog::IsRelevantCell(packageName.c_str()))
+        {
+            continue;
+        }
+
+        if (!CountResidentFinaleActors(&level->Actors, residentFinaleActors))
+        {
+            return false;
+        }
+    }
+
+    return true;
+#else
+    (void)world;
+    (void)residentFinaleActors;
+    return false;
+#endif
+}
+
+/** Reads the outermost package identity through the supplied level's direct outer chain. */
+bool ReplayNativeBindings::GetLevelCellPackageName(SDK::ULevel* level,
+    std::string* packageName)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (level == nullptr || packageName == nullptr)
+    {
+        return false;
+    }
+
+    SDK::UObject* outermost = level;
+    while (outermost->Outer != nullptr)
+    {
+        outermost = outermost->Outer;
+    }
+
+    *packageName = outermost->Name.ToString();
+    return !packageName->empty();
+#else
+    (void)level;
+    (void)packageName;
+    return false;
+#endif
+}
+
+/** Validates a borrowed level pointer by membership before dereferencing it. */
+bool ReplayNativeBindings::IsLevelResidentInWorld(SDK::UWorld* world,
+    SDK::ULevel* level)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || level == nullptr)
+    {
+        return false;
+    }
+
+    for (SDK::ULevel* loadedLevel : world->Levels)
+    {
+        if (loadedLevel == level)
+        {
+            return level->OwningWorld == world;
+        }
+    }
+
+    return false;
+#else
+    (void)world;
+    (void)level;
+    return false;
+#endif
+}
+
+/** Counts only the exact station, three child sequences, and 42 finale spawner GUIDs. */
+bool ReplayNativeBindings::CountResidentFinaleActors(const UC::TArray<SDK::AActor*>* actors,
+    std::size_t* residentFinaleActors)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actors == nullptr || residentFinaleActors == nullptr)
+    {
+        return false;
+    }
+
+    for (int32_t index = 0; index < actors->Num(); ++index)
+    {
+        SDK::AActor* actor = actors->operator[](index);
+        if (actor == nullptr || actor->Class == nullptr)
+        {
+            continue;
+        }
+
+        const std::string className = actor->Class->GetName();
+        if (className == "BP_EngineControlStation_Sequencer_C")
+        {
+            ++*residentFinaleActors;
+        }
+        else if (GetFinaleChildTimelineIndex(actor) >= 0)
+        {
+            ++*residentFinaleActors;
+        }
+        else if (IsActorClass(actor, "CrAISpawner"))
+        {
+            SDK::FGuid guid{};
+            if (!ReadSpawnerGuid(static_cast<SDK::ACrAISpawner*>(actor), &guid))
+            {
+                return false;
+            }
+
+            if (IsFinaleSpawnerGuid(guid))
+            {
+                ++*residentFinaleActors;
+            }
+        }
+    }
+
+    return true;
+#else
+    (void)actors;
+    (void)residentFinaleActors;
+    return false;
+#endif
+}
+
+/** Compares a native GUID to the verified finale-only admission manifest. */
+bool ReplayNativeBindings::IsFinaleSpawnerGuid(const SDK::FGuid& spawnerGuid)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    const std::array<std::uint32_t, 4> words{
+        static_cast<std::uint32_t>(spawnerGuid.A), static_cast<std::uint32_t>(spawnerGuid.B),
+        static_cast<std::uint32_t>(spawnerGuid.C), static_cast<std::uint32_t>(spawnerGuid.D)};
+    const auto& finaleGuids = ReplayFinaleSpawnerCatalog::GuidWords();
+    return std::find(finaleGuids.begin(), finaleGuids.end(), words) != finaleGuids.end();
+#else
+    (void)spawnerGuid;
+    return false;
+#endif
+}
+
+/** Collects one exact station and one placed child actor for each authored wave. */
+bool ReplayNativeBindings::CollectResidentFinaleActors(SDK::UWorld* world,
+    SDK::ULevel* level,
+    SDK::ACrMegamachineMainEngine** station,
+    std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || level == nullptr || station == nullptr || childTimelines == nullptr)
+    {
+        return false;
+    }
+
+    *station = nullptr;
+    childTimelines->fill(nullptr);
+    if (!IsLevelResidentInWorld(world, level))
+    {
+        return false;
+    }
+
+    std::string packageName;
+    if (!GetLevelCellPackageName(level, &packageName)
+        || packageName != "3805HNIVPJ4QZD0DISUJO4TOI"
+        || !InspectOneFinaleCellLevel(level, station, childTimelines))
+    {
+        return false;
+    }
+
+    if (*station == nullptr
+        || std::find(childTimelines->begin(), childTimelines->end(), nullptr) != childTimelines->end())
+    {
+        LOG_INFO("Replay: finale resident set incomplete; station=%s waves=%s%s%s",
+            *station != nullptr ? "present" : "missing",
+            (*childTimelines)[0] != nullptr ? "1" : "-",
+            (*childTimelines)[1] != nullptr ? "2" : "-",
+            (*childTimelines)[2] != nullptr ? "3" : "-");
+        return false;
+    }
+
+    return true;
+#else
+    (void)world;
+    (void)level;
+    (void)station;
+    (void)childTimelines;
+    return false;
+#endif
+}
+
+/** Reads the direct SDK actor array from the supplied, already-resident finale level. */
+bool ReplayNativeBindings::InspectOneFinaleCellLevel(SDK::ULevel* level,
+    SDK::ACrMegamachineMainEngine** station,
+    std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (level == nullptr)
+    {
+        return false;
+    }
+
+    return CollectOneFinaleCellActors(&level->Actors, station, childTimelines);
+#else
+    (void)level;
+    (void)station;
+    (void)childTimelines;
+    return false;
+#endif
+}
+
+/** Adds exact resident station and child actors while rejecting duplicates. */
+bool ReplayNativeBindings::CollectOneFinaleCellActors(const UC::TArray<SDK::AActor*>* actors,
+    SDK::ACrMegamachineMainEngine** station,
+    std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actors == nullptr || station == nullptr || childTimelines == nullptr)
+    {
+        return false;
+    }
+
+    for (int32_t index = 0; index < actors->Num(); ++index)
+    {
+        SDK::AActor* actor = actors->operator[](index);
+        if (!CollectFinaleActor(actor, station, childTimelines))
+        {
+            return false;
+        }
+    }
+
+    return true;
+#else
+    (void)actors;
+    (void)station;
+    (void)childTimelines;
+    return false;
+#endif
+}
+
+/** Adds one station or wave actor after checking its exact authored identity. */
+bool ReplayNativeBindings::CollectFinaleActor(SDK::AActor* actor,
+    SDK::ACrMegamachineMainEngine** station,
+    std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actor == nullptr || actor->Class == nullptr || station == nullptr
+        || childTimelines == nullptr)
+    {
+        return true;
+    }
+
+    const std::string className = actor->Class->GetName();
+    if (className == "BP_EngineControlStation_Sequencer_C")
+    {
+        if (*station != nullptr || !IsExactFinaleStation(actor))
+        {
+            LOG_WARN("Replay: finale resident scan found a duplicate station or station GUID mismatch");
+            return false;
+        }
+
+        *station = static_cast<SDK::ACrMegamachineMainEngine*>(actor);
+        return true;
+    }
+
+    const int32_t childIndex = GetFinaleChildTimelineIndex(actor);
+    if (childIndex < 0)
+    {
+        return true;
+    }
+
+    if ((*childTimelines)[childIndex] != nullptr)
+    {
+        LOG_WARN("Replay: finale resident scan found duplicate authored child timeline index=%d", childIndex + 1);
+        return false;
+    }
+
+    (*childTimelines)[childIndex] = static_cast<SDK::ACrTimelineEvent*>(actor);
+    return true;
+#else
+    (void)actor;
+    (void)station;
+    (void)childTimelines;
+    return false;
+#endif
+}
+
+/** Resolves the exact placed wave index from its existing sequence actor relationship. */
+int32_t ReplayNativeBindings::GetFinaleChildTimelineIndex(const SDK::AActor* actor)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actor == nullptr || actor->Class == nullptr)
+    {
+        return -1;
+    }
+
+    const std::string className = actor->Class->GetName();
+    if (className.find("BP_MainEngine_Event_WavE_") != 0)
+    {
+        return -1;
+    }
+
+    const auto* sequenceActor = static_cast<const SDK::ALevelSequenceActor*>(actor);
+    if (sequenceActor->LevelSequenceAsset == nullptr)
+    {
+        return -1;
+    }
+
+    const std::string assetName = sequenceActor->LevelSequenceAsset->GetName();
+    if (assetName == "LS_FE_MainEngineActivation_Wave_1")
+    {
+        return 0;
+    }
+
+    if (assetName == "LS_FE_MainEngineActivation_Wave_2")
+    {
+        return 1;
+    }
+
+    if (assetName == "LS_FE_MainEngineActivation_Wave_3")
+    {
+        return 2;
+    }
+
+    return -1;
+#else
+    (void)actor;
+    return -1;
+#endif
+}
+
+/** Verifies that a supplied station is the known authored instance, not a class peer. */
+bool ReplayNativeBindings::IsExactFinaleStation(const SDK::AActor* actor)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actor == nullptr || actor->Class == nullptr
+        || actor->Class->GetName() != "BP_EngineControlStation_Sequencer_C")
+    {
+        return false;
+    }
+
+    const auto* station = static_cast<const SDK::ACrMegamachineMainEngine*>(actor);
+    return static_cast<std::uint32_t>(station->Guid.A) == 0xF1406BABu
+        && static_cast<std::uint32_t>(station->Guid.B) == 0x4354DEA6u
+        && static_cast<std::uint32_t>(station->Guid.C) == 0x91B4FA9Fu
+        && static_cast<std::uint32_t>(station->Guid.D) == 0xE5D0CD88u;
+#else
+    (void)actor;
+    return false;
+#endif
+}
+
+/** Validates the complete resident actor set before rewinding any sequence. */
+bool ReplayNativeBindings::ValidateResidentFinaleActors(
+    SDK::ACrMegamachineMainEngine* station,
+    const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (station == nullptr || !IsExactFinaleStation(station))
+    {
+        LOG_WARN("Replay: finale resident preflight denied; exact placed station identity is unavailable");
+        return false;
+    }
+
+    if (!station->bWasActivated || station->ItemNeededToUnlock.Get() == nullptr
+        || station->State != SDK::ECrMegamachineDeviceState::Running || station->bIsLoading
+        || station->CurrentState != SDK::ECrTimelineState::Stopped
+        || station->RegisteredSpawners.Num() != 0 || station->ActiveSpawners.Num() != 0)
+    {
+        LOG_WARN("Replay: finale station preflight activated=%s prerequisite=%s native-state=%d loading=%s timeline-state=%d registered/active=%d/%d",
+            station->bWasActivated ? "yes" : "no",
+            station->ItemNeededToUnlock.Get() != nullptr ? "present" : "missing",
+            static_cast<int32_t>(station->State), station->bIsLoading ? "yes" : "no",
+            static_cast<int32_t>(station->CurrentState), station->RegisteredSpawners.Num(),
+            station->ActiveSpawners.Num());
+        return false;
+    }
+
+    for (std::size_t index = 0; index < childTimelines.size(); ++index)
+    {
+        SDK::ACrTimelineEvent* timeline = childTimelines[index];
+        if (timeline != nullptr && timeline->CurrentState == SDK::ECrTimelineState::Stopped
+            && timeline->RegisteredSpawners.Num() == 0 && timeline->ActiveSpawners.Num() == 0)
+        {
+            continue;
+        }
+
+        LOG_WARN("Replay: finale child preflight index=%llu timeline-state=%d registered/active=%d/%d",
+            static_cast<unsigned long long>(index + 1),
+            timeline != nullptr ? static_cast<int32_t>(timeline->CurrentState) : -1,
+            timeline != nullptr ? timeline->RegisteredSpawners.Num() : -1,
+            timeline != nullptr ? timeline->ActiveSpawners.Num() : -1);
+        return false;
+    }
+
+    return true;
+#else
+    (void)station;
+    (void)childTimelines;
+    return false;
+#endif
+}
+
+/** Resets each original wave timeline and records one successful initialization per wave. */
+bool ReplayNativeBindings::RearmResidentFinaleChildren(
+    const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    for (std::size_t index = 0; index < childTimelines.size(); ++index)
+    {
+        const std::uint8_t childBit = static_cast<std::uint8_t>(1u << index);
+        if ((_finaleChildTimelineMask & childBit) != 0)
+        {
+            continue;
+        }
+
+        if (!ResetFinaleTimeline(childTimelines[index]))
+        {
+            LOG_WARN("Replay: finale reset denied; authored child timeline failed its Stopped/zero-playhead validation");
+            return false;
+        }
+
+        _finaleChildTimelineMask = static_cast<std::uint8_t>(_finaleChildTimelineMask | childBit);
+        LOG_INFO("Replay: original finale child timeline %llu reset and checkpointed at zero through native timeline operations",
+            static_cast<unsigned long long>(index + 1));
+    }
+
+    return _finaleChildTimelineMask == 0x07;
+#else
+    (void)childTimelines;
+    return false;
+#endif
+}
+
+/** Rewinds one stopped original sequence and verifies its native playback position. */
+bool ReplayNativeBindings::ResetFinaleTimeline(SDK::ACrTimelineEvent* timeline)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (timeline == nullptr || timeline->CurrentState != SDK::ECrTimelineState::Stopped
+        || timeline->RegisteredSpawners.Num() != 0 || timeline->ActiveSpawners.Num() != 0)
+    {
+        return false;
+    }
+
+    timeline->ResetTimeline();
+    timeline->CheckpointReached();
+    return timeline->CurrentState == SDK::ECrTimelineState::Stopped
+        && timeline->GetProgress() == 0.0f;
+#else
+    (void)timeline;
+    return false;
+#endif
+}
+
+/** Applies the prepared rearm once the exact station and all three waves are resident. */
+bool ReplayNativeBindings::ApplyPreparedFinaleToResidentActors(SDK::UWorld* world,
+    SDK::ULevel* level)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    SDK::ACrMegamachineMainEngine* station = nullptr;
+    std::array<SDK::ACrTimelineEvent*, 3> children{};
+    if (!CollectResidentFinaleActors(world, level, &station, &children))
+    {
+        LOG_INFO("Replay: finale resident initialization waiting for the exact station and all three original wave actors");
+        return false;
+    }
+
+    if (!VerifyPreparedFinaleState(world, _finaleRadiationBefore))
+    {
+        LOG_WARN("Replay: finale resident rearm denied; prepared station record or global progression changed before actor initialization");
+        _finaleReplayPrepared = false;
+        return false;
+    }
+
+    if (!ValidateResidentFinaleActors(station, children))
+    {
+        LOG_WARN("Replay: finale resident rearm denied; station prerequisite, loading, timeline state, or owned spawner arrays are inconsistent");
+        _finaleReplayPrepared = false;
+        return false;
+    }
+
+    if (!RearmResidentFinaleChildren(children))
+    {
+        return false;
+    }
+
+    if (!RearmResidentFinaleStation(world, station))
+    {
+        _finaleReplayPrepared = false;
+        return false;
+    }
+
+    _finaleReplayPrepared = false;
+    _finaleReplayLevel = nullptr;
+    LOG_INFO("Replay: original Forgotten Engine finale rearm applied once; ready for ordinary ACTIVATE and native timeline-owned wave activation");
+    return true;
+#else
+    (void)world;
+    (void)level;
+    return false;
+#endif
+}
+
+/** Rewinds the placed parent before invoking its authored ReadyToStart setter. */
+bool ReplayNativeBindings::RearmResidentFinaleStation(SDK::UWorld* world,
+    SDK::ACrMegamachineMainEngine* station)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || station == nullptr || _finaleChildTimelineMask != 0x07
+        || !ResetFinaleTimeline(station) || !SetFinaleStationReady(station))
+    {
+        return false;
+    }
+
+    station->SaveMachineState();
+    if (!VerifyPreparedFinaleState(world, _finaleRadiationBefore))
+    {
+        LOG_WARN("Replay: finale reset denied after resident rearm; station record or global progression verification failed");
+        return false;
+    }
+
+    return true;
+#else
+    (void)world;
+    (void)station;
+    return false;
+#endif
+}
+
+/** Calls the exact placed Blueprint setter through its supplied class metadata. */
+bool ReplayNativeBindings::SetFinaleStationReady(SDK::ACrMegamachineMainEngine* station)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (station == nullptr || !IsExactFinaleStation(station) || station->Class == nullptr)
+    {
+        return false;
+    }
+
+    SDK::UFunction* stateSetter = station->Class->GetFunction(
+        "BP_EngineControlStation_Sequencer_C", "SetState");
+    if (stateSetter == nullptr)
+    {
+        LOG_WARN("Replay: finale reset denied; exact station Blueprint SetState function is unavailable on its class");
+        return false;
+    }
+
+    std::uint64_t stateParameter = static_cast<std::uint8_t>(
+        SDK::ECrMegamachineDeviceState::ReadyToStart);
+    station->ProcessEvent(stateSetter, &stateParameter);
+    return station->State == SDK::ECrMegamachineDeviceState::ReadyToStart;
+#else
+    (void)station;
+    return false;
+#endif
+}
+
+/** Confirms local Ready state and unchanged Active/radiation after each preparation stage. */
+bool ReplayNativeBindings::VerifyPreparedFinaleState(SDK::UWorld* world,
+    int32_t radiationBefore)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
+    bool globalActive = false;
+    const bool completionKnown = IsForgottenEngineActive(gameState, &globalActive);
+    const bool recordKnown = ReadStationRecord(gameState, &record);
+    const int32_t radiationAfter = gameState != nullptr
+        && gameState->MapMenuDataReplicationHelper != nullptr
+        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+    const SDK::ECrMegamachineDeviceState expectedState = _finaleChildTimelineMask == 0x07
+        ? SDK::ECrMegamachineDeviceState::ReadyToStart
+        : SDK::ECrMegamachineDeviceState::Running;
+    const bool stationRecordValid = recordKnown && record != nullptr && record->bWasActivated
+        && record->State == expectedState && record->CurrentTime == 0.0f;
+    LOG_INFO("Replay: finale state verification station=%s record-state=%d time=%.3f FE-active=%s radiation-before/after=%d/%d",
+        stationRecordValid ? "valid" : "invalid",
+        record != nullptr ? static_cast<int32_t>(record->State) : -1,
+        record != nullptr ? record->CurrentTime : -1.0f,
+        completionKnown && globalActive ? "Active" : "changed/unknown",
+        radiationBefore, radiationAfter);
+    return completionKnown && globalActive && stationRecordValid
+        && radiationBefore >= 0 && radiationAfter == radiationBefore;
+#else
+    (void)world;
+    (void)radiationBefore;
+    return false;
 #endif
 }
 
@@ -444,13 +1278,20 @@ bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world)
         return false;
     }
 
+    bool disableCommonAliens = false;
+#ifdef _DEBUG
+    disableCommonAliens = ReplayConfig::ReadDisableCommonAliens(_self);
+    LOG_INFO("Replay: Debug DisableCommonAliens at ordinary reset = %s",
+        disableCommonAliens ? "on" : "off");
+#endif
+
     SDK::UMassEnemySpawnSubsystem* subsystem = nullptr;
     void* finishedSpawnerGuids = nullptr;
     std::size_t matchingBefore = 0;
     std::vector<std::array<std::uint32_t, 4>> selectedGuids;
-    std::vector<std::array<std::uint32_t, 4>> unrelatedBefore;
+    std::vector<std::array<std::uint32_t, 4>> preservedBefore;
     if (!PrepareOrdinarySpawnerBatch(world, &subsystem, &finishedSpawnerGuids,
-        &matchingBefore, &selectedGuids, &unrelatedBefore))
+        &matchingBefore, &selectedGuids, &preservedBefore, disableCommonAliens))
     {
         return false;
     }
@@ -461,7 +1302,7 @@ bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world)
     }
 
     _resetBatchApplied = ApplyAdmittedReset(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, unrelatedBefore);
+        selectedGuids, preservedBefore);
     return _resetBatchApplied;
 #else
     (void)world;
@@ -474,11 +1315,12 @@ bool ReplayNativeBindings::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem** subsystem, void** finishedSpawnerGuids,
     std::size_t* matchingBefore,
     std::vector<std::array<std::uint32_t, 4>>* selectedGuids,
-    std::vector<std::array<std::uint32_t, 4>>* unrelatedGuids)
+    std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
+    bool disableCommonAliens)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (subsystem == nullptr || finishedSpawnerGuids == nullptr || matchingBefore == nullptr
-        || selectedGuids == nullptr || unrelatedGuids == nullptr
+        || selectedGuids == nullptr || preservedGuids == nullptr
         || g_getMassEnemySpawnSubsystem == nullptr)
     {
         LOG_WARN("Replay: reset preflight denied; authoritative subsystem binding unavailable");
@@ -488,13 +1330,13 @@ bool ReplayNativeBindings::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
     *subsystem = g_getMassEnemySpawnSubsystem(world);
     if (*subsystem == nullptr || !ReadFinishedSpawnerGuids(*subsystem, finishedSpawnerGuids)
         || !CaptureFinishedGuidBatch(*finishedSpawnerGuids, matchingBefore,
-            selectedGuids, unrelatedGuids))
+            selectedGuids, preservedGuids, disableCommonAliens))
     {
         LOG_WARN("Replay: reset preflight denied; authoritative live finished set layout or snapshot unavailable");
         return false;
     }
 
-    LOG_INFO("Replay: ordinary catalog entries considered=%llu; matching live finished records before=%llu",
+    LOG_INFO("Replay: ordinary catalog entries considered=%llu; selected live finished records before=%llu",
         static_cast<unsigned long long>(ReplaySpawnerCatalog::OrdinaryNonFinaleCount),
         static_cast<unsigned long long>(*matchingBefore));
     if (*matchingBefore != 0)
@@ -510,12 +1352,13 @@ bool ReplayNativeBindings::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
     (void)finishedSpawnerGuids;
     (void)matchingBefore;
     (void)selectedGuids;
-    (void)unrelatedGuids;
+    (void)preservedGuids;
+    (void)disableCommonAliens;
     return false;
 #endif
 }
 
-/** Reports unchanged progression when there are no selected records to remove. */
+/** Reports unchanged progression when no reset-selected records exist. */
 void ReplayNativeBindings::ReportEmptyFinishedSpawnerBatch(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
@@ -525,13 +1368,13 @@ void ReplayNativeBindings::ReportEmptyFinishedSpawnerBatch(SDK::UWorld* world)
     const int32_t radiation = gameState != nullptr
         && gameState->MapMenuDataReplicationHelper != nullptr
         ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
-    LOG_INFO("Replay: reset preflight not applicable; no selected live finished records; global completion=%s radiation=%d",
+    LOG_INFO("Replay: reset preflight not applicable; no selected live finished records (Debug common-vent records may be preserved); global completion=%s radiation=%d",
         completionKnown && globalActive ? "Active" : "unknown-or-not-active", radiation);
-    LOG_INFO("Replay: reset records removed=0 remaining=0 unrelated-finished-records unchanged=yes; global completion/radiation before/after=%s/%s and %d/%d",
+    LOG_INFO("Replay: reset records removed=0 remaining=0; global completion/radiation before/after=%s/%s and %d/%d",
         completionKnown && globalActive ? "Active" : "unknown-or-not-active",
         completionKnown && globalActive ? "Active" : "unknown-or-not-active",
         radiation, radiation);
-    LOG_INFO("Replay: ordinary-spawner proof not performed; no catalog GUID has a live finished record");
+    LOG_INFO("Replay: ordinary-spawner proof not performed; no selected catalog GUID has a live finished record");
 #endif
 }
 
@@ -573,27 +1416,30 @@ bool ReplayNativeBindings::AdmitOrdinarySpawnerBatch(SDK::UWorld* world)
 #endif
 }
 
-/** Captures catalog targets from live runtime state and every unrelated finished identity. */
+/** Captures selected catalog targets and every finished identity the batch must preserve. */
 bool ReplayNativeBindings::CaptureFinishedGuidBatch(const void* finishedSpawnerGuids,
     std::size_t* matchingBefore,
     std::vector<std::array<std::uint32_t, 4>>* selectedGuids,
-    std::vector<std::array<std::uint32_t, 4>>* unrelatedGuids)
+    std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
+    bool disableCommonAliens)
 {
     if (finishedSpawnerGuids == nullptr || matchingBefore == nullptr
-        || selectedGuids == nullptr || unrelatedGuids == nullptr)
+        || selectedGuids == nullptr || preservedGuids == nullptr)
     {
         return false;
     }
 
-    *matchingBefore = CountFinishedCatalogGuids(finishedSpawnerGuids);
-    *unrelatedGuids = SnapshotUnrelatedFinishedGuids(finishedSpawnerGuids);
+    *matchingBefore = CountFinishedCatalogGuids(finishedSpawnerGuids, disableCommonAliens);
+    *preservedGuids = SnapshotPreservedFinishedGuids(finishedSpawnerGuids,
+        disableCommonAliens);
     const auto* liveSet = static_cast<const SDK::TSet<SDK::FGuid>*>(finishedSpawnerGuids);
     for (const SDK::FGuid& guid : *liveSet)
     {
         const std::array<std::uint32_t, 4> words{
             static_cast<std::uint32_t>(guid.A), static_cast<std::uint32_t>(guid.B),
             static_cast<std::uint32_t>(guid.C), static_cast<std::uint32_t>(guid.D)};
-        if (ReplaySpawnerCatalog::ContainsGuid(words[0], words[1], words[2], words[3]))
+        if (ShouldResetFinishedSpawnerGuid(words[0], words[1], words[2], words[3],
+            disableCommonAliens))
         {
             selectedGuids->push_back(words);
         }
@@ -606,7 +1452,7 @@ bool ReplayNativeBindings::CaptureFinishedGuidBatch(const void* finishedSpawnerG
 bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-    const std::vector<std::array<std::uint32_t, 4>>& unrelatedGuids)
+    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     _resetSpawnerGuids = selectedGuids;
@@ -624,13 +1470,13 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
     }
 
     return ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, unrelatedGuids, completionKnown && globalActive, radiation);
+        selectedGuids, preservedGuids, completionKnown && globalActive, radiation);
 #else
     (void)world;
     (void)subsystem;
     (void)finishedSpawnerGuids;
     (void)selectedGuids;
-    (void)unrelatedGuids;
+    (void)preservedGuids;
     return false;
 #endif
 }
@@ -657,8 +1503,9 @@ bool ReplayNativeBindings::ReadFinishedSpawnerGuids(SDK::UMassEnemySpawnSubsyste
 #endif
 }
 
-/** Counts only verified ordinary identities in the authoritative live set. */
-std::size_t ReplayNativeBindings::CountFinishedCatalogGuids(const void* finishedSpawnerGuids)
+/** Counts reset-selected identities in the authoritative live set. */
+std::size_t ReplayNativeBindings::CountFinishedCatalogGuids(const void* finishedSpawnerGuids,
+    bool disableCommonAliens)
 {
     if (finishedSpawnerGuids == nullptr)
     {
@@ -669,15 +1516,37 @@ std::size_t ReplayNativeBindings::CountFinishedCatalogGuids(const void* finished
     std::size_t count = 0;
     for (const SDK::FGuid& guid : *liveSet)
     {
-        if (ReplaySpawnerCatalog::ContainsGuid(static_cast<std::uint32_t>(guid.A),
+        if (ShouldResetFinishedSpawnerGuid(static_cast<std::uint32_t>(guid.A),
             static_cast<std::uint32_t>(guid.B), static_cast<std::uint32_t>(guid.C),
-            static_cast<std::uint32_t>(guid.D)))
+            static_cast<std::uint32_t>(guid.D), disableCommonAliens))
         {
             ++count;
         }
     }
 
     return count;
+}
+
+/** Selects catalog records for removal and honors the Debug-only common-vent filter. */
+bool ReplayNativeBindings::ShouldResetFinishedSpawnerGuid(std::uint32_t a, std::uint32_t b,
+    std::uint32_t c, std::uint32_t d, bool disableCommonAliens)
+{
+    if (!ReplaySpawnerCatalog::ContainsGuid(a, b, c, d))
+    {
+        return false;
+    }
+
+#ifdef _DEBUG
+    if (disableCommonAliens
+        && ReplaySpawnerCatalog::IsCommonAlienGuid(a, b, c, d))
+    {
+        return false;
+    }
+#else
+    (void)disableCommonAliens;
+#endif
+
+    return true;
 }
 
 /** Admits only a resident-free ordinary batch with no native spawner work. */
@@ -1021,15 +1890,13 @@ void ReplayNativeBindings::CountSelectedSpawnerEntityStates(const void* spawners
 #endif
 }
 
-/** Inspects only ULevel::Actors reached from the authoritative world's loaded-level array. */
+/** Inspects SDK-validated ULevel::Actors only in the authoritative world's loaded levels. */
 bool ReplayNativeBindings::InspectCatalogActorResidency(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* residentCatalogActors)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || residentCatalogActors == nullptr || _self == nullptr
-        || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr
-        || world->Levels.Num() == 0)
+    if (world == nullptr || residentCatalogActors == nullptr || world->Levels.Num() == 0)
     {
         return false;
     }
@@ -1037,29 +1904,19 @@ bool ReplayNativeBindings::InspectCatalogActorResidency(SDK::UWorld* world,
     *residentCatalogActors = 0;
     for (SDK::ULevel* level : world->Levels)
     {
-        if (level == nullptr || level->Outer == nullptr)
+        std::string packageName;
+        if (!GetLevelCellPackageName(level, &packageName))
         {
             return false;
         }
 
-        const std::string levelPackageName = level->Outer->Name.ToString();
-        if (!ReplaySpawnerCatalog::IsRelevantCookedCell(levelPackageName))
+        if (!ReplaySpawnerCatalog::IsRelevantCookedCell(packageName))
         {
             continue;
         }
 
-        PluginPropertyHandle actorsProperty = _self->hooks->ObjectProperties->FindPropertyOnObject(level, "Actors");
-        if (actorsProperty == nullptr
-            || _self->hooks->ObjectProperties->GetPropertyKind(actorsProperty) != PluginPropertyKind::Array
-            || _self->hooks->ObjectProperties->GetPropertySize(actorsProperty)
-                != sizeof(UC::TArray<SDK::AActor*>))
-        {
-            return false;
-        }
-
-        const void* rawActors = _self->hooks->ObjectProperties->GetPropertyRawPtr(level, actorsProperty);
-        if (rawActors == nullptr
-            || !InspectOneResidentLevelActors(rawActors, selectedGuids, residentCatalogActors))
+        if (!InspectOneResidentLevelActors(&level->Actors, selectedGuids,
+            residentCatalogActors))
         {
             return false;
         }
@@ -1075,17 +1932,16 @@ bool ReplayNativeBindings::InspectCatalogActorResidency(SDK::UWorld* world,
 }
 
 /** Counts selected native SpawnerGuid values in one level's validated actor array. */
-bool ReplayNativeBindings::InspectOneResidentLevelActors(const void* actorsArray,
+bool ReplayNativeBindings::InspectOneResidentLevelActors(const UC::TArray<SDK::AActor*>* actors,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* residentCatalogActors)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (actorsArray == nullptr || residentCatalogActors == nullptr)
+    if (actors == nullptr || residentCatalogActors == nullptr)
     {
         return false;
     }
 
-    const auto* actors = static_cast<const UC::TArray<SDK::AActor*>*>(actorsArray);
     for (int32_t index = 0; index < actors->Num(); ++index)
     {
         SDK::AActor* actor = actors->operator[](index);
@@ -1111,21 +1967,21 @@ bool ReplayNativeBindings::InspectOneResidentLevelActors(const void* actorsArray
 
     return true;
 #else
-    (void)actorsArray;
+    (void)actors;
     (void)selectedGuids;
     (void)residentCatalogActors;
     return false;
 #endif
 }
 
-/** Captures the unrelated live finished identities for same-batch preservation verification. */
-std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::SnapshotUnrelatedFinishedGuids(
-    const void* finishedSpawnerGuids)
+/** Captures all live finished identities not selected for same-batch removal. */
+std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::SnapshotPreservedFinishedGuids(
+    const void* finishedSpawnerGuids, bool disableCommonAliens)
 {
-    std::vector<std::array<std::uint32_t, 4>> unrelatedGuids;
+    std::vector<std::array<std::uint32_t, 4>> preservedGuids;
     if (finishedSpawnerGuids == nullptr)
     {
-        return unrelatedGuids;
+        return preservedGuids;
     }
 
     const auto* liveSet = static_cast<const SDK::TSet<SDK::FGuid>*>(finishedSpawnerGuids);
@@ -1134,13 +1990,14 @@ std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::SnapshotUnrelate
         const std::array<std::uint32_t, 4> words{
             static_cast<std::uint32_t>(guid.A), static_cast<std::uint32_t>(guid.B),
             static_cast<std::uint32_t>(guid.C), static_cast<std::uint32_t>(guid.D)};
-        if (!ReplaySpawnerCatalog::ContainsGuid(words[0], words[1], words[2], words[3]))
+        if (!ShouldResetFinishedSpawnerGuid(words[0], words[1], words[2], words[3],
+            disableCommonAliens))
         {
-            unrelatedGuids.push_back(words);
+            preservedGuids.push_back(words);
         }
     }
 
-    return unrelatedGuids;
+    return preservedGuids;
 }
 
 /** Counts a copied GUID list that remains present in the authoritative live set. */
@@ -1172,11 +2029,11 @@ std::size_t ReplayNativeBindings::CountGuidSnapshot(const void* finishedSpawnerG
     return count;
 }
 
-/** Removes one coordinated target batch and verifies both target and unrelated records. */
+/** Removes one coordinated target batch and verifies all selected and preserved records. */
 bool ReplayNativeBindings::ApplyFinishedSpawnerReset(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-    const std::vector<std::array<std::uint32_t, 4>>& unrelatedGuids,
+    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
     bool globalActiveBefore, int32_t radiationBefore)
 {
 #ifdef MODLOADER_CLIENT_BUILD
@@ -1205,13 +2062,13 @@ bool ReplayNativeBindings::ApplyFinishedSpawnerReset(SDK::UWorld* world,
     }
 
     return VerifyFinishedSpawnerReset(world, finishedSpawnerGuids, selectedGuids,
-        unrelatedGuids, removed, globalActiveBefore, radiationBefore);
+        preservedGuids, removed, globalActiveBefore, radiationBefore);
 #else
     (void)world;
     (void)subsystem;
     (void)finishedSpawnerGuids;
     (void)selectedGuids;
-    (void)unrelatedGuids;
+    (void)preservedGuids;
     (void)globalActiveBefore;
     (void)radiationBefore;
     return false;
@@ -1222,14 +2079,14 @@ bool ReplayNativeBindings::ApplyFinishedSpawnerReset(SDK::UWorld* world,
 bool ReplayNativeBindings::VerifyFinishedSpawnerReset(SDK::UWorld* world,
     void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-    const std::vector<std::array<std::uint32_t, 4>>& unrelatedGuids,
+    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
     std::size_t removed, bool globalActiveBefore, int32_t radiationBefore)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     const std::size_t matchingRemaining = CountGuidSnapshot(finishedSpawnerGuids, selectedGuids);
     const auto* liveSet = static_cast<const SDK::TSet<SDK::FGuid>*>(finishedSpawnerGuids);
-    const bool unrelatedUnchanged = CountGuidSnapshot(finishedSpawnerGuids, unrelatedGuids)
-        == unrelatedGuids.size() && liveSet->Num() == unrelatedGuids.size();
+    const bool preservedUnchanged = CountGuidSnapshot(finishedSpawnerGuids, preservedGuids)
+        == preservedGuids.size() && liveSet->Num() == preservedGuids.size();
     bool globalActiveAfter = false;
     const bool completionKnown = IsForgottenEngineActive(
         static_cast<SDK::ACrGameStateBase*>(world->GameState), &globalActiveAfter);
@@ -1237,20 +2094,21 @@ bool ReplayNativeBindings::VerifyFinishedSpawnerReset(SDK::UWorld* world,
         && static_cast<SDK::ACrGameStateBase*>(world->GameState)->MapMenuDataReplicationHelper != nullptr
         ? static_cast<SDK::ACrGameStateBase*>(world->GameState)->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated
         : -1;
-    LOG_INFO("Replay: native reset invocation complete; selected=%llu removed=%llu remaining=%llu unrelated-unchanged=%s FE-active-before/after=%s/%s radiation-before/after=%d/%d",
+    LOG_INFO("Replay: native reset invocation complete; selected=%llu removed=%llu remaining=%llu preserved-finished-records=%llu unchanged=%s FE-active-before/after=%s/%s radiation-before/after=%d/%d",
         static_cast<unsigned long long>(selectedGuids.size()), static_cast<unsigned long long>(removed),
-        static_cast<unsigned long long>(matchingRemaining), unrelatedUnchanged ? "yes" : "no",
+        static_cast<unsigned long long>(matchingRemaining),
+        static_cast<unsigned long long>(preservedGuids.size()), preservedUnchanged ? "yes" : "no",
         globalActiveBefore ? "Active" : "not-Active",
         completionKnown && globalActiveAfter ? "Active" : "changed/unknown",
         radiationBefore, radiationAfter);
-    return removed == selectedGuids.size() && matchingRemaining == 0 && unrelatedUnchanged
+    return removed == selectedGuids.size() && matchingRemaining == 0 && preservedUnchanged
         && completionKnown && globalActiveBefore && globalActiveAfter
         && radiationBefore >= 0 && radiationBefore == radiationAfter;
 #else
     (void)world;
     (void)finishedSpawnerGuids;
     (void)selectedGuids;
-    (void)unrelatedGuids;
+    (void)preservedGuids;
     (void)removed;
     (void)globalActiveBefore;
     (void)radiationBefore;
@@ -1433,6 +2291,99 @@ void ReplayNativeBindings::ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor)
 #endif
 }
 
+/** Queues one post-tick scan after all four original finale actors begin play. */
+void ReplayNativeBindings::ObserveFacilityTimelineBeginPlay(SDK::AActor* actor)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (!_finaleReplayPrepared || _finaleReplayWorld == nullptr || actor == nullptr
+        || _finaleActorEvaluationQueued || _self == nullptr || _self->hooks == nullptr
+        || _self->hooks->Engine == nullptr || _self->hooks->Engine->PostToGameThread == nullptr)
+    {
+        return;
+    }
+
+    std::string packageName;
+    SDK::ULevel* level = nullptr;
+    if (!RecordFinaleActorBeginPlay(actor, &level, &packageName))
+    {
+        return;
+    }
+
+    _finaleActorEvaluationQueued = true;
+    LOG_INFO("Replay: station and all three original wave BeginPlay callbacks observed in cell=%s; queueing resident rearm",
+        packageName.c_str());
+    _self->hooks->Engine->PostToGameThread(RunPendingFinaleActorInitialization,
+        level);
+#else
+    (void)actor;
+#endif
+}
+
+/** Records one exact finale callback role and its shared callback-supplied level. */
+bool ReplayNativeBindings::RecordFinaleActorBeginPlay(SDK::AActor* actor,
+    SDK::ULevel** levelForContinuation, std::string* packageName)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actor == nullptr || actor->Class == nullptr || levelForContinuation == nullptr
+        || packageName == nullptr)
+    {
+        return false;
+    }
+
+    std::uint8_t actorBit = 0;
+    if (actor->Class->GetName() == "BP_EngineControlStation_Sequencer_C")
+    {
+        actorBit = 0x01;
+    }
+    else
+    {
+        const int32_t childIndex = GetFinaleChildTimelineIndex(actor);
+        if (childIndex >= 0)
+        {
+            actorBit = static_cast<std::uint8_t>(1u << (childIndex + 1));
+        }
+    }
+
+    if (actorBit == 0)
+    {
+        return false;
+    }
+
+    SDK::UWorld* world = _finaleReplayWorld;
+    SDK::ULevel* level = actor->GetLevel();
+    if (level == nullptr || level->OwningWorld != world
+        || !GetLevelCellPackageName(level, packageName)
+        || *packageName != "3805HNIVPJ4QZD0DISUJO4TOI")
+    {
+        LOG_WARN("Replay: finale BeginPlay actor denied; its direct level relationship is not the expected original generated cell");
+        _finaleReplayPrepared = false;
+        return false;
+    }
+
+    if (_finaleReplayLevel != nullptr && _finaleReplayLevel != level)
+    {
+        if (IsLevelResidentInWorld(world, _finaleReplayLevel))
+        {
+            LOG_WARN("Replay: finale BeginPlay actors resolved to more than one resident level");
+            _finaleReplayPrepared = false;
+            return false;
+        }
+
+        _finaleActorBeginPlayMask = 0;
+    }
+
+    _finaleReplayLevel = level;
+    _finaleActorBeginPlayMask = static_cast<std::uint8_t>(_finaleActorBeginPlayMask | actorBit);
+    *levelForContinuation = level;
+    return _finaleActorBeginPlayMask == 0x0F;
+#else
+    (void)actor;
+    (void)levelForContinuation;
+    (void)packageName;
+    return false;
+#endif
+}
+
 /** Logs the exact unresolved B vent and unattributed GUID as independent observations. */
 void ReplayNativeBindings::ObserveUnresolvedIdentity(SDK::AActor* actor,
     const SDK::FGuid& spawnerGuid)
@@ -1532,32 +2483,16 @@ bool ReplayNativeBindings::IsInsideFacilityBounds(const SDK::AActor* actor)
         && location.Z < ReplayFacilityBounds::MaximumZ;
 }
 
-/** Reads SpawnerGuid through metadata owned by the supplied live spawner. */
+/** Reads the SDK-declared SpawnerGuid from the supplied live native spawner. */
 bool ReplayNativeBindings::ReadSpawnerGuid(const SDK::ACrAISpawner* spawner,
     SDK::FGuid* spawnerGuid)
 {
-    if (spawner == nullptr || spawnerGuid == nullptr || _self == nullptr
-        || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr)
+    if (spawner == nullptr || spawnerGuid == nullptr)
     {
         return false;
     }
 
-    auto* mutableSpawner = const_cast<SDK::ACrAISpawner*>(spawner);
-    IPluginObjectProperties* properties = _self->hooks->ObjectProperties;
-    PluginPropertyHandle property = properties->FindPropertyOnObject(mutableSpawner, "SpawnerGuid");
-    if (property == nullptr || properties->GetPropertyKind(property) != PluginPropertyKind::Struct
-        || properties->GetPropertySize(property) != sizeof(SDK::FGuid))
-    {
-        return false;
-    }
-
-    const void* rawValue = properties->GetPropertyRawPtr(mutableSpawner, property);
-    if (rawValue == nullptr)
-    {
-        return false;
-    }
-
-    *spawnerGuid = *static_cast<const SDK::FGuid*>(rawValue);
+    *spawnerGuid = spawner->SpawnerGuid;
     const SDK::FGuid invalidGuid{};
     return !EqualGuid(*spawnerGuid, invalidGuid);
 }
@@ -1612,5 +2547,16 @@ void ReplayNativeBindings::CancelSaveLoadRearm(SDK::UWorld* world)
         _resetBatchApplied = false;
         _resetBatchWorld = nullptr;
         _resetSpawnerGuids.clear();
+    }
+
+    if (world == nullptr || world == _finaleReplayWorld)
+    {
+        _finaleReplayAttempted = false;
+        _finaleReplayPrepared = false;
+        _finaleActorEvaluationQueued = false;
+        _finaleChildTimelineMask = 0;
+        _finaleReplayLevel = nullptr;
+        _finaleActorBeginPlayMask = 0;
+        _finaleReplayWorld = nullptr;
     }
 }

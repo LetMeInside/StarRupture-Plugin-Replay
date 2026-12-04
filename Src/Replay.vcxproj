@@ -39,6 +39,7 @@
     <ClCompile Include="$(StarRuptureSDKSourceDir)Basic.cpp"><Visible>false</Visible></ClCompile>
     <ClCompile Include="$(StarRuptureSDKSourceDir)CoreUObject_functions.cpp"><Visible>false</Visible></ClCompile>
     <ClCompile Include="$(StarRuptureSDKSourceDir)Engine_functions.cpp"><Visible>false</Visible></ClCompile>
+    <ClCompile Include="$(StarRuptureSDKSourceDir)Chimera_functions.cpp"><Visible>false</Visible></ClCompile>
     <ClCompile Include="dllmain.cpp" /><ClCompile Include="Config\Config.cpp" /><ClCompile Include="plugin.cpp" /><ClCompile Include="ReplayObserver.cpp" /><ClCompile Include="ReplayNativeBindings.cpp" />
   </ItemGroup>
   <ItemGroup><ResourceCompile Include="resource.rc" /></ItemGroup>

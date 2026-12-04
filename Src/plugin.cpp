@@ -21,7 +21,7 @@ static PluginInfo s_pluginInfo = {
     "Replay",
     MODLOADER_BUILD_TAG,
     "Kian369",
-    "Milestone 2A ordinary-spawner reset proof; use only with a disposable copy of a completed save",
+    "Controlled Forgotten Engine spawner and finale replay proof; use only with a disposable copy of a completed save",
     PLUGIN_DECLARED_INTERFACE,
     REPLAY_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,

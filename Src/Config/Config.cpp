@@ -1,5 +1,10 @@
-﻿#include "Config.h"
+/** Defines Replay's configuration schema and reads persistent plugin settings. */
+#include "Config.h"
 #include "plugin_helpers.h"
+
+#ifdef _DEBUG
+#include <cstring>
+#endif
 
 namespace
 {
@@ -11,7 +16,16 @@ namespace
             ConfigValueType::Boolean,
             "true",
             "Enable or disable Replay"
-        }
+        },
+#ifdef _DEBUG
+        {
+            "Debug",
+            "DisableCommonAliens",
+            ConfigValueType::Boolean,
+            "false",
+            "Preserve finished common Forgotten Engine vent spawners during reset"
+        },
+#endif
     };
 
     static const ConfigSchema SCHEMA =
@@ -25,6 +39,10 @@ namespace
 
 namespace ReplayConfig
 {
+    /** Initializes and validates Replay settings, including legacy Debug config migration.
+     * @param self Plugin identity and current ModLoader configuration interface.
+     * @return True when schema setup and required configuration access succeed.
+     */
     bool Initialize(IPluginSelf* self)
     {
         if (self == nullptr || self->config == nullptr)
@@ -42,6 +60,23 @@ namespace ReplayConfig
         self->config->ValidateConfig(self, &SCHEMA);
         g_enabled = self->config->ReadBool(self, "General", "Enabled", DefaultEnabled);
         LOG_INFO("Replay: Enabled = %s", g_enabled ? "true" : "false");
+#ifdef _DEBUG
+        char legacyChoiceValue[8]{};
+        const bool legacyChoiceRead = self->config->ReadString(self, "Debug",
+            "DisableCommonAliens", legacyChoiceValue, sizeof(legacyChoiceValue), "");
+        if (legacyChoiceRead && std::strcmp(legacyChoiceValue, "on") == 0)
+        {
+            if (!self->config->WriteBool(self, "Debug", "DisableCommonAliens", true))
+            {
+                LOG_WARN("Replay: legacy DisableCommonAliens=on could not be migrated; the reset will use the Boolean value exposed by ModLoader");
+            }
+            else
+            {
+                LOG_INFO("Replay: migrated legacy DisableCommonAliens=on to Boolean true");
+            }
+        }
+        LOG_INFO("Replay: Debug DisableCommonAliens will be read when the ordinary reset begins");
+#endif
         return true;
     }
 
@@ -49,5 +84,17 @@ namespace ReplayConfig
     {
         return g_enabled;
     }
+
+#ifdef _DEBUG
+    /** Reads the current Debug Boolean, defaulting to off when config access is absent.
+     * @param self Plugin identity whose live configuration is queried.
+     * @return The current DisableCommonAliens value.
+     */
+    bool ReadDisableCommonAliens(IPluginSelf* self)
+    {
+        return self != nullptr && self->config != nullptr
+            && self->config->ReadBool(self, "Debug", "DisableCommonAliens", false);
+    }
+#endif
 
 }

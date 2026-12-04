@@ -1,12 +1,13 @@
 /**
- * Owns Replay's controlled ordinary-spawner admission, native reset bindings,
- * and copied world-local GUID evidence without retaining actor references.
+ * Owns Replay's controlled ordinary and finale-spawner admission, native reset
+ * bindings, and copied world-local GUID evidence without retaining actors.
  */
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #pragma push_macro("min")
@@ -21,13 +22,22 @@
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
+namespace UC
+{
+    template <typename ArrayElementType>
+    class TArray;
+}
+
 namespace SDK
 {
     class AActor;
     class ACrGameStateBase;
     class ACrCharacterPlayerBase;
+    class ACrTimelineEvent;
+    class ACrMegamachineMainEngine;
     class ACrAISpawner;
     class UWorld;
+    class ULevel;
     class UMassEnemySpawnSubsystem;
     class UMassEnemyAiHandlerSubsystem;
     class UCrAISpawnRequestSubsystem;
@@ -78,14 +88,17 @@ public:
     /** Consumes the matching save-load request and admits only completed saves. */
     static void StartPendingSaveLoadRearm();
 
-    /** Runs the coordinated ordinary-spawner proof for one explicitly supplied world. */
+    /** Runs one clean unloaded-spawner proof using one config snapshot for the batch. */
     /** @param world The candidate authoritative world; it is revalidated at entry. */
-    /** @return True when the complete proof batch was applied and verified. */
+    /** @return True when admission, mutation, and native verification all succeed. */
     static bool ResetOrdinarySpawnerBatch(SDK::UWorld* world);
 
     /** Observes a callback-supplied actor only when it is a bounded FE spawner. */
     /** @param actor Actor supplied synchronously by ModLoader's BeginPlay callback. */
     static void ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor);
+
+    /** Schedules resident finale initialization only after save-load preparation. */
+    static void ObserveFacilityTimelineBeginPlay(SDK::AActor* actor);
 
     /** Clears pending and admitted state for the ending world. */
     /** @param world World being torn down, or null during plugin shutdown. */
@@ -106,6 +119,9 @@ private:
     /** Evaluates a pending request only after ModLoader dispatches to the game thread. */
     static void RunPendingSaveLoadEvaluation(void* context);
 
+    /** Applies a prepared finale rearm after native actor initialization settles. */
+    static void RunPendingFinaleActorInitialization(void* context);
+
     /** Resolves all Client Mass handler, manager and entity-validation bindings. */
     static bool ResolveMassAdmissionBindings(IPluginSelf* self,
         IPluginHookScanner* scanner);
@@ -121,17 +137,105 @@ private:
     /** Applies save-load eligibility and invokes the reset's independent batch entry point. */
     static void EvaluatePendingSaveLoad();
 
+    /** Prepares the station record after all unloaded-facility admission checks pass. */
+    static bool PrepareFinaleReplayForWorld(SDK::UWorld* world);
+
+    /** Commits the held station record after all save-load admission checks pass. */
+    static bool ApplyFinaleReplayPreparation(SDK::UWorld* world,
+        SDK::FMegamachineTimelineDeviceSaveData* record, int32_t radiation);
+
+    /** Validates the completed-save station and returns its live record and radiation. */
+    static bool InspectFinaleReplayOwnerState(SDK::UWorld* world,
+        SDK::FMegamachineTimelineDeviceSaveData** record, int32_t* radiation);
+
+    /** Checks finale-owned finished records, Mass registrations and queued requests. */
+    static bool ConfirmNoFinaleSpawnerWork(SDK::UWorld* world);
+
+    /** Checks only the existing authored finale facility levels for residency. */
+    static bool InspectFinaleCellResidency(SDK::UWorld* world,
+        std::size_t* residentFinaleActors);
+
+    /** Reads the outermost package name through a supplied resident level's outer chain. */
+    static bool GetLevelCellPackageName(SDK::ULevel* level, std::string* packageName);
+
+    /** Confirms a borrowed level pointer is still listed by its authoritative world. */
+    static bool IsLevelResidentInWorld(SDK::UWorld* world, SDK::ULevel* level);
+
+    /** Counts finale GUID actors and exact replay actors in one loaded authored cell. */
+    static bool CountResidentFinaleActors(const UC::TArray<SDK::AActor*>* actors,
+        std::size_t* residentFinaleActors);
+
+    /** Tests whether a copied four-word native GUID belongs to the finale set. */
+    static bool IsFinaleSpawnerGuid(const SDK::FGuid& spawnerGuid);
+
+    /** Applies timeline resets to naturally resident station and child actors. */
+    static bool ApplyPreparedFinaleToResidentActors(SDK::UWorld* world, SDK::ULevel* level);
+
+    /** Collects unique station and child actors from the exact authored finale cell. */
+    static bool CollectResidentFinaleActors(SDK::UWorld* world, SDK::ULevel* level,
+        SDK::ACrMegamachineMainEngine** station,
+        std::array<SDK::ACrTimelineEvent*, 3>* childTimelines);
+
+    /** Resolves and scans one already-resident authored facility level. */
+    static bool InspectOneFinaleCellLevel(SDK::ULevel* level,
+        SDK::ACrMegamachineMainEngine** station,
+        std::array<SDK::ACrTimelineEvent*, 3>* childTimelines);
+
+    /** Scans one already-loaded relevant level actor array for placed finale actors. */
+    static bool CollectOneFinaleCellActors(const UC::TArray<SDK::AActor*>* actors,
+        SDK::ACrMegamachineMainEngine** station,
+        std::array<SDK::ACrTimelineEvent*, 3>* childTimelines);
+
+    /** Adds one supplied station or child actor to the unique target set. */
+    static bool CollectFinaleActor(SDK::AActor* actor,
+        SDK::ACrMegamachineMainEngine** station,
+        std::array<SDK::ACrTimelineEvent*, 3>* childTimelines);
+
+    /** Verifies the exact authored station GUID before treating an actor as the target. */
+    static bool IsExactFinaleStation(const SDK::AActor* actor);
+
+    /** Validates the full resident target set before any sequence or station mutation. */
+    static bool ValidateResidentFinaleActors(SDK::ACrMegamachineMainEngine* station,
+        const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines);
+
+    /** Resets each original child timeline once through its native timeline API. */
+    static bool RearmResidentFinaleChildren(
+        const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines);
+
+    /** Rewinds the parent, restores original station Ready state and verifies its record. */
+    static bool RearmResidentFinaleStation(SDK::UWorld* world,
+        SDK::ACrMegamachineMainEngine* station);
+
+    /** Finds the exact placed wave timeline by its authored LevelSequence asset. */
+    static int32_t GetFinaleChildTimelineIndex(const SDK::AActor* actor);
+
+    /** Records a callback actor's exact finale role and shared resident level. */
+    static bool RecordFinaleActorBeginPlay(SDK::AActor* actor, SDK::ULevel** level,
+        std::string* packageName);
+
+    /** Validates and resets one original sequence actor and its cached checkpoint. */
+    static bool ResetFinaleTimeline(SDK::ACrTimelineEvent* timeline);
+
+    /** Calls the placed station Blueprint's original state setter without global lookup. */
+    static bool SetFinaleStationReady(SDK::ACrMegamachineMainEngine* station);
+
+    /** Verifies global progression and station record after the local replay setup. */
+    static bool VerifyPreparedFinaleState(SDK::UWorld* world, int32_t radiationBefore);
+
     /** Marks and validates the one authoritative reset attempt for this world. */
     static bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world);
 
-    /** Resolves live target and preservation snapshots before any mutation. */
+    /** Resolves live target and preservation snapshots before any mutation.
+     * @param disableCommonAliens The setting value captured once for this reset.
+     */
     static bool PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
         SDK::UMassEnemySpawnSubsystem** subsystem, void** finishedSpawnerGuids,
         std::size_t* matchingBefore,
         std::vector<std::array<std::uint32_t, 4>>* selectedGuids,
-        std::vector<std::array<std::uint32_t, 4>>* unrelatedGuids);
+        std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
+        bool disableCommonAliens);
 
-    /** Reports why an otherwise valid catalog batch had no live completed records. */
+    /** Reports when no resettable catalog GUID has a live finished record. */
     static void ReportEmptyFinishedSpawnerBatch(SDK::UWorld* world);
 
     /** Counts selected GUIDs still registered in the authoritative Mass handler map. */
@@ -212,17 +316,21 @@ private:
     static bool ReadFinishedSpawnerGuids(SDK::UMassEnemySpawnSubsystem* subsystem,
         void** finishedSpawnerGuids);
 
-    /** Copies the selected live catalog intersection and unrelated finished snapshot. */
+    /** Copies selected reset targets and every finished record the batch must preserve.
+     * @param disableCommonAliens The setting value captured once for this reset.
+     * @return True when selected and preserved snapshots are consistent.
+     */
     static bool CaptureFinishedGuidBatch(const void* finishedSpawnerGuids,
         std::size_t* matchingBefore,
         std::vector<std::array<std::uint32_t, 4>>* selectedGuids,
-        std::vector<std::array<std::uint32_t, 4>>* unrelatedGuids);
+        std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
+        bool disableCommonAliens);
 
     /** Applies a fully admitted batch and captures global progression before mutation. */
     static bool ApplyAdmittedReset(SDK::UWorld* world,
         SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-        const std::vector<std::array<std::uint32_t, 4>>& unrelatedGuids);
+        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids);
 
     /** Denies the batch unless every independently supported clean-case check passes. */
     static bool PreflightOrdinarySpawnerBatch(SDK::UWorld* world,
@@ -248,34 +356,48 @@ private:
         std::size_t* residentCatalogActors);
 
     /** Checks native spawner actors in one already-resident level actor array. */
-    static bool InspectOneResidentLevelActors(const void* actorsArray,
+    static bool InspectOneResidentLevelActors(const UC::TArray<SDK::AActor*>* actors,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
         std::size_t* residentCatalogActors);
 
-    /** Counts catalog GUIDs in a live finished set without consulting save data. */
-    static std::size_t CountFinishedCatalogGuids(const void* finishedSpawnerGuids);
+    /** Counts reset-selected catalog GUIDs in live state without consulting save data.
+     * @param disableCommonAliens The setting value captured once for this reset.
+     * @return The matching finished-record count.
+     */
+    static std::size_t CountFinishedCatalogGuids(const void* finishedSpawnerGuids,
+        bool disableCommonAliens);
+
+    /** Selects catalog records for removal, preserving common vents when configured.
+     * @param disableCommonAliens The setting value captured once for this reset.
+     * @return True when the GUID is part of the removal batch.
+     */
+    static bool ShouldResetFinishedSpawnerGuid(std::uint32_t a, std::uint32_t b,
+        std::uint32_t c, std::uint32_t d, bool disableCommonAliens);
 
     /** Removes the preflighted batch through the original native per-GUID operation. */
     static bool ApplyFinishedSpawnerReset(SDK::UWorld* world,
         SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-        const std::vector<std::array<std::uint32_t, 4>>& unrelatedGuids,
+        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
         bool globalActiveBefore, int32_t radiationBefore);
 
-    /** Verifies target removal, unrelated preservation and global progression after mutation. */
+    /** Verifies target removal, preserved-record integrity and global progression after mutation. */
     static bool VerifyFinishedSpawnerReset(SDK::UWorld* world,
         void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-        const std::vector<std::array<std::uint32_t, 4>>& unrelatedGuids,
+        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
         std::size_t removed, bool globalActiveBefore, int32_t radiationBefore);
 
     /** Counts a GUID snapshot's values in the live finished set. */
     static std::size_t CountGuidSnapshot(const void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& guids);
 
-    /** Captures all live finished GUID words outside the ordinary proof catalog. */
-    static std::vector<std::array<std::uint32_t, 4>> SnapshotUnrelatedFinishedGuids(
-        const void* finishedSpawnerGuids);
+    /** Captures every live finished GUID word not selected for this reset batch.
+     * @param disableCommonAliens The setting value captured once for this reset.
+     * @return A copy of all finished GUIDs that the batch must preserve.
+     */
+    static std::vector<std::array<std::uint32_t, 4>> SnapshotPreservedFinishedGuids(
+        const void* finishedSpawnerGuids, bool disableCommonAliens);
 
     static IPluginSelf* _self;
     static bool _nativeBindingsResolved;
@@ -283,6 +405,14 @@ private:
     static bool _resetBatchAttempted;
     static bool _resetBatchApplied;
     static bool _runtimeEvaluationQueued;
+    static bool _finaleReplayAttempted;
+    static bool _finaleReplayPrepared;
+    static bool _finaleActorEvaluationQueued;
+    static std::uint8_t _finaleChildTimelineMask;
+    static int32_t _finaleRadiationBefore;
+    static SDK::UWorld* _finaleReplayWorld;
+    static SDK::ULevel* _finaleReplayLevel;
+    static std::uint8_t _finaleActorBeginPlayMask;
     static SDK::UWorld* _pendingRearmWorld;
     static SDK::UWorld* _eligibleWorld;
     static SDK::UWorld* _resetBatchWorld;

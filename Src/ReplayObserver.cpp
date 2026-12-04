@@ -141,6 +141,7 @@ void ReplayObserver::ObserveActor(SDK::AActor* actor)
     }
 
     ReplayNativeBindings::ObserveFacilitySpawnerBeginPlay(actor);
+    ReplayNativeBindings::ObserveFacilityTimelineBeginPlay(actor);
 
     const std::string className = actor->Class->GetName();
     if (className == StationClassName)
