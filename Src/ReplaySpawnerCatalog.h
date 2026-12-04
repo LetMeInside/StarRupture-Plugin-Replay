@@ -1,6 +1,6 @@
 /**
  * Supplies Replay's minimal runtime set of verified ordinary Forgotten Engine spawner identities.
- * It omits finale placements and unresolved records, and has Debug-only common/event classification.
+ * It omits finale placements and unresolved records; Debug suppression covers all verified identities.
  */
 #pragma once
 
@@ -35,18 +35,11 @@ public:
     }
 
 #ifdef _DEBUG
-    /** Identifies only the catalog's non-finale A/B vent placements as common aliens. */
-    static bool IsCommonAlienGuid(std::uint32_t a, std::uint32_t b, std::uint32_t c,
+    /** Identifies all 109 catalogued and one additional verified non-finale FE1 spawner. */
+    static bool IsNonFinaleAlienSpawnerGuid(std::uint32_t a, std::uint32_t b, std::uint32_t c,
         std::uint32_t d)
     {
-        return ContainsGuid(a, b, c, d) && !IsEventDrivenEncounterGuid(a, b, c, d);
-    }
-
-    /** Includes the verified B vent outside the 109-entry ordinary reset proof. */
-    static bool IsNonEventSpawnerGuid(std::uint32_t a, std::uint32_t b, std::uint32_t c,
-        std::uint32_t d)
-    {
-        return IsCommonAlienGuid(a, b, c, d)
+        return ContainsGuid(a, b, c, d)
             || (a == 0x0946DCBFu && b == 0x419A5747u && c == 0x504321A5u && d == 0xF862CC2Bu);
     }
 #endif
@@ -62,40 +55,6 @@ public:
     }
 
 private:
-#ifdef _DEBUG
-    /** Lists the authored Encounter_A/B entries that remain event-driven during filtering. */
-    static bool IsEventDrivenEncounterGuid(std::uint32_t a, std::uint32_t b,
-        std::uint32_t c, std::uint32_t d)
-    {
-        char formattedGuid[37]{};
-        std::snprintf(formattedGuid, sizeof(formattedGuid), "%08X-%08X-%08X-%08X",
-            static_cast<unsigned int>(a), static_cast<unsigned int>(b),
-            static_cast<unsigned int>(c), static_cast<unsigned int>(d));
-        for (const std::string_view guid : EventDrivenEncounterGuids)
-        {
-            if (guid == formattedGuid)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    inline static constexpr std::array<std::string_view, 11> EventDrivenEncounterGuids{
-        "65072A5E-28385674-E13A6F7F-510EF9EF",
-        "6FCF03CE-64BBB0B0-26AEAB33-971EC0AC",
-        "CFA817E2-6016222A-2AEB6A80-3DD94FEA",
-        "7F559B4D-BE471F6E-620E9134-4A1BA0B0",
-        "9081EE84-A14AEFAA-AD9C2A42-610D25DB",
-        "684176B1-830F9457-8337F943-CF05EE11",
-        "A3B9A118-1487BABD-40871F63-AC461065",
-        "27DEA116-AD6ACB11-90B1A3EF-01AA2982",
-        "57306AE2-912862FC-5FCEB57F-600A1A82",
-        "AFAE0A2A-B0AF1254-5F507B90-078E0BF5",
-        "F6B2C875-D3172F5D-DC379205-85CC5623",
-    };
-#endif
-
     /** Native GUID spellings copied from verified catalog entries, not save records. */
     inline static constexpr std::array<std::string_view, OrdinaryNonFinaleCount> OrdinaryNonFinaleGuids{
         "AA658712-E2E17ACA-DE4E2111-26C10D0F",

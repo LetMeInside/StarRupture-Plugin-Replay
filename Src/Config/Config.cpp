@@ -23,7 +23,7 @@ namespace
             "DisableCommonAliens",
             ConfigValueType::Boolean,
             "false",
-            "Suppress non-event Forgotten Engine 1 spawners when they load"
+            "Suppress non-finale aliens inside Forgotten Engine facilities when they load"
         },
 #endif
     };

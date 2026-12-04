@@ -45,12 +45,20 @@ namespace SDK
     struct FMegamachineTimelineDeviceSaveData;
 }
 
+namespace Replay
+{
+    class ReplayFoundableRegeneration;
+    class ReplayInfectionRegeneration;
+}
+
 /**
  * Resolves the standalone occupancy predicate and observes admitted facility
  * spawners when their native actor lifecycle makes them available.
  */
 class ReplayNativeBindings final
 {
+    friend class Replay::ReplayInfectionRegeneration;
+
 public:
     /** Resolves mandatory Client predicates while ModLoader's scanner is valid. */
     /** @param self Plugin identity passed to the version-map resolver. */
@@ -236,9 +244,6 @@ private:
         std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
         bool disableCommonAliens);
 
-    /** Reports when no resettable catalog GUID has a live finished record. */
-    static void ReportEmptyFinishedSpawnerBatch(SDK::UWorld* world);
-
     /** Counts selected GUIDs still registered in the authoritative Mass handler map. */
     static bool InspectRegisteredSpawnerEntities(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
@@ -343,6 +348,18 @@ private:
         const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
         bool& cancelFinalePreparation);
 
+    /** Prepares every regeneration batch before the admitted ordinary-spawner mutation. */
+    static bool PrepareAndApplyRegenerationBatches(SDK::UWorld* world,
+        SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
+        bool globalActive, int32_t radiation, bool& cancelFinalePreparation);
+
+    /** Prepares both save-backed regeneration batches before the enemy commit begins. */
+    static bool PrepareRegenerationBatches(SDK::UWorld* world, void* entityManager,
+        std::size_t selectedEnemyTargets, Replay::ReplayInfectionRegeneration& infections,
+        Replay::ReplayFoundableRegeneration& foundables, bool& cancelFinalePreparation);
+
     /** Denies the batch unless every independently supported clean-case check passes. */
     static bool PreflightOrdinarySpawnerBatch(SDK::UWorld* world,
         std::size_t matchingFinishedRecords,
@@ -429,4 +446,7 @@ private:
     static SDK::UWorld* _resetBatchWorld;
     static std::vector<std::array<std::uint32_t, 4>> _observedSpawnerGuids;
     static std::vector<std::array<std::uint32_t, 4>> _resetSpawnerGuids;
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+    static bool _debugSuppressionReported;
+#endif
 };

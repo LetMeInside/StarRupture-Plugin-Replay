@@ -6,6 +6,7 @@
 #include "ReplayFacilityBounds.h"
 #include "ReplayFinaleSpawnerCatalog.h"
 #include "ReplayFoundableRegeneration.h"
+#include "ReplayInfectionRegeneration.h"
 #include "ReplaySpawnerCatalog.h"
 #include "Config/Config.h"
 
@@ -116,6 +117,9 @@ SDK::ULevel* ReplayNativeBindings::_finaleReplayLevel = nullptr;
 std::uint8_t ReplayNativeBindings::_finaleActorBeginPlayMask = 0;
 std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::_observedSpawnerGuids{};
 std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::_resetSpawnerGuids{};
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+bool ReplayNativeBindings::_debugSuppressionReported = false;
+#endif
 
 /** Sends a v72 function request to the loader's map before using the supplied fallback pattern. */
 std::uintptr_t ReplayNativeBindings::ResolveNativeAddress(IPluginHookScanner* scanner,
@@ -335,9 +339,10 @@ bool ReplayNativeBindings::ResolveRequiredBindings(IPluginSelf* self,
     const bool requestBindingsResolved = ResolvePendingRequestBindings(self, scanner);
     const bool spawnerBindingsResolved = ResolveOrdinarySpawnerBindings(self, scanner);
     const bool foundableBindingsResolved = Replay::ReplayFoundableRegeneration::ResolveBindings(self, scanner);
+    const bool infectionBindingsResolved = Replay::ReplayInfectionRegeneration::ResolveBindings(self, scanner);
     _nativeBindingsResolved = g_isPlayerInForgottenEngine != nullptr
         && spawnerBindingsResolved && massAdmissionBindingsResolved
-        && requestBindingsResolved && foundableBindingsResolved;
+        && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved;
 #ifdef _DEBUG
     _nativeBindingsResolved = ResolveDebugSpawnerTimerBindings(self, scanner) && _nativeBindingsResolved;
 #endif
@@ -1384,13 +1389,16 @@ bool ReplayNativeBindings::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
     LOG_INFO("Replay: ordinary catalog entries considered=%llu; selected live finished records before=%llu",
         static_cast<unsigned long long>(ReplaySpawnerCatalog::OrdinaryNonFinaleCount),
         static_cast<unsigned long long>(*matchingBefore));
-    if (*matchingBefore != 0)
-    {
-        return true;
-    }
-
-    ReportEmptyFinishedSpawnerBatch(world);
-    return false;
+#ifdef _DEBUG
+    LOG_INFO("Replay: ordinary reset targets selected=%llu; Debug DisableCommonAliens=%s; zero-selected-expected=%s; foundable-regeneration=continues infection-regeneration=staged",
+        static_cast<unsigned long long>(selectedGuids->size()),
+        disableCommonAliens ? "on" : "off",
+        disableCommonAliens ? "yes" : "no");
+#else
+    LOG_INFO("Replay: ordinary reset targets selected=%llu; Debug suppression=compiled-out; zero-selected-expected=no; foundable-regeneration=continues infection-regeneration=enabled",
+        static_cast<unsigned long long>(selectedGuids->size()));
+#endif
+    return true;
 #else
     (void)world;
     (void)subsystem;
@@ -1400,26 +1408,6 @@ bool ReplayNativeBindings::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
     (void)preservedGuids;
     (void)disableCommonAliens;
     return false;
-#endif
-}
-
-/** Reports unchanged progression when no reset-selected records exist. */
-void ReplayNativeBindings::ReportEmptyFinishedSpawnerBatch(SDK::UWorld* world)
-{
-#ifdef MODLOADER_CLIENT_BUILD
-    bool globalActive = false;
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
-    const bool completionKnown = IsForgottenEngineActive(gameState, &globalActive);
-    const int32_t radiation = gameState != nullptr
-        && gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
-    LOG_INFO("Replay: reset preflight not applicable; no selected live finished records (Debug common-vent records may be preserved); global completion=%s radiation=%d",
-        completionKnown && globalActive ? "Active" : "unknown-or-not-active", radiation);
-    LOG_INFO("Replay: reset records removed=0 remaining=0; global completion/radiation before/after=%s/%s and %d/%d",
-        completionKnown && globalActive ? "Active" : "unknown-or-not-active",
-        completionKnown && globalActive ? "Active" : "unknown-or-not-active",
-        radiation, radiation);
-    LOG_INFO("Replay: ordinary-spawner proof not performed; no selected catalog GUID has a live finished record");
 #endif
 }
 
@@ -1515,22 +1503,62 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
         return false;
     }
 
+    return PrepareAndApplyRegenerationBatches(world, subsystem, finishedSpawnerGuids,
+        selectedGuids, preservedGuids, globalActive, radiation, cancelFinalePreparation);
+#else
+    (void)world;
+    (void)subsystem;
+    (void)finishedSpawnerGuids;
+    (void)selectedGuids;
+    (void)preservedGuids;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Stages infection and foundable data, then commits the already admitted reset batch. */
+bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world,
+    SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
+    bool globalActive, int32_t radiation, bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
     void* entityManager = nullptr;
     ReadWorldMassEntityManager(world, &entityManager);
+    Replay::ReplayInfectionRegeneration infections;
     Replay::ReplayFoundableRegeneration foundables(_self);
-    if (!foundables.Prepare(world, entityManager))
+    if (!PrepareRegenerationBatches(world, entityManager, selectedGuids.size(),
+        infections, foundables, cancelFinalePreparation))
     {
-        cancelFinalePreparation = true;
-        LOG_WARN("Replay: FE1 reset denied before live mutation; complete foundable preparation failed");
         return false;
     }
 
-    if (world != CurrentWorld() || !ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
+    if (world != CurrentWorld() || !infections.ValidatePreparedState())
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; infection records changed after preparation");
+        return false;
+    }
+
+    if (!ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
         selectedGuids, preservedGuids, globalActive, radiation))
     {
         cancelFinalePreparation = true;
         return false;
     }
+
+    const Replay::ReplayInfectionRegeneration::CommitResult infectionResult = infections.Commit();
+    if (!infectionResult.Succeeded)
+    {
+        cancelFinalePreparation = true;
+        LOG_ERROR("Replay: infection commit failed; facility reset=failed; ordinary-reset-stage=committed ordinary-targets=%llu infection-records-restored=%llu infection-native-writes=%llu foundable-commit=no finale-preparation=cancelled",
+            static_cast<unsigned long long>(selectedGuids.size()),
+            static_cast<unsigned long long>(infectionResult.RestoredRecords),
+            static_cast<unsigned long long>(infectionResult.NativeWrites));
+        return false;
+    }
+
     foundables.Commit();
     return true;
 #else
@@ -1539,6 +1567,45 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
     (void)finishedSpawnerGuids;
     (void)selectedGuids;
     (void)preservedGuids;
+    (void)globalActive;
+    (void)radiation;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Prepares infection first, then foundables, without committing either live batch. */
+bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
+    void* entityManager, std::size_t selectedEnemyTargets,
+    Replay::ReplayInfectionRegeneration& infections,
+    Replay::ReplayFoundableRegeneration& foundables, bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    LOG_INFO("Replay: facility reset infection regeneration preparation starting; selected ordinary enemy targets=%llu",
+        static_cast<unsigned long long>(selectedEnemyTargets));
+    if (!infections.Prepare(world))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; complete infection preparation failed");
+        return false;
+    }
+
+    LOG_INFO("Replay: facility reset foundable regeneration preparation starting; selected ordinary enemy targets=%llu",
+        static_cast<unsigned long long>(selectedEnemyTargets));
+    if (!foundables.Prepare(world, entityManager))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; complete foundable preparation failed");
+        return false;
+    }
+
+    return true;
+#else
+    (void)world;
+    (void)entityManager;
+    (void)selectedEnemyTargets;
+    (void)infections;
+    (void)foundables;
     (void)cancelFinalePreparation;
     return false;
 #endif
@@ -1590,7 +1657,7 @@ std::size_t ReplayNativeBindings::CountFinishedCatalogGuids(const void* finished
     return count;
 }
 
-/** Selects catalog records for removal and honors the Debug-only common-vent filter. */
+/** Selects reset records and preserves every Debug-suppressed non-finale alien identity. */
 bool ReplayNativeBindings::ShouldResetFinishedSpawnerGuid(std::uint32_t a, std::uint32_t b,
     std::uint32_t c, std::uint32_t d, bool disableCommonAliens)
 {
@@ -1601,7 +1668,7 @@ bool ReplayNativeBindings::ShouldResetFinishedSpawnerGuid(std::uint32_t a, std::
 
 #ifdef _DEBUG
     if (disableCommonAliens
-        && ReplaySpawnerCatalog::IsCommonAlienGuid(a, b, c, d))
+        && ReplaySpawnerCatalog::IsNonFinaleAlienSpawnerGuid(a, b, c, d))
     {
         return false;
     }
@@ -1724,8 +1791,7 @@ bool ReplayNativeBindings::CanInspectOrdinarySpawnerBatch(SDK::UWorld* world,
         return false;
     }
 
-    if (matchingFinishedRecords == 0 || selectedGuids.empty()
-        || selectedGuids.size() != matchingFinishedRecords)
+    if (selectedGuids.size() != matchingFinishedRecords)
     {
         LOG_WARN("Replay: reset preflight denied; live finished-record target snapshot is empty or inconsistent");
         return false;
@@ -2308,7 +2374,7 @@ bool ReplayNativeBindings::ReadStationRecord(SDK::ACrGameStateBase* gameState,
 void ReplayNativeBindings::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UWorld* world,
     const SDK::FGuid& spawnerGuid)
 {
-    if (!ReplaySpawnerCatalog::IsNonEventSpawnerGuid(static_cast<std::uint32_t>(spawnerGuid.A),
+    if (!ReplaySpawnerCatalog::IsNonFinaleAlienSpawnerGuid(static_cast<std::uint32_t>(spawnerGuid.A),
         static_cast<std::uint32_t>(spawnerGuid.B), static_cast<std::uint32_t>(spawnerGuid.C),
         static_cast<std::uint32_t>(spawnerGuid.D)) || world == nullptr || world != CurrentWorld()
         || world->NetDriver != nullptr || spawner->Role != SDK::ENetRole::ROLE_Authority
@@ -2328,9 +2394,11 @@ void ReplayNativeBindings::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, S
     {
         g_clearTimer(manager, timer);
         timer.Handle = 0;
-        LOG_DEBUG("Replay: suppressed FE1 non-event spawner %08X-%08X-%08X-%08X",
-            static_cast<unsigned>(spawnerGuid.A), static_cast<unsigned>(spawnerGuid.B),
-            static_cast<unsigned>(spawnerGuid.C), static_cast<unsigned>(spawnerGuid.D));
+        if (!_debugSuppressionReported)
+        {
+            _debugSuppressionReported = true;
+            LOG_INFO("Replay: Debug alien suppression effective; cancelled the first native creation timer for a verified non-finale FE1 spawner; all 110 verified non-finale targets are eligible and timeline-owned finale targets remain excluded");
+        }
     }
 }
 #endif

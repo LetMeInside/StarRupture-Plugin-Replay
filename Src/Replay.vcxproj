@@ -34,13 +34,13 @@
     <ClCompile><WarningLevel>TurnOffAllWarnings</WarningLevel><FunctionLevelLinking>true</FunctionLevelLinking><IntrinsicFunctions>true</IntrinsicFunctions><SDLCheck>true</SDLCheck><PreprocessorDefinitions>PLUGIN_NEEDS_INTERFACE=72;NDEBUG;REPLAY_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions><ConformanceMode>true</ConformanceMode><PrecompiledHeader>NotUsing</PrecompiledHeader><LanguageStandard>stdcpp20</LanguageStandard><AdditionalIncludeDirectories>$(StarRupturePluginSDKRoot)include;$(StarRuptureSDKConfigDir);$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <Link><SubSystem>Windows</SubSystem><EnableCOMDATFolding>true</EnableCOMDATFolding><OptimizeReferences>true</OptimizeReferences><GenerateDebugInformation>true</GenerateDebugInformation><EnableUAC>false</EnableUAC></Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClInclude Include="Config\Config.h" /><ClInclude Include="plugin.h" /><ClInclude Include="plugin_helpers.h" /><ClInclude Include="ReplayObserver.h" /><ClInclude Include="ReplayNativeBindings.h" /><ClInclude Include="ReplayFacilityBounds.h" /><ClInclude Include="ReplaySpawnerCatalog.h" /><ClInclude Include="ReplayFoundableCatalog.h" /><ClInclude Include="ReplayFoundableRegeneration.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="Config\Config.h" /><ClInclude Include="plugin.h" /><ClInclude Include="plugin_helpers.h" /><ClInclude Include="ReplayObserver.h" /><ClInclude Include="ReplayNativeBindings.h" /><ClInclude Include="ReplayFacilityBounds.h" /><ClInclude Include="ReplaySpawnerCatalog.h" /><ClInclude Include="ReplayFoundableCatalog.h" /><ClInclude Include="ReplayFoundableRegeneration.h" /><ClInclude Include="ReplayInfectionCatalog.h" /><ClInclude Include="ReplayInfectionRegeneration.h" /></ItemGroup>
   <ItemGroup>
     <ClCompile Include="$(StarRuptureSDKSourceDir)Basic.cpp"><Visible>false</Visible></ClCompile>
     <ClCompile Include="$(StarRuptureSDKSourceDir)CoreUObject_functions.cpp"><Visible>false</Visible></ClCompile>
     <ClCompile Include="$(StarRuptureSDKSourceDir)Engine_functions.cpp"><Visible>false</Visible></ClCompile>
     <ClCompile Include="$(StarRuptureSDKSourceDir)Chimera_functions.cpp"><Visible>false</Visible></ClCompile>
-    <ClCompile Include="dllmain.cpp" /><ClCompile Include="Config\Config.cpp" /><ClCompile Include="plugin.cpp" /><ClCompile Include="ReplayObserver.cpp" /><ClCompile Include="ReplayNativeBindings.cpp" /><ClCompile Include="ReplayFoundableRegeneration.cpp" />
+    <ClCompile Include="dllmain.cpp" /><ClCompile Include="Config\Config.cpp" /><ClCompile Include="plugin.cpp" /><ClCompile Include="ReplayObserver.cpp" /><ClCompile Include="ReplayNativeBindings.cpp" /><ClCompile Include="ReplayFoundableRegeneration.cpp" /><ClCompile Include="ReplayInfectionRegeneration.cpp" />
   </ItemGroup>
   <ItemGroup><ResourceCompile Include="resource.rc" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
