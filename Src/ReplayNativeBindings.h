@@ -88,10 +88,11 @@ public:
     /** Consumes the matching save-load request and admits only completed saves. */
     static void StartPendingSaveLoadRearm();
 
-    /** Runs one clean unloaded-spawner proof using one config snapshot for the batch. */
+    /** Runs the unloaded FE1 reset using one config snapshot for the ordinary enemy batch. */
     /** @param world The candidate authoritative world; it is revalidated at entry. */
-    /** @return True when admission, mutation, and native verification all succeed. */
-    static bool ResetOrdinarySpawnerBatch(SDK::UWorld* world);
+    /** @param cancelFinalePreparation Set on a failure after starting coordinated reset work. */
+    /** @return True when the admitted ordinary enemy and foundable batches commit. */
+    static bool ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& cancelFinalePreparation);
 
     /** Observes a callback-supplied actor only when it is a bounded FE spawner. */
     /** @param actor Actor supplied synchronously by ModLoader's BeginPlay callback. */
@@ -309,6 +310,15 @@ private:
     static void ObserveResetSpawnerBeginPlay(SDK::AActor* actor,
         const SDK::FGuid& spawnerGuid);
 
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+    /** Resolves the timer operations used by native spawner cleanup before plugin startup. */
+    static bool ResolveDebugSpawnerTimerBindings(IPluginSelf* self, IPluginHookScanner* scanner);
+
+    /** Cancels pending Mass creation for one authored non-event FE1 spawner at BeginPlay. */
+    static void SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UWorld* world,
+        const SDK::FGuid& spawnerGuid);
+#endif
+
     /** Retains only copied native GUID words for preflight residency evidence. */
     static void RecordObservedSpawnerGuid(const SDK::FGuid& spawnerGuid);
 
@@ -330,7 +340,8 @@ private:
     static bool ApplyAdmittedReset(SDK::UWorld* world,
         SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids);
+        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
+        bool& cancelFinalePreparation);
 
     /** Denies the batch unless every independently supported clean-case check passes. */
     static bool PreflightOrdinarySpawnerBatch(SDK::UWorld* world,

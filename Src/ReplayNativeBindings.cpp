@@ -5,6 +5,7 @@
 #include "ReplayNativeBindings.h"
 #include "ReplayFacilityBounds.h"
 #include "ReplayFinaleSpawnerCatalog.h"
+#include "ReplayFoundableRegeneration.h"
 #include "ReplaySpawnerCatalog.h"
 #include "Config/Config.h"
 
@@ -55,6 +56,16 @@ namespace
 
     using UnregisterExecutedSpawnerGuidFunction =
         bool(__fastcall*)(SDK::UMassEnemySpawnSubsystem*, SDK::FGuid);
+
+#ifdef _DEBUG
+    using GetWorldTimerManagerFunction = void*(__fastcall*)(const SDK::UWorld*);
+    using FindTimerFunction = void*(__fastcall*)(void*, const SDK::FTimerHandle&);
+    using ClearTimerFunction = void(__fastcall*)(void*, SDK::FTimerHandle);
+
+    GetWorldTimerManagerFunction g_getWorldTimerManager = nullptr;
+    FindTimerFunction g_findTimer = nullptr;
+    ClearTimerFunction g_clearTimer = nullptr;
+#endif
 
     using CrAISpawnRequestSet = SDK::TSet<UC::TPair<SDK::FCrAISpawnRequestHandle,
         SDK::FCrAISpawnRequestData>>;
@@ -271,6 +282,26 @@ bool ReplayNativeBindings::ResolveOrdinarySpawnerBindings(IPluginSelf* self,
 #endif
 }
 
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+/** Binds the three operations used to cancel an actor's native creation timer. */
+bool ReplayNativeBindings::ResolveDebugSpawnerTimerBindings(IPluginSelf* self, IPluginHookScanner* scanner)
+{
+    g_getWorldTimerManager = reinterpret_cast<GetWorldTimerManagerFunction>(
+        ResolveNativeAddress(scanner, self, "UWorld::GetTimerManager",
+            "48 8B 81 30 02 00 00 48 85 C0 74 08 48 8B 80 20 01 00 00 C3 48 8B 81 28",
+            PLUGIN_SCAN_CODE));
+    g_findTimer = reinterpret_cast<FindTimerFunction>(
+        ResolveNativeAddress(scanner, self, "FTimerManager::FindTimer",
+            "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 E8 A6 BD",
+            PLUGIN_SCAN_FUNCTION_START));
+    g_clearTimer = reinterpret_cast<ClearTimerFunction>(
+        ResolveNativeAddress(scanner, self, "FTimerManager::InternalClearTimer",
+            "48 89 5C 24 08 48 89 54 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 E8 86 44",
+            PLUGIN_SCAN_FUNCTION_START));
+    return g_getWorldTimerManager && g_findTimer && g_clearTimer;
+}
+#endif
+
 /** Resolves required Client predicates and native mutation bindings during loader initialization. */
 bool ReplayNativeBindings::ResolveRequiredBindings(IPluginSelf* self,
     IPluginHookScanner* scanner)
@@ -303,9 +334,13 @@ bool ReplayNativeBindings::ResolveRequiredBindings(IPluginSelf* self,
     const bool massAdmissionBindingsResolved = ResolveMassAdmissionBindings(self, scanner);
     const bool requestBindingsResolved = ResolvePendingRequestBindings(self, scanner);
     const bool spawnerBindingsResolved = ResolveOrdinarySpawnerBindings(self, scanner);
+    const bool foundableBindingsResolved = Replay::ReplayFoundableRegeneration::ResolveBindings(self, scanner);
     _nativeBindingsResolved = g_isPlayerInForgottenEngine != nullptr
         && spawnerBindingsResolved && massAdmissionBindingsResolved
-        && requestBindingsResolved;
+        && requestBindingsResolved && foundableBindingsResolved;
+#ifdef _DEBUG
+    _nativeBindingsResolved = ResolveDebugSpawnerTimerBindings(self, scanner) && _nativeBindingsResolved;
+#endif
     return _nativeBindingsResolved;
 #else
     (void)self;
@@ -343,6 +378,11 @@ void ReplayNativeBindings::Shutdown()
     CancelSaveLoadRearm(nullptr);
     _self = nullptr;
 #ifdef MODLOADER_CLIENT_BUILD
+#ifdef _DEBUG
+    g_getWorldTimerManager = nullptr;
+    g_findTimer = nullptr;
+    g_clearTimer = nullptr;
+#endif
     g_isPlayerInForgottenEngine = nullptr;
     g_getMassEnemySpawnSubsystem = nullptr;
     g_getMassEnemyAiHandlerSubsystem = nullptr;
@@ -461,8 +501,12 @@ void ReplayNativeBindings::EvaluatePendingSaveLoad()
         return;
     }
 
-    ResetOrdinarySpawnerBatch(requestedWorld);
-    PrepareFinaleReplayForWorld(requestedWorld);
+    bool cancelFinalePreparation = false;
+    ResetOrdinarySpawnerBatch(requestedWorld, cancelFinalePreparation);
+    if (!cancelFinalePreparation)
+    {
+        PrepareFinaleReplayForWorld(requestedWorld);
+    }
 #endif
 }
 
@@ -1269,8 +1313,8 @@ bool ReplayNativeBindings::VerifyPreparedFinaleState(SDK::UWorld* world,
 #endif
 }
 
-/** Runs the clean unloaded-spawner proof once for one authoritative world. */
-bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world)
+/** Runs the admitted unloaded FE1 enemy and foundable reset for one authoritative world. */
+bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (!AdmitOrdinarySpawnerBatch(world))
@@ -1302,10 +1346,11 @@ bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world)
     }
 
     _resetBatchApplied = ApplyAdmittedReset(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, preservedBefore);
+        selectedGuids, preservedBefore, cancelFinalePreparation);
     return _resetBatchApplied;
 #else
     (void)world;
+    (void)cancelFinalePreparation;
     return false;
 #endif
 }
@@ -1452,7 +1497,8 @@ bool ReplayNativeBindings::CaptureFinishedGuidBatch(const void* finishedSpawnerG
 bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
-    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids)
+    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
+    bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     _resetSpawnerGuids = selectedGuids;
@@ -1469,14 +1515,31 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
         return false;
     }
 
-    return ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, preservedGuids, completionKnown && globalActive, radiation);
+    void* entityManager = nullptr;
+    ReadWorldMassEntityManager(world, &entityManager);
+    Replay::ReplayFoundableRegeneration foundables(_self);
+    if (!foundables.Prepare(world, entityManager))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; complete foundable preparation failed");
+        return false;
+    }
+
+    if (world != CurrentWorld() || !ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
+        selectedGuids, preservedGuids, globalActive, radiation))
+    {
+        cancelFinalePreparation = true;
+        return false;
+    }
+    foundables.Commit();
+    return true;
 #else
     (void)world;
     (void)subsystem;
     (void)finishedSpawnerGuids;
     (void)selectedGuids;
     (void)preservedGuids;
+    (void)cancelFinalePreparation;
     return false;
 #endif
 }
@@ -2240,6 +2303,38 @@ bool ReplayNativeBindings::ReadStationRecord(SDK::ACrGameStateBase* gameState,
     return true;
 }
 
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+/** Clears and invalidates the pending native creation timer for an exact Debug target. */
+void ReplayNativeBindings::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UWorld* world,
+    const SDK::FGuid& spawnerGuid)
+{
+    if (!ReplaySpawnerCatalog::IsNonEventSpawnerGuid(static_cast<std::uint32_t>(spawnerGuid.A),
+        static_cast<std::uint32_t>(spawnerGuid.B), static_cast<std::uint32_t>(spawnerGuid.C),
+        static_cast<std::uint32_t>(spawnerGuid.D)) || world == nullptr || world != CurrentWorld()
+        || world->NetDriver != nullptr || spawner->Role != SDK::ENetRole::ROLE_Authority
+        || !IsActorClass(spawner, "AbstractMassEnemySpawner") || !ReplayConfig::IsEnabled()
+        || !ReplayConfig::ReadDisableCommonAliens(_self))
+    {
+        return;
+    }
+
+    auto& timer = static_cast<SDK::AAbstractMassEnemySpawner*>(spawner)->CreateMassEntityTimer;
+    if (timer.Handle == 0)
+    {
+        return;
+    }
+    void* manager = g_getWorldTimerManager(world);
+    if (manager != nullptr && g_findTimer(manager, timer) != nullptr)
+    {
+        g_clearTimer(manager, timer);
+        timer.Handle = 0;
+        LOG_DEBUG("Replay: suppressed FE1 non-event spawner %08X-%08X-%08X-%08X",
+            static_cast<unsigned>(spawnerGuid.A), static_cast<unsigned>(spawnerGuid.B),
+            static_cast<unsigned>(spawnerGuid.C), static_cast<unsigned>(spawnerGuid.D));
+    }
+}
+#endif
+
 /** Observes one native spawner after checking class, admitted world, and bounds. */
 void ReplayNativeBindings::ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor)
 {
@@ -2263,6 +2358,9 @@ void ReplayNativeBindings::ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor)
     }
 
     SDK::UWorld* actorWorld = actorLevel->OwningWorld;
+#ifdef _DEBUG
+    SuppressNonEventSpawner(spawner, actorWorld, spawnerGuid);
+#endif
     if (_pendingRearmWorld != nullptr && actorWorld == _pendingRearmWorld
         && ReplaySpawnerCatalog::ContainsGuid(static_cast<std::uint32_t>(spawnerGuid.A),
             static_cast<std::uint32_t>(spawnerGuid.B), static_cast<std::uint32_t>(spawnerGuid.C),

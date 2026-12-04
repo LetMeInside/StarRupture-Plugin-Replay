@@ -41,6 +41,14 @@ public:
     {
         return ContainsGuid(a, b, c, d) && !IsEventDrivenEncounterGuid(a, b, c, d);
     }
+
+    /** Includes the verified B vent outside the 109-entry ordinary reset proof. */
+    static bool IsNonEventSpawnerGuid(std::uint32_t a, std::uint32_t b, std::uint32_t c,
+        std::uint32_t d)
+    {
+        return IsCommonAlienGuid(a, b, c, d)
+            || (a == 0x0946DCBFu && b == 0x419A5747u && c == 0x504321A5u && d == 0xF862CC2Bu);
+    }
 #endif
 
     /** The fixed number of verified ordinary identities represented below. */

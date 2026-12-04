@@ -23,7 +23,7 @@ namespace
             "DisableCommonAliens",
             ConfigValueType::Boolean,
             "false",
-            "Preserve finished common Forgotten Engine vent spawners during reset"
+            "Suppress non-event Forgotten Engine 1 spawners when they load"
         },
 #endif
     };
