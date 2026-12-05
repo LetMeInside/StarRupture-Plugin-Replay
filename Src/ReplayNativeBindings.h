@@ -1,6 +1,6 @@
 /**
- * Owns Replay's controlled ordinary and finale-spawner admission, native reset
- * bindings, and copied world-local GUID evidence without retaining actors.
+ * Owns Replay's ordinary and finale-spawner admission, facility reset staging,
+ * native bindings, and copied world-local GUID evidence without retaining actors.
  */
 #pragma once
 
@@ -21,6 +21,8 @@
 #include "plugin_interface.h"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#include "ReplayTimelineDeviceRegeneration.h"
 
 namespace UC
 {
@@ -355,10 +357,41 @@ private:
         const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
         bool globalActive, int32_t radiation, bool& cancelFinalePreparation);
 
-    /** Prepares both save-backed regeneration batches before the enemy commit begins. */
+    /** Prepares the generator record, infection, and foundable batches before any commit. */
     static bool PrepareRegenerationBatches(SDK::UWorld* world, void* entityManager,
-        std::size_t selectedEnemyTargets, Replay::ReplayInfectionRegeneration& infections,
+        std::size_t selectedEnemyTargets,
+        Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+        Replay::ReplayInfectionRegeneration& infections,
         Replay::ReplayFoundableRegeneration& foundables, bool& cancelFinalePreparation);
+
+    /** Denies the reset if the authored generator actor is resident in either FE1 cell. */
+    static bool ConfirmNoResidentBackupGenerator(SDK::UWorld* world);
+
+    /** Searches one validated FE1 level's actor array for the exact generator GUID. */
+    static bool InspectBackupGeneratorCellActors(const UC::TArray<SDK::AActor*>* actors);
+
+    /** Reads one timeline actor's authored GUID through ModLoader object properties. */
+    static bool ReadTimelineDeviceGuid(SDK::AActor* actor, SDK::FGuid* guid);
+
+    /** Commits the prepared generator entry and ordinary spawner stage after revalidation. */
+    static bool CommitGeneratorAndOrdinaryReset(SDK::UWorld* world,
+        SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+        const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
+        bool globalActive, int32_t radiation,
+        Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+        Replay::ReplayInfectionRegeneration& infections, bool* generatorRecordRemoved,
+        bool& cancelFinalePreparation);
+
+    /** Revalidates prepared state and commits the exact timeline-device record. */
+    static bool CommitTimelineDeviceReset(SDK::UWorld* world,
+        Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+        Replay::ReplayInfectionRegeneration& infections, bool* generatorRecordRemoved,
+        bool& cancelFinalePreparation);
+
+    /** Emits one bounded summary of the generator record mutation result. */
+    static void LogTimelineDeviceCommitResult(
+        const Replay::ReplayTimelineDeviceRegeneration::CommitResult& result);
 
     /** Denies the batch unless every independently supported clean-case check passes. */
     static bool PreflightOrdinarySpawnerBatch(SDK::UWorld* world,

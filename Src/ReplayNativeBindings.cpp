@@ -1,5 +1,5 @@
 /**
- * Resolves native finished-spawner state and runs fail-closed ordinary and finale proofs.
+ * Coordinates facility reset staging, native spawner and timeline mutations, and finale proofs.
  * Resident actor inspection follows only the authoritative world's relevant loaded levels.
  */
 #include "ReplayNativeBindings.h"
@@ -8,11 +8,13 @@
 #include "ReplayFoundableRegeneration.h"
 #include "ReplayInfectionRegeneration.h"
 #include "ReplaySpawnerCatalog.h"
+#include "ReplayTimelineDeviceRegeneration.h"
 #include "Config/Config.h"
 
 #include "plugin_helpers.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #pragma push_macro("min")
@@ -340,9 +342,11 @@ bool ReplayNativeBindings::ResolveRequiredBindings(IPluginSelf* self,
     const bool spawnerBindingsResolved = ResolveOrdinarySpawnerBindings(self, scanner);
     const bool foundableBindingsResolved = Replay::ReplayFoundableRegeneration::ResolveBindings(self, scanner);
     const bool infectionBindingsResolved = Replay::ReplayInfectionRegeneration::ResolveBindings(self, scanner);
+    const bool timelineDeviceBindingsResolved = Replay::ReplayTimelineDeviceRegeneration::ResolveBindings(self, scanner);
     _nativeBindingsResolved = g_isPlayerInForgottenEngine != nullptr
         && spawnerBindingsResolved && massAdmissionBindingsResolved
-        && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved;
+        && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
+        && timelineDeviceBindingsResolved;
 #ifdef _DEBUG
     _nativeBindingsResolved = ResolveDebugSpawnerTimerBindings(self, scanner) && _nativeBindingsResolved;
 #endif
@@ -1516,7 +1520,7 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
 #endif
 }
 
-/** Stages infection and foundable data, then commits the already admitted reset batch. */
+/** Stages local device, infection, and foundable data before committing the admitted reset. */
 bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
@@ -1526,25 +1530,20 @@ bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world
 #ifdef MODLOADER_CLIENT_BUILD
     void* entityManager = nullptr;
     ReadWorldMassEntityManager(world, &entityManager);
+    Replay::ReplayTimelineDeviceRegeneration timelineDevice(_self);
     Replay::ReplayInfectionRegeneration infections;
     Replay::ReplayFoundableRegeneration foundables(_self);
     if (!PrepareRegenerationBatches(world, entityManager, selectedGuids.size(),
-        infections, foundables, cancelFinalePreparation))
+        timelineDevice, infections, foundables, cancelFinalePreparation))
     {
         return false;
     }
 
-    if (world != CurrentWorld() || !infections.ValidatePreparedState())
+    bool generatorRecordRemoved = false;
+    if (!CommitGeneratorAndOrdinaryReset(world, subsystem, finishedSpawnerGuids,
+        selectedGuids, preservedGuids, globalActive, radiation, timelineDevice,
+        infections, &generatorRecordRemoved, cancelFinalePreparation))
     {
-        cancelFinalePreparation = true;
-        LOG_WARN("Replay: FE1 reset denied before live mutation; infection records changed after preparation");
-        return false;
-    }
-
-    if (!ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, preservedGuids, globalActive, radiation))
-    {
-        cancelFinalePreparation = true;
         return false;
     }
 
@@ -1552,7 +1551,8 @@ bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world
     if (!infectionResult.Succeeded)
     {
         cancelFinalePreparation = true;
-        LOG_ERROR("Replay: infection commit failed; facility reset=failed; ordinary-reset-stage=committed ordinary-targets=%llu infection-records-restored=%llu infection-native-writes=%llu foundable-commit=no finale-preparation=cancelled",
+        LOG_ERROR("Replay: infection commit failed; facility reset=failed; generator-record-removed=%s ordinary-reset-stage=committed ordinary-targets=%llu infection-records-restored=%llu infection-native-writes=%llu foundable-commit=no finale-preparation=cancelled",
+            generatorRecordRemoved ? "yes" : "no",
             static_cast<unsigned long long>(selectedGuids.size()),
             static_cast<unsigned long long>(infectionResult.RestoredRecords),
             static_cast<unsigned long long>(infectionResult.NativeWrites));
@@ -1574,13 +1574,138 @@ bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world
 #endif
 }
 
-/** Prepares infection first, then foundables, without committing either live batch. */
+/** Commits the staged generator record and ordinary reset after final validation. */
+bool ReplayNativeBindings::CommitGeneratorAndOrdinaryReset(SDK::UWorld* world,
+    SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+    const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
+    bool globalActive, int32_t radiation,
+    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+    Replay::ReplayInfectionRegeneration& infections, bool* generatorRecordRemoved,
+    bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || world != CurrentWorld() || subsystem == nullptr
+        || finishedSpawnerGuids == nullptr || g_unregisterExecutedSpawnerGuid == nullptr)
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before generator commit; ordinary native reset preflight is unavailable");
+        return false;
+    }
+
+    if (!CommitTimelineDeviceReset(world, timelineDevice, infections,
+        generatorRecordRemoved, cancelFinalePreparation))
+    {
+        return false;
+    }
+
+    if (ApplyFinishedSpawnerReset(world, subsystem, finishedSpawnerGuids,
+        selectedGuids, preservedGuids, globalActive, radiation))
+    {
+        return true;
+    }
+
+    cancelFinalePreparation = true;
+    LOG_ERROR("Replay: ordinary reset failed after generator record reset; generator-record-removed=%s foundable=not-committed infection=not-committed finale-preparation=cancelled",
+        *generatorRecordRemoved ? "yes" : "no");
+    return false;
+#else
+    (void)world;
+    (void)subsystem;
+    (void)finishedSpawnerGuids;
+    (void)selectedGuids;
+    (void)preservedGuids;
+    (void)globalActive;
+    (void)radiation;
+    (void)timelineDevice;
+    (void)infections;
+    (void)generatorRecordRemoved;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Revalidates prepared state and commits the exact timeline-device record. */
+bool ReplayNativeBindings::CommitTimelineDeviceReset(SDK::UWorld* world,
+    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+    Replay::ReplayInfectionRegeneration& infections, bool* generatorRecordRemoved,
+    bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (generatorRecordRemoved == nullptr || world != CurrentWorld()
+        || !timelineDevice.ValidatePreparedState() || !infections.ValidatePreparedState())
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; generator, infection, or world state changed after preparation");
+        return false;
+    }
+
+    *generatorRecordRemoved = false;
+    const Replay::ReplayTimelineDeviceRegeneration::CommitResult timelineResult = timelineDevice.Commit();
+    *generatorRecordRemoved = timelineResult.RecordRemoved;
+    LogTimelineDeviceCommitResult(timelineResult);
+    if (!timelineResult.Succeeded)
+    {
+        cancelFinalePreparation = true;
+        LOG_ERROR("Replay: generator commit failed before ordinary, infection, foundable, and finale commits; removal-attempted=%s removed-verified=%s post-state-verified=%s entries-before/after=%llu/%llu",
+            timelineResult.RemovalAttempted ? "yes" : "no",
+            timelineResult.RecordRemoved ? "yes" : "no",
+            timelineResult.PostStateVerified ? "yes" : "no",
+            static_cast<unsigned long long>(timelineResult.EntriesBefore),
+            static_cast<unsigned long long>(timelineResult.EntriesAfter));
+        return false;
+    }
+
+    return true;
+#else
+    (void)world;
+    (void)timelineDevice;
+    (void)infections;
+    (void)generatorRecordRemoved;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Emits one bounded summary of the generator record mutation result. */
+void ReplayNativeBindings::LogTimelineDeviceCommitResult(
+    const Replay::ReplayTimelineDeviceRegeneration::CommitResult& result)
+{
+    LOG_INFO("Replay: backup generator record reset=%s removed=%s removal-attempted=%s post-state-verified=%s entries-before/after=%llu/%llu unrelated-preserved=%llu",
+        result.Succeeded ? "verified" : "failed",
+        result.RecordRemoved ? "yes"
+            : result.TargetWasPresent ? "not-verified" : "no-op-already-absent",
+        result.RemovalAttempted ? "yes" : "no",
+        result.PostStateVerified ? "yes" : "no",
+        static_cast<unsigned long long>(result.EntriesBefore),
+        static_cast<unsigned long long>(result.EntriesAfter),
+        static_cast<unsigned long long>(result.UnrelatedEntriesPreserved));
+}
+
+/** Prepares the generator record, infection, and foundable batches without mutating them. */
 bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
     void* entityManager, std::size_t selectedEnemyTargets,
+    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
     Replay::ReplayInfectionRegeneration& infections,
     Replay::ReplayFoundableRegeneration& foundables, bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    if (!ConfirmNoResidentBackupGenerator(world))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; backup generator residency is present or could not be verified");
+        return false;
+    }
+
+    LOG_INFO("Replay: facility reset backup generator record preparation starting");
+    if (!timelineDevice.Prepare(gameState))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; backup generator record preparation failed");
+        return false;
+    }
+
     LOG_INFO("Replay: facility reset infection regeneration preparation starting; selected ordinary enemy targets=%llu",
         static_cast<unsigned long long>(selectedEnemyTargets));
     if (!infections.Prepare(world))
@@ -1604,9 +1729,130 @@ bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
     (void)world;
     (void)entityManager;
     (void)selectedEnemyTargets;
+    (void)timelineDevice;
     (void)infections;
     (void)foundables;
     (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Denies the reset if the authored generator actor is resident in either FE1 cell. */
+bool ReplayNativeBindings::ConfirmNoResidentBackupGenerator(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || world->Levels.Num() == 0)
+    {
+        return false;
+    }
+
+    for (SDK::ULevel* level : world->Levels)
+    {
+        if (level == nullptr || level->OwningWorld != world)
+        {
+            return false;
+        }
+
+        std::string packageName;
+        if (!GetLevelCellPackageName(level, &packageName))
+        {
+            return false;
+        }
+
+        if (packageName != "03JM1CC1FKTV1XF8LLAK33GZ6"
+            && packageName != "AYOFNATHQWXWUMWFVMYXDQWOB")
+        {
+            continue;
+        }
+
+        if (!InspectBackupGeneratorCellActors(&level->Actors))
+        {
+            return false;
+        }
+    }
+
+    return true;
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Searches one validated FE1 level's actor array for the exact generator GUID. */
+bool ReplayNativeBindings::InspectBackupGeneratorCellActors(
+    const UC::TArray<SDK::AActor*>* actors)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actors == nullptr)
+    {
+        return false;
+    }
+
+    for (SDK::AActor* actor : *actors)
+    {
+        if (actor == nullptr)
+        {
+            continue;
+        }
+
+        if (actor->Class == nullptr)
+        {
+            return false;
+        }
+
+        if (IsActorClass(actor, "CrMegamachineTimelineDevice"))
+        {
+            SDK::FGuid guid{};
+            if (!ReadTimelineDeviceGuid(actor, &guid)
+                || Replay::ReplayTimelineDeviceRegeneration::IsGeneratorGuid(guid))
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+#else
+    (void)actors;
+    return false;
+#endif
+}
+
+/** Reads one timeline actor's authored GUID through ModLoader object properties. */
+bool ReplayNativeBindings::ReadTimelineDeviceGuid(SDK::AActor* actor, SDK::FGuid* guid)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actor == nullptr || guid == nullptr || _self == nullptr || _self->hooks == nullptr
+        || _self->hooks->ObjectProperties == nullptr || !_self->hooks->ObjectProperties->IsReady())
+    {
+        return false;
+    }
+
+    auto* properties = _self->hooks->ObjectProperties;
+    PluginPropertyHandle property = properties->FindPropertyOnObject(actor, "Guid");
+    if (property == nullptr || properties->GetPropertySize(property) != sizeof(SDK::FGuid))
+    {
+        return false;
+    }
+
+    char structName[64]{};
+    if (!properties->GetPropertyStructTypeName(property, structName, sizeof(structName))
+        || std::strcmp(structName, "Guid") != 0)
+    {
+        return false;
+    }
+
+    void* rawGuid = properties->GetPropertyRawPtr(actor, property);
+    if (rawGuid == nullptr)
+    {
+        return false;
+    }
+
+    *guid = *static_cast<const SDK::FGuid*>(rawGuid);
+    return true;
+#else
+    (void)actor;
+    (void)guid;
     return false;
 #endif
 }
