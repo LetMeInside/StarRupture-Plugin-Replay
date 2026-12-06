@@ -1,5 +1,6 @@
 /**
- * Coordinates facility reset staging, native spawner and timeline mutations, and finale proofs.
+ * Coordinates facility reset staging, native spawner and timeline mutations, finale proofs,
+ * and bounded Client Debug evidence for the existing RedKeycard validation hook.
  * Resident actor inspection follows only the authoritative world's relevant loaded levels.
  */
 #include "ReplayNativeBindings.h"
@@ -7,6 +8,9 @@
 #include "ReplayFinaleSpawnerCatalog.h"
 #include "ReplayFoundableRegeneration.h"
 #include "ReplayInfectionRegeneration.h"
+#include "ReplayDoorRegeneration.h"
+#include "ReplayCentralCoreSpawnerRegeneration.h"
+#include "ReplayCompletionPresentation.h"
 #include "ReplaySpawnerCatalog.h"
 #include "ReplayTimelineDeviceRegeneration.h"
 #include "Config/Config.h"
@@ -60,6 +64,17 @@ namespace
     using UnregisterExecutedSpawnerGuidFunction =
         bool(__fastcall*)(SDK::UMassEnemySpawnSubsystem*, SDK::FGuid);
 
+    using HasRequiredCardFunction =
+        bool(__fastcall*)(SDK::ACrMegamachineDoor*);
+
+    HasRequiredCardFunction g_originalHasRequiredCard = nullptr;
+
+    std::int32_t g_liveDoorWasOpenedOffset = -1;
+    std::uint32_t g_liveDoorWasOpenedSize = 0;
+    PluginFieldCandidate g_liveDoorWasOpenedRows[]{
+        { 130045, 0x32A, sizeof(bool), 0, nullptr }
+    };
+
 #ifdef _DEBUG
     using GetWorldTimerManagerFunction = void*(__fastcall*)(const SDK::UWorld*);
     using FindTimerFunction = void*(__fastcall*)(void*, const SDK::FTimerHandle&);
@@ -101,6 +116,8 @@ namespace
 }
 
 IPluginSelf* ReplayNativeBindings::_self = nullptr;
+HookHandle ReplayNativeBindings::_hasRequiredCardHook = nullptr;
+std::uintptr_t ReplayNativeBindings::_hasRequiredCardAddress = 0;
 bool ReplayNativeBindings::_nativeBindingsResolved = false;
 bool ReplayNativeBindings::_saveLoadRearmPending = false;
 bool ReplayNativeBindings::_resetBatchAttempted = false;
@@ -121,6 +138,8 @@ std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::_observedSpawner
 std::vector<std::array<std::uint32_t, 4>> ReplayNativeBindings::_resetSpawnerGuids{};
 #if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
 bool ReplayNativeBindings::_debugSuppressionReported = false;
+std::array<ReplayNativeBindings::RedKeycardDiagnosticSnapshot, 3>
+    ReplayNativeBindings::_lastRedKeycardDiagnostics{};
 #endif
 
 /** Sends a v72 function request to the loader's map before using the supplied fallback pattern. */
@@ -288,6 +307,28 @@ bool ReplayNativeBindings::ResolveOrdinarySpawnerBindings(IPluginSelf* self,
 #endif
 }
 
+#ifdef MODLOADER_CLIENT_BUILD
+/** Resolves the CL-130045 actor field used to release the FE1 RedKeycard restriction.
+ * @param self Replay plugin identity used by the interface 72 field resolver.
+ * @param scanner Initialization-time field resolver supplied by ModLoader.
+ * @return True only when the native field offset and size match the verified layout.
+ */
+bool ReplayNativeBindings::ResolveLiveDoorWasOpenedField(IPluginSelf* self,
+    IPluginHookScanner* scanner)
+{
+    g_liveDoorWasOpenedOffset = -1;
+    g_liveDoorWasOpenedSize = 0;
+    const bool fieldResolved = ResolveNativeField(scanner, self,
+        "ACrMegamachineDoor::bWasOpened", "ACrMegamachineDoor", "bWasOpened",
+        PLUGIN_FIELD_NATIVE, sizeof(bool), 0x32A, g_liveDoorWasOpenedRows, 1,
+        &g_liveDoorWasOpenedOffset, &g_liveDoorWasOpenedSize);
+    return fieldResolved && g_liveDoorWasOpenedOffset >= 0
+        && g_liveDoorWasOpenedSize == sizeof(bool)
+        && static_cast<std::size_t>(g_liveDoorWasOpenedOffset)
+            <= sizeof(SDK::ACrMegamachineDoor) - sizeof(bool);
+}
+#endif
+
 #if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
 /** Binds the three operations used to cancel an actor's native creation timer. */
 bool ReplayNativeBindings::ResolveDebugSpawnerTimerBindings(IPluginSelf* self, IPluginHookScanner* scanner)
@@ -306,6 +347,7 @@ bool ReplayNativeBindings::ResolveDebugSpawnerTimerBindings(IPluginSelf* self, I
             PLUGIN_SCAN_FUNCTION_START));
     return g_getWorldTimerManager && g_findTimer && g_clearTimer;
 }
+
 #endif
 
 /** Resolves required Client predicates and native mutation bindings during loader initialization. */
@@ -321,6 +363,7 @@ bool ReplayNativeBindings::ResolveRequiredBindings(IPluginSelf* self,
     g_getMassEntitySubsystem = nullptr;
     g_isMassEntityValid = nullptr;
     g_unregisterExecutedSpawnerGuid = nullptr;
+    _hasRequiredCardAddress = 0;
     g_liveFinishedSpawnerGuidsOffset = -1;
     g_liveFinishedSpawnerGuidsSize = 0;
     g_handlerSpawnersOffset = -1;
@@ -329,24 +372,36 @@ bool ReplayNativeBindings::ResolveRequiredBindings(IPluginSelf* self,
     g_massEntityManagerFieldSize = 0;
     g_spawnRequestsOffset = -1;
     g_spawnRequestsSize = 0;
+    g_liveDoorWasOpenedOffset = -1;
+    g_liveDoorWasOpenedSize = 0;
     if (self == nullptr || scanner == nullptr)
     {
         return false;
     }
 
+    const bool liveDoorFieldResolved = ResolveLiveDoorWasOpenedField(self, scanner);
+
     g_isPlayerInForgottenEngine = reinterpret_cast<IsPlayerInForgottenEngineFunction>(
         ResolveNativeAddress(scanner, self, "ACrCharacterPlayerBase::IsPlayerInForgottenEngine",
             nullptr, PLUGIN_SCAN_FUNCTION_START));
+    _hasRequiredCardAddress = ResolveNativeAddress(scanner, self,
+        "ACrMegamachineDoor::HasRequiredCard",
+        "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",
+        PLUGIN_SCAN_FUNCTION_START);
     const bool massAdmissionBindingsResolved = ResolveMassAdmissionBindings(self, scanner);
     const bool requestBindingsResolved = ResolvePendingRequestBindings(self, scanner);
     const bool spawnerBindingsResolved = ResolveOrdinarySpawnerBindings(self, scanner);
     const bool foundableBindingsResolved = Replay::ReplayFoundableRegeneration::ResolveBindings(self, scanner);
     const bool infectionBindingsResolved = Replay::ReplayInfectionRegeneration::ResolveBindings(self, scanner);
     const bool timelineDeviceBindingsResolved = Replay::ReplayTimelineDeviceRegeneration::ResolveBindings(self, scanner);
+    const bool centralCoreSpawnerBindingsResolved =
+        Replay::ReplayCentralCoreSpawnerRegeneration::ResolveBindings(self, scanner);
     _nativeBindingsResolved = g_isPlayerInForgottenEngine != nullptr
+        && _hasRequiredCardAddress != 0
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
-        && timelineDeviceBindingsResolved;
+        && timelineDeviceBindingsResolved && centralCoreSpawnerBindingsResolved
+        && liveDoorFieldResolved;
 #ifdef _DEBUG
     _nativeBindingsResolved = ResolveDebugSpawnerTimerBindings(self, scanner) && _nativeBindingsResolved;
 #endif
@@ -381,16 +436,64 @@ bool ReplayNativeBindings::InitializeRuntime(IPluginSelf* self)
     return true;
 }
 
+/** Installs a reversible per-door gate without changing serialized door or player state. */
+bool ReplayNativeBindings::InstallKeycardProgressionRestriction()
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (_self == nullptr || _self->hooks == nullptr || _self->hooks->Hooks == nullptr
+        || _self->hooks->Hooks->Install == nullptr || _self->hooks->Hooks->Remove == nullptr
+        || _hasRequiredCardAddress == 0)
+    {
+        return false;
+    }
+
+    g_originalHasRequiredCard = nullptr;
+    _hasRequiredCardHook = _self->hooks->Hooks->Install(_hasRequiredCardAddress,
+        reinterpret_cast<void*>(&ReplayNativeBindings::HasRequiredCardDetour),
+        reinterpret_cast<void**>(&g_originalHasRequiredCard));
+    if (_hasRequiredCardHook == nullptr || g_originalHasRequiredCard == nullptr)
+    {
+        if (_hasRequiredCardHook != nullptr && _self->hooks->Hooks->Remove != nullptr)
+        {
+            _self->hooks->Hooks->Remove(_hasRequiredCardHook);
+        }
+
+        _hasRequiredCardHook = nullptr;
+        g_originalHasRequiredCard = nullptr;
+        LOG_ERROR("Replay: FE1 RedKeycard progression hook installation failed");
+        return false;
+    }
+
+    LOG_INFO("Replay: FE1 RedKeycard progression restriction installed at native door validation");
+    return true;
+#else
+    return true;
+#endif
+}
+
 /** Clears transient world eligibility and the one required Client function pointer. */
 void ReplayNativeBindings::Shutdown()
 {
     CancelSaveLoadRearm(nullptr);
+#ifdef MODLOADER_CLIENT_BUILD
+    if (_hasRequiredCardHook != nullptr && _self != nullptr && _self->hooks != nullptr
+        && _self->hooks->Hooks != nullptr && _self->hooks->Hooks->Remove != nullptr)
+    {
+        _self->hooks->Hooks->Remove(_hasRequiredCardHook);
+    }
+
+    _hasRequiredCardHook = nullptr;
+    g_originalHasRequiredCard = nullptr;
+#endif
     _self = nullptr;
 #ifdef MODLOADER_CLIENT_BUILD
+    g_liveDoorWasOpenedOffset = -1;
+    g_liveDoorWasOpenedSize = 0;
 #ifdef _DEBUG
     g_getWorldTimerManager = nullptr;
     g_findTimer = nullptr;
     g_clearTimer = nullptr;
+    _lastRedKeycardDiagnostics = {};
 #endif
     g_isPlayerInForgottenEngine = nullptr;
     g_getMassEnemySpawnSubsystem = nullptr;
@@ -608,9 +711,9 @@ bool ReplayNativeBindings::ApplyFinaleReplayPreparation(SDK::UWorld* world,
     _finaleRadiationBefore = radiation;
     _finaleReplayPrepared = true;
     _finaleChildTimelineMask = 0;
-    LOG_INFO("Replay: finale save-load preparation passed; station record held Running at time 0, activation and contamination retained, global Active=yes radiation=%d; awaiting natural station and three child BeginPlay callbacks",
+    LOG_INFO("Replay: finale save-load preparation passed; station record held Running at time 0 while the original restore path settles, global Active=yes radiation=%d; awaiting natural station and three child BeginPlay callbacks",
         radiation);
-    if (!VerifyPreparedFinaleState(world, radiation))
+    if (!VerifyPreparedFinaleState(world, radiation, false))
     {
         _finaleReplayPrepared = false;
         LOG_WARN("Replay: finale reset denied after preparation; authoritative state verification failed");
@@ -1200,7 +1303,7 @@ bool ReplayNativeBindings::ApplyPreparedFinaleToResidentActors(SDK::UWorld* worl
         return false;
     }
 
-    if (!VerifyPreparedFinaleState(world, _finaleRadiationBefore))
+    if (!VerifyPreparedFinaleState(world, _finaleRadiationBefore, false))
     {
         LOG_WARN("Replay: finale resident rearm denied; prepared station record or global progression changed before actor initialization");
         _finaleReplayPrepared = false;
@@ -1227,7 +1330,8 @@ bool ReplayNativeBindings::ApplyPreparedFinaleToResidentActors(SDK::UWorld* worl
 
     _finaleReplayPrepared = false;
     _finaleReplayLevel = nullptr;
-    LOG_INFO("Replay: original Forgotten Engine finale rearm applied once; ready for ordinary ACTIVATE and native timeline-owned wave activation");
+    ReplayCompletionPresentation::ArmReplayCompletion(world);
+    LOG_INFO("Replay: local Control Station core requirement restored and original finale timelines reset; ready for native core acceptance before ACTIVATE");
     return true;
 #else
     (void)world;
@@ -1236,19 +1340,19 @@ bool ReplayNativeBindings::ApplyPreparedFinaleToResidentActors(SDK::UWorld* worl
 #endif
 }
 
-/** Rewinds the placed parent before invoking its authored ReadyToStart setter. */
+/** Rewinds the parent and restores the local station's authored core requirement. */
 bool ReplayNativeBindings::RearmResidentFinaleStation(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine* station)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || station == nullptr || _finaleChildTimelineMask != 0x07
-        || !ResetFinaleTimeline(station) || !SetFinaleStationReady(station))
+        || !ResetFinaleTimeline(station) || !SetFinaleStationMissingParts(station))
     {
         return false;
     }
 
     station->SaveMachineState();
-    if (!VerifyPreparedFinaleState(world, _finaleRadiationBefore))
+    if (!VerifyPreparedFinaleState(world, _finaleRadiationBefore, true))
     {
         LOG_WARN("Replay: finale reset denied after resident rearm; station record or global progression verification failed");
         return false;
@@ -1263,7 +1367,8 @@ bool ReplayNativeBindings::RearmResidentFinaleStation(SDK::UWorld* world,
 }
 
 /** Calls the exact placed Blueprint setter through its supplied class metadata. */
-bool ReplayNativeBindings::SetFinaleStationReady(SDK::ACrMegamachineMainEngine* station)
+bool ReplayNativeBindings::SetFinaleStationMissingParts(
+    SDK::ACrMegamachineMainEngine* station)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (station == nullptr || !IsExactFinaleStation(station) || station->Class == nullptr)
@@ -1280,18 +1385,20 @@ bool ReplayNativeBindings::SetFinaleStationReady(SDK::ACrMegamachineMainEngine* 
     }
 
     std::uint64_t stateParameter = static_cast<std::uint8_t>(
-        SDK::ECrMegamachineDeviceState::ReadyToStart);
+        SDK::ECrMegamachineDeviceState::MissingParts);
     station->ProcessEvent(stateSetter, &stateParameter);
-    return station->State == SDK::ECrMegamachineDeviceState::ReadyToStart;
+    station->bWasActivated = false;
+    return station->State == SDK::ECrMegamachineDeviceState::MissingParts
+        && !station->bWasActivated;
 #else
     (void)station;
     return false;
 #endif
 }
 
-/** Confirms local Ready state and unchanged Active/radiation after each preparation stage. */
+/** Confirms local station phase and unchanged Active/radiation after each preparation stage. */
 bool ReplayNativeBindings::VerifyPreparedFinaleState(SDK::UWorld* world,
-    int32_t radiationBefore)
+    int32_t radiationBefore, bool localCoreRequirementRestored)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
@@ -1302,13 +1409,18 @@ bool ReplayNativeBindings::VerifyPreparedFinaleState(SDK::UWorld* world,
     const int32_t radiationAfter = gameState != nullptr
         && gameState->MapMenuDataReplicationHelper != nullptr
         ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
-    const SDK::ECrMegamachineDeviceState expectedState = _finaleChildTimelineMask == 0x07
-        ? SDK::ECrMegamachineDeviceState::ReadyToStart
-        : SDK::ECrMegamachineDeviceState::Running;
-    const bool stationRecordValid = recordKnown && record != nullptr && record->bWasActivated
+    const SDK::ECrMegamachineDeviceState expectedState = localCoreRequirementRestored
+        ? SDK::ECrMegamachineDeviceState::MissingParts
+        : _finaleChildTimelineMask == 0x07
+            ? SDK::ECrMegamachineDeviceState::ReadyToStart
+            : SDK::ECrMegamachineDeviceState::Running;
+    const bool stationActivationValid = record != nullptr
+        && record->bWasActivated != localCoreRequirementRestored;
+    const bool stationRecordValid = recordKnown && record != nullptr && stationActivationValid
         && record->State == expectedState && record->CurrentTime == 0.0f;
-    LOG_INFO("Replay: finale state verification station=%s record-state=%d time=%.3f FE-active=%s radiation-before/after=%d/%d",
+    LOG_INFO("Replay: finale state verification station=%s local-core-required=%s record-state=%d time=%.3f FE-active=%s radiation-before/after=%d/%d",
         stationRecordValid ? "valid" : "invalid",
+        localCoreRequirementRestored ? "yes" : "no",
         record != nullptr ? static_cast<int32_t>(record->State) : -1,
         record != nullptr ? record->CurrentTime : -1.0f,
         completionKnown && globalActive ? "Active" : "changed/unknown",
@@ -1318,6 +1430,7 @@ bool ReplayNativeBindings::VerifyPreparedFinaleState(SDK::UWorld* world,
 #else
     (void)world;
     (void)radiationBefore;
+    (void)localCoreRequirementRestored;
     return false;
 #endif
 }
@@ -1338,6 +1451,13 @@ bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& c
         disableCommonAliens ? "on" : "off");
 #endif
 
+    bool disableDoorResets = false;
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+    disableDoorResets = ReplayConfig::ReadDisableDoorResets(_self);
+#endif
+    LOG_INFO("Replay: FE1 facility reset effective DisableDoorResets=%s",
+        disableDoorResets ? "on" : "off");
+
     SDK::UMassEnemySpawnSubsystem* subsystem = nullptr;
     void* finishedSpawnerGuids = nullptr;
     std::size_t matchingBefore = 0;
@@ -1355,7 +1475,7 @@ bool ReplayNativeBindings::ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& c
     }
 
     _resetBatchApplied = ApplyAdmittedReset(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, preservedBefore, cancelFinalePreparation);
+        selectedGuids, preservedBefore, disableDoorResets, cancelFinalePreparation);
     return _resetBatchApplied;
 #else
     (void)world;
@@ -1490,7 +1610,7 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
-    bool& cancelFinalePreparation)
+    bool disableDoorResets, bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     _resetSpawnerGuids = selectedGuids;
@@ -1508,33 +1628,46 @@ bool ReplayNativeBindings::ApplyAdmittedReset(SDK::UWorld* world,
     }
 
     return PrepareAndApplyRegenerationBatches(world, subsystem, finishedSpawnerGuids,
-        selectedGuids, preservedGuids, globalActive, radiation, cancelFinalePreparation);
+        selectedGuids, preservedGuids, globalActive, radiation, disableDoorResets,
+        cancelFinalePreparation);
 #else
     (void)world;
     (void)subsystem;
     (void)finishedSpawnerGuids;
     (void)selectedGuids;
     (void)preservedGuids;
+    (void)disableDoorResets;
     (void)cancelFinalePreparation;
     return false;
 #endif
 }
 
-/** Stages local device, infection, and foundable data before committing the admitted reset. */
+/** Stages facility-local devices, doors, infections, and foundables before commit. */
 bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
-    bool globalActive, int32_t radiation, bool& cancelFinalePreparation)
+    bool globalActive, int32_t radiation, bool disableDoorResets,
+    bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     void* entityManager = nullptr;
     ReadWorldMassEntityManager(world, &entityManager);
     Replay::ReplayTimelineDeviceRegeneration timelineDevice(_self);
+    Replay::ReplayDoorRegeneration doors(_self);
     Replay::ReplayInfectionRegeneration infections;
     Replay::ReplayFoundableRegeneration foundables(_self);
+    Replay::ReplayCentralCoreSpawnerRegeneration centralCoreSpawner(_self);
+    if (!centralCoreSpawner.Prepare(world))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; Central Core spawner admission failed");
+        return false;
+    }
+
     if (!PrepareRegenerationBatches(world, entityManager, selectedGuids.size(),
-        timelineDevice, infections, foundables, cancelFinalePreparation))
+        timelineDevice, doors, infections, foundables, disableDoorResets,
+        cancelFinalePreparation))
     {
         return false;
     }
@@ -1542,24 +1675,25 @@ bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world
     bool generatorRecordRemoved = false;
     if (!CommitGeneratorAndOrdinaryReset(world, subsystem, finishedSpawnerGuids,
         selectedGuids, preservedGuids, globalActive, radiation, timelineDevice,
-        infections, &generatorRecordRemoved, cancelFinalePreparation))
+        doors, infections, disableDoorResets, &generatorRecordRemoved,
+        cancelFinalePreparation))
     {
         return false;
     }
 
-    const Replay::ReplayInfectionRegeneration::CommitResult infectionResult = infections.Commit();
-    if (!infectionResult.Succeeded)
+    if (!CommitInfectionAndFoundableBatches(infections, foundables,
+        generatorRecordRemoved, selectedGuids.size(), cancelFinalePreparation))
+    {
+        return false;
+    }
+
+    if (!centralCoreSpawner.Commit(world))
     {
         cancelFinalePreparation = true;
-        LOG_ERROR("Replay: infection commit failed; facility reset=failed; generator-record-removed=%s ordinary-reset-stage=committed ordinary-targets=%llu infection-records-restored=%llu infection-native-writes=%llu foundable-commit=no finale-preparation=cancelled",
-            generatorRecordRemoved ? "yes" : "no",
-            static_cast<unsigned long long>(selectedGuids.size()),
-            static_cast<unsigned long long>(infectionResult.RestoredRecords),
-            static_cast<unsigned long long>(infectionResult.NativeWrites));
+        LOG_ERROR("Replay: FE1 reset failed during Central Core spawner rearm; finale preparation cancelled");
         return false;
     }
 
-    foundables.Commit();
     return true;
 #else
     (void)world;
@@ -1569,6 +1703,40 @@ bool ReplayNativeBindings::PrepareAndApplyRegenerationBatches(SDK::UWorld* world
     (void)preservedGuids;
     (void)globalActive;
     (void)radiation;
+    (void)disableDoorResets;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Commits prepared infection state before its linked foundable inventories. */
+bool ReplayNativeBindings::CommitInfectionAndFoundableBatches(
+    Replay::ReplayInfectionRegeneration& infections,
+    Replay::ReplayFoundableRegeneration& foundables,
+    bool generatorRecordRemoved, std::size_t selectedEnemyTargets,
+    bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    const Replay::ReplayInfectionRegeneration::CommitResult infectionResult = infections.Commit();
+    if (!infectionResult.Succeeded)
+    {
+        cancelFinalePreparation = true;
+        LOG_ERROR("Replay: infection commit failed; facility reset=failed; generator-record-removed=%s ordinary-targets=%llu cyst-records-restored=%llu area-volume-records-restored=%llu infection-native-writes=%llu foundable-commit=no finale-preparation=cancelled",
+            generatorRecordRemoved ? "yes" : "no",
+            static_cast<unsigned long long>(selectedEnemyTargets),
+            static_cast<unsigned long long>(infectionResult.RestoredRecords),
+            static_cast<unsigned long long>(infectionResult.RestoredAreaVolumeRecords),
+            static_cast<unsigned long long>(infectionResult.NativeWrites));
+        return false;
+    }
+
+    foundables.Commit();
+    return true;
+#else
+    (void)infections;
+    (void)foundables;
+    (void)generatorRecordRemoved;
+    (void)selectedEnemyTargets;
     (void)cancelFinalePreparation;
     return false;
 #endif
@@ -1581,20 +1749,20 @@ bool ReplayNativeBindings::CommitGeneratorAndOrdinaryReset(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
     bool globalActive, int32_t radiation,
     Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
-    Replay::ReplayInfectionRegeneration& infections, bool* generatorRecordRemoved,
+    Replay::ReplayDoorRegeneration& doors,
+    Replay::ReplayInfectionRegeneration& infections, bool disableDoorResets,
+    bool* generatorRecordRemoved,
     bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || world != CurrentWorld() || subsystem == nullptr
-        || finishedSpawnerGuids == nullptr || g_unregisterExecutedSpawnerGuid == nullptr)
+    if (!ValidateGeneratorResetCommitContext(world, subsystem, finishedSpawnerGuids,
+        cancelFinalePreparation))
     {
-        cancelFinalePreparation = true;
-        LOG_WARN("Replay: FE1 reset denied before generator commit; ordinary native reset preflight is unavailable");
         return false;
     }
 
-    if (!CommitTimelineDeviceReset(world, timelineDevice, infections,
-        generatorRecordRemoved, cancelFinalePreparation))
+    if (!CommitDoorAndTimelineDeviceReset(world, timelineDevice, doors, infections,
+        disableDoorResets, generatorRecordRemoved, cancelFinalePreparation))
     {
         return false;
     }
@@ -1605,9 +1773,7 @@ bool ReplayNativeBindings::CommitGeneratorAndOrdinaryReset(SDK::UWorld* world,
         return true;
     }
 
-    cancelFinalePreparation = true;
-    LOG_ERROR("Replay: ordinary reset failed after generator record reset; generator-record-removed=%s foundable=not-committed infection=not-committed finale-preparation=cancelled",
-        *generatorRecordRemoved ? "yes" : "no");
+    ReportOrdinaryResetFailure(*generatorRecordRemoved, cancelFinalePreparation);
     return false;
 #else
     (void)world;
@@ -1618,36 +1784,79 @@ bool ReplayNativeBindings::CommitGeneratorAndOrdinaryReset(SDK::UWorld* world,
     (void)globalActive;
     (void)radiation;
     (void)timelineDevice;
+    (void)doors;
     (void)infections;
+    (void)disableDoorResets;
     (void)generatorRecordRemoved;
     (void)cancelFinalePreparation;
     return false;
 #endif
 }
 
-/** Revalidates prepared state and commits the exact timeline-device record. */
-bool ReplayNativeBindings::CommitTimelineDeviceReset(SDK::UWorld* world,
-    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
-    Replay::ReplayInfectionRegeneration& infections, bool* generatorRecordRemoved,
+/** Cancels finale preparation and reports an ordinary reset failure after device commit. */
+void ReplayNativeBindings::ReportOrdinaryResetFailure(bool generatorRecordRemoved,
+    bool& cancelFinalePreparation)
+{
+    cancelFinalePreparation = true;
+    LOG_ERROR("Replay: ordinary reset failed after door/generator record reset; generator-record-removed=%s foundable=not-committed infection=not-committed finale-preparation=cancelled",
+        generatorRecordRemoved ? "yes" : "no");
+}
+
+/** Validates the live world and native subsystem required by the commit stage. */
+bool ReplayNativeBindings::ValidateGeneratorResetCommitContext(SDK::UWorld* world,
+    SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (generatorRecordRemoved == nullptr || world != CurrentWorld()
-        || !timelineDevice.ValidatePreparedState() || !infections.ValidatePreparedState())
+    if (world != nullptr && world == CurrentWorld() && subsystem != nullptr
+        && finishedSpawnerGuids != nullptr && g_unregisterExecutedSpawnerGuid != nullptr)
+    {
+        return true;
+    }
+
+    cancelFinalePreparation = true;
+    LOG_WARN("Replay: FE1 reset denied before generator commit; ordinary native reset preflight is unavailable");
+    return false;
+#else
+    (void)world;
+    (void)subsystem;
+    (void)finishedSpawnerGuids;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Commits verified door and timeline records after validating the staged reset state. */
+bool ReplayNativeBindings::CommitDoorAndTimelineDeviceReset(SDK::UWorld* world,
+    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+    Replay::ReplayDoorRegeneration& doors,
+    Replay::ReplayInfectionRegeneration& infections, bool disableDoorResets,
+    bool* generatorRecordRemoved,
+    bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (generatorRecordRemoved == nullptr
+        || !ValidatePreparedRegenerationBatches(world, timelineDevice, doors,
+            infections, disableDoorResets))
     {
         cancelFinalePreparation = true;
         LOG_WARN("Replay: FE1 reset denied before live mutation; generator, infection, or world state changed after preparation");
         return false;
     }
 
-    *generatorRecordRemoved = false;
+    if (!disableDoorResets && !CommitDoorRegenerationBatch(doors, cancelFinalePreparation))
+    {
+        return false;
+    }
+
     const Replay::ReplayTimelineDeviceRegeneration::CommitResult timelineResult = timelineDevice.Commit();
     *generatorRecordRemoved = timelineResult.RecordRemoved;
     LogTimelineDeviceCommitResult(timelineResult);
     if (!timelineResult.Succeeded)
     {
         cancelFinalePreparation = true;
-        LOG_ERROR("Replay: generator commit failed before ordinary, infection, foundable, and finale commits; removal-attempted=%s removed-verified=%s post-state-verified=%s entries-before/after=%llu/%llu",
+        LOG_ERROR("Replay: generator commit failed after door batch; door-reset=%s ordinary, infection, foundable, and finale commits stopped; removal-attempted=%s removed-verified=%s post-state-verified=%s entries-before/after=%llu/%llu",
+            disableDoorResets ? "skipped" : "committed",
             timelineResult.RemovalAttempted ? "yes" : "no",
             timelineResult.RecordRemoved ? "yes" : "no",
             timelineResult.PostStateVerified ? "yes" : "no",
@@ -1660,8 +1869,59 @@ bool ReplayNativeBindings::CommitTimelineDeviceReset(SDK::UWorld* world,
 #else
     (void)world;
     (void)timelineDevice;
+    (void)doors;
     (void)infections;
+    (void)disableDoorResets;
     (void)generatorRecordRemoved;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Revalidates every staged map and the authoritative world before mutation. */
+bool ReplayNativeBindings::ValidatePreparedRegenerationBatches(SDK::UWorld* world,
+    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+    Replay::ReplayDoorRegeneration& doors,
+    Replay::ReplayInfectionRegeneration& infections, bool disableDoorResets)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    return world == CurrentWorld() && timelineDevice.ValidatePreparedState()
+        && (disableDoorResets || doors.ValidatePreparedState())
+        && infections.ValidatePreparedState();
+#else
+    (void)world;
+    (void)timelineDevice;
+    (void)doors;
+    (void)infections;
+    (void)disableDoorResets;
+    return false;
+#endif
+}
+
+/** Removes verified FE1 door records and confirms all unrelated saved entries remain intact. */
+bool ReplayNativeBindings::CommitDoorRegenerationBatch(
+    Replay::ReplayDoorRegeneration& doors, bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    const Replay::ReplayDoorRegeneration::CommitResult result = doors.Commit();
+    LOG_INFO("Replay: FE1 door reset=%s targets-present=%llu records-removed=%llu infection-controller-door-records-reset=%llu records-preserved=%llu entries-before/after=%llu/%llu",
+        result.Succeeded ? "verified" : "failed",
+        static_cast<unsigned long long>(result.TargetsPresent),
+        static_cast<unsigned long long>(result.RecordsRemoved),
+        static_cast<unsigned long long>(result.RecordsUpdated),
+        static_cast<unsigned long long>(result.RecordsPreserved),
+        static_cast<unsigned long long>(result.EntriesBefore),
+        static_cast<unsigned long long>(result.EntriesAfter));
+    if (result.Succeeded)
+    {
+        return true;
+    }
+
+    cancelFinalePreparation = true;
+    LOG_ERROR("Replay: FE1 reset denied before generator commit; door batch failed verification");
+    return false;
+#else
+    (void)doors;
     (void)cancelFinalePreparation;
     return false;
 #endif
@@ -1686,8 +1946,10 @@ void ReplayNativeBindings::LogTimelineDeviceCommitResult(
 bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
     void* entityManager, std::size_t selectedEnemyTargets,
     Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+    Replay::ReplayDoorRegeneration& doors,
     Replay::ReplayInfectionRegeneration& infections,
-    Replay::ReplayFoundableRegeneration& foundables, bool& cancelFinalePreparation)
+    Replay::ReplayFoundableRegeneration& foundables, bool disableDoorResets,
+    bool& cancelFinalePreparation)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
@@ -1698,6 +1960,44 @@ bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
         return false;
     }
 
+    if (!disableDoorResets && !ConfirmNoResidentFE1Doors(world))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; a native FE1 door is resident or door-cell residency could not be verified");
+        return false;
+    }
+
+    if (!PrepareTimelineAndDoorBatches(gameState, timelineDevice, doors,
+        disableDoorResets, cancelFinalePreparation))
+    {
+        return false;
+    }
+
+    return PrepareEncounterRegenerationBatches(world, entityManager,
+        selectedEnemyTargets, infections, foundables, disableDoorResets,
+        cancelFinalePreparation);
+#else
+    (void)world;
+    (void)entityManager;
+    (void)selectedEnemyTargets;
+    (void)timelineDevice;
+    (void)doors;
+    (void)infections;
+    (void)foundables;
+    (void)disableDoorResets;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Prepares the generator and optional door records without changing persistent state. */
+bool ReplayNativeBindings::PrepareTimelineAndDoorBatches(
+    SDK::ACrGameStateBase* gameState,
+    Replay::ReplayTimelineDeviceRegeneration& timelineDevice,
+    Replay::ReplayDoorRegeneration& doors, bool disableDoorResets,
+    bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
     LOG_INFO("Replay: facility reset backup generator record preparation starting");
     if (!timelineDevice.Prepare(gameState))
     {
@@ -1706,9 +2006,39 @@ bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
         return false;
     }
 
+    if (disableDoorResets)
+    {
+        LOG_INFO("Replay: FE1 door regeneration skipped by Debug.DisableDoorResets; other reset stages continue");
+    }
+    else if (!doors.Prepare(gameState))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: FE1 reset denied before live mutation; complete door batch preparation failed");
+        return false;
+    }
+
+    return true;
+#else
+    (void)gameState;
+    (void)timelineDevice;
+    (void)doors;
+    (void)disableDoorResets;
+    (void)cancelFinalePreparation;
+    return false;
+#endif
+}
+
+/** Stages cysts, optional door-controller records, and foundable inventories before mutation. */
+bool ReplayNativeBindings::PrepareEncounterRegenerationBatches(SDK::UWorld* world,
+    void* entityManager, std::size_t selectedEnemyTargets,
+    Replay::ReplayInfectionRegeneration& infections,
+    Replay::ReplayFoundableRegeneration& foundables,
+    bool disableDoorResets, bool& cancelFinalePreparation)
+{
+#ifdef MODLOADER_CLIENT_BUILD
     LOG_INFO("Replay: facility reset infection regeneration preparation starting; selected ordinary enemy targets=%llu",
         static_cast<unsigned long long>(selectedEnemyTargets));
-    if (!infections.Prepare(world))
+    if (!infections.Prepare(world, !disableDoorResets))
     {
         cancelFinalePreparation = true;
         LOG_WARN("Replay: FE1 reset denied before live mutation; complete infection preparation failed");
@@ -1729,9 +2059,9 @@ bool ReplayNativeBindings::PrepareRegenerationBatches(SDK::UWorld* world,
     (void)world;
     (void)entityManager;
     (void)selectedEnemyTargets;
-    (void)timelineDevice;
     (void)infections;
     (void)foundables;
+    (void)disableDoorResets;
     (void)cancelFinalePreparation;
     return false;
 #endif
@@ -1774,6 +2104,74 @@ bool ReplayNativeBindings::ConfirmNoResidentBackupGenerator(SDK::UWorld* world)
     return true;
 #else
     (void)world;
+    return false;
+#endif
+}
+
+/** Denies door mutation unless the three cells containing persistent FE1 doors are unloaded. */
+bool ReplayNativeBindings::ConfirmNoResidentFE1Doors(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || world->Levels.Num() == 0)
+    {
+        return false;
+    }
+
+    for (SDK::ULevel* level : world->Levels)
+    {
+        if (level == nullptr || level->OwningWorld != world)
+        {
+            return false;
+        }
+
+        std::string packageName;
+        if (!GetLevelCellPackageName(level, &packageName))
+        {
+            return false;
+        }
+
+        const bool doorCell = packageName == "03JM1CC1FKTV1XF8LLAK33GZ6"
+            || packageName == "AYOFNATHQWXWUMWFVMYXDQWOB"
+            || packageName == "3805HNIVPJ4QZD0DISUJO4TOI";
+        if (doorCell && !InspectFE1DoorCellActors(&level->Actors))
+        {
+            return false;
+        }
+    }
+
+    return true;
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Searches only the supplied FE1 cell for a resident native door actor. */
+bool ReplayNativeBindings::InspectFE1DoorCellActors(
+    const UC::TArray<SDK::AActor*>* actors)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actors == nullptr)
+    {
+        return false;
+    }
+
+    for (SDK::AActor* actor : *actors)
+    {
+        if (actor == nullptr)
+        {
+            continue;
+        }
+
+        if (actor->Class == nullptr || IsActorClass(actor, "CrMegamachineDoor"))
+        {
+            return false;
+        }
+    }
+
+    return true;
+#else
+    (void)actors;
     return false;
 #endif
 }
@@ -2614,6 +3012,374 @@ bool ReplayNativeBindings::ReadStationRecord(SDK::ACrGameStateBase* gameState,
     *record = &entry->Value();
     return true;
 }
+
+/** Limits replay card denial to the three FE1 card doors before powered entrance access. */
+bool ReplayNativeBindings::ShouldRestrictRedKeycardShortcut(
+    const SDK::ACrMegamachineDoor* door)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (door == nullptr || _self == nullptr || !ReplayConfig::IsEnabled())
+    {
+        return false;
+    }
+
+#ifdef _DEBUG
+    if (ReplayConfig::ReadDisableDoorResets(_self))
+    {
+        return false;
+    }
+#endif
+
+    SDK::UWorld* world = CurrentWorld();
+    return IsRedKeycardShortcutGuid(door->Guid)
+        && IsRedKeycardReplayArmed(world)
+        && !IsControlCenterEntranceOpened(world);
+#else
+    (void)door;
+    return false;
+#endif
+}
+
+/** Matches the three verified FE1 RedKeycard shortcut and Tech Stations doors. */
+bool ReplayNativeBindings::IsRedKeycardShortcutGuid(const SDK::FGuid& guid)
+{
+    return GetRedKeycardShortcutIndex(guid) >= 0;
+}
+
+/** Returns the fixed slot for one of the three exact FE1 RedKeycard door GUIDs.
+ * @param guid Native persistent identity being matched.
+ * @return Slot 0-2 for a selected door, or -1 when the GUID is unrelated.
+ */
+int32_t ReplayNativeBindings::GetRedKeycardShortcutIndex(const SDK::FGuid& guid)
+{
+    const std::uint32_t guidA = static_cast<std::uint32_t>(guid.A);
+    const std::uint32_t guidB = static_cast<std::uint32_t>(guid.B);
+    const std::uint32_t guidC = static_cast<std::uint32_t>(guid.C);
+    const std::uint32_t guidD = static_cast<std::uint32_t>(guid.D);
+    if (guidA == 0x53A59276u && guidB == 0x43619895u
+            && guidC == 0x1A646899u && guidD == 0xF7910F14u)
+    {
+        return 0;
+    }
+
+    if (guidA == 0x67ADD916u && guidB == 0x471E88C5u
+        && guidC == 0x31D60994u && guidD == 0xE42C44C0u)
+    {
+        return 1;
+    }
+
+    if (guidA == 0x7BAED904u && guidB == 0x4523A8E5u
+        && guidC == 0x3011F4B5u && guidD == 0x162A6C87u)
+    {
+        return 2;
+    }
+
+    return -1;
+}
+
+/** Uses global Active and the local station record, without adding replay persistence. */
+bool ReplayNativeBindings::IsRedKeycardReplayArmed(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    auto* gameState = world == nullptr ? nullptr
+        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    SDK::FMegamachineTimelineDeviceSaveData* stationRecord = nullptr;
+    bool globalActive = false;
+    if (world == nullptr || world->NetDriver != nullptr || gameState == nullptr
+        || gameState->Role != SDK::ENetRole::ROLE_Authority
+        || !IsForgottenEngineActive(gameState, &globalActive) || !globalActive
+        || !ReadStationRecord(gameState, &stationRecord) || stationRecord == nullptr)
+    {
+        return false;
+    }
+
+    const SDK::ECrMegamachineDeviceState state = stationRecord->State;
+    const bool coreRequired = !stationRecord->bWasActivated
+        && state == SDK::ECrMegamachineDeviceState::MissingParts
+        && stationRecord->CurrentTime == 0.0f;
+    const bool resetReady = stationRecord->bWasActivated
+        && state == SDK::ECrMegamachineDeviceState::ReadyToStart
+        && stationRecord->CurrentTime == 0.0f;
+    const bool finaleInProgress = stationRecord->bWasActivated
+        && (state == SDK::ECrMegamachineDeviceState::Starting
+        || state == SDK::ECrMegamachineDeviceState::AlienFormDetected
+        || state == SDK::ECrMegamachineDeviceState::Running);
+    return coreRequired || resetReady || finaleInProgress;
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Reads the persistent historical-open bit, then the validated resident actor if needed. */
+bool ReplayNativeBindings::IsControlCenterEntranceOpened(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    auto* gameState = world == nullptr ? nullptr
+        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    if (gameState == nullptr)
+    {
+        return false;
+    }
+
+    SDK::FGuid entranceGuid{};
+    entranceGuid.A = static_cast<std::int32_t>(0xE3981523u);
+    entranceGuid.B = static_cast<std::int32_t>(0x4CA1BD94u);
+    entranceGuid.C = static_cast<std::int32_t>(0x176167A4u);
+    entranceGuid.D = static_cast<std::int32_t>(0x7100C537u);
+    auto entry = gameState->MegamachineDoors.Find(entranceGuid, EqualGuid);
+    if (entry != end(gameState->MegamachineDoors) && entry->Value().bWasOpened)
+    {
+        return true;
+    }
+
+    SDK::ACrMegamachineDoor* entrance = nullptr;
+    bool wasOpened = false;
+    return FindResidentPoweredEntrance(world, &entrance)
+        && ReadLiveDoorWasOpened(entrance, &wasOpened) && wasOpened;
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Reads the matched live historical-open byte from a currently validated door actor.
+ * @param door The borrowed actor returned by the resident FE1 lookup.
+ * @param wasOpened Receives the native historical-open flag when the binding is valid.
+ * @return True when the field contract is resolved and the value was read.
+ */
+bool ReplayNativeBindings::ReadLiveDoorWasOpened(
+    const SDK::ACrMegamachineDoor* door, bool* wasOpened)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (door == nullptr || wasOpened == nullptr || door->Class == nullptr
+        || !IsActorClass(door, "CrMegamachineDoor") || g_liveDoorWasOpenedOffset < 0
+        || g_liveDoorWasOpenedSize != sizeof(bool)
+        || static_cast<std::size_t>(g_liveDoorWasOpenedOffset)
+            > sizeof(SDK::ACrMegamachineDoor) - sizeof(bool))
+    {
+        return false;
+    }
+
+    const auto* actorBytes = reinterpret_cast<const std::uint8_t*>(door);
+    const auto fieldOffset = static_cast<std::size_t>(g_liveDoorWasOpenedOffset);
+    *wasOpened = actorBytes[fieldOffset] != 0;
+    return true;
+#else
+    (void)door;
+    (void)wasOpened;
+    return false;
+#endif
+}
+
+/** Returns the native card result except while a retained card would open an FE1 shortcut early. */
+bool __fastcall ReplayNativeBindings::HasRequiredCardDetour(
+    SDK::ACrMegamachineDoor* door)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    const bool restrictionActive = ShouldRestrictRedKeycardShortcut(door);
+    bool nativeValidationCalled = false;
+    bool nativeValidationResult = false;
+    if (!restrictionActive && g_originalHasRequiredCard != nullptr)
+    {
+        nativeValidationCalled = true;
+        nativeValidationResult = g_originalHasRequiredCard(door);
+    }
+
+#if defined(_DEBUG)
+    const int32_t doorIndex = door == nullptr ? -1
+        : GetRedKeycardShortcutIndex(door->Guid);
+    if (doorIndex >= 0)
+    {
+        RedKeycardDiagnosticSnapshot snapshot{};
+        CollectRedKeycardDiagnosticEvidence(door, restrictionActive, &snapshot);
+        snapshot.nativeValidationCalled = nativeValidationCalled ? 1 : 0;
+        snapshot.nativeValidationResult = nativeValidationCalled
+            ? (nativeValidationResult ? 1 : 0) : -1;
+        ReportRedKeycardDiagnostic(doorIndex, snapshot);
+    }
+#endif
+    return !restrictionActive && nativeValidationCalled && nativeValidationResult;
+#else
+    (void)door;
+    return false;
+#endif
+}
+
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+/** Reads persistent and live entrance evidence for one exact card decision without using it.
+ * @param queriedDoor Exact native card door currently being validated by the existing hook.
+ * @param restrictionActive The already-computed Replay decision, used only in diagnostics.
+ * @param snapshot Receives scalar door and entrance state; no actor reference is retained.
+ */
+void ReplayNativeBindings::CollectRedKeycardDiagnosticEvidence(
+    SDK::ACrMegamachineDoor* queriedDoor, bool restrictionActive,
+    RedKeycardDiagnosticSnapshot* snapshot)
+{
+    if (queriedDoor == nullptr || snapshot == nullptr)
+    {
+        return;
+    }
+
+    snapshot->valid = true;
+    snapshot->restrictionActive = restrictionActive;
+    snapshot->queriedDoorState = static_cast<std::int8_t>(queriedDoor->GetState());
+    SDK::UWorld* world = CurrentWorld();
+    if (world == nullptr || world->GameState == nullptr)
+    {
+        return;
+    }
+
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    SDK::FGuid entranceGuid{};
+    entranceGuid.A = static_cast<std::int32_t>(0xE3981523u);
+    entranceGuid.B = static_cast<std::int32_t>(0x4CA1BD94u);
+    entranceGuid.C = static_cast<std::int32_t>(0x176167A4u);
+    entranceGuid.D = static_cast<std::int32_t>(0x7100C537u);
+    auto entry = gameState->MegamachineDoors.Find(entranceGuid, EqualGuid);
+    snapshot->persistentRecord = entry == end(gameState->MegamachineDoors) ? 0 : 1;
+    if (entry != end(gameState->MegamachineDoors))
+    {
+        snapshot->savedWasOpened = entry->Value().bWasOpened ? 1 : 0;
+    }
+
+    SDK::ACrMegamachineDoor* entrance = nullptr;
+    if (!FindResidentPoweredEntrance(world, &entrance))
+    {
+        snapshot->entranceActorResident = 0;
+        return;
+    }
+
+    snapshot->entranceActorResident = 1;
+    snapshot->entranceState = static_cast<std::int8_t>(entrance->GetState());
+    bool liveWasOpened = false;
+    if (ReadLiveDoorWasOpened(entrance, &liveWasOpened))
+    {
+        snapshot->liveWasOpened = liveWasOpened ? 1 : 0;
+    }
+}
+
+#endif
+
+#ifdef MODLOADER_CLIENT_BUILD
+/** Finds the unique powered entrance only in its verified resident FE1 cell.
+ * @param world Current authoritative world supplied by the existing hook path.
+ * @param entrance Receives a borrowed actor pointer valid only for this call chain.
+ * @return True only when exactly one matching actor is resident in the verified cell.
+ */
+bool ReplayNativeBindings::FindResidentPoweredEntrance(SDK::UWorld* world,
+    SDK::ACrMegamachineDoor** entrance)
+{
+    SDK::UWorld* currentWorld = CurrentWorld();
+    if (world == nullptr || world != currentWorld || entrance == nullptr)
+    {
+        return false;
+    }
+
+    *entrance = nullptr;
+    std::size_t matches = 0;
+    for (SDK::ULevel* level : world->Levels)
+    {
+        FindPoweredEntranceInLevel(world, level, entrance, &matches);
+    }
+
+    if (matches != 1)
+    {
+        *entrance = nullptr;
+        return false;
+    }
+
+    return true;
+}
+
+/** Confirms cell membership and actor identity before exposing a borrowed entrance pointer.
+ * @param world Current world whose level list is inspected.
+ * @param level One level already supplied by that world's loaded level array.
+ * @param entrance Receives the exact matching actor if found.
+ * @param matches Counts exact entrance GUID matches across inspected levels.
+ */
+void ReplayNativeBindings::FindPoweredEntranceInLevel(SDK::UWorld* world,
+    SDK::ULevel* level, SDK::ACrMegamachineDoor** entrance, std::size_t* matches)
+{
+    std::string packageName;
+    if (world == nullptr || level == nullptr || entrance == nullptr || matches == nullptr
+        || !IsLevelResidentInWorld(world, level)
+        || !GetLevelCellPackageName(level, &packageName)
+        || packageName != "03JM1CC1FKTV1XF8LLAK33GZ6")
+    {
+        return;
+    }
+
+    SDK::FGuid entranceGuid{};
+    entranceGuid.A = static_cast<std::int32_t>(0xE3981523u);
+    entranceGuid.B = static_cast<std::int32_t>(0x4CA1BD94u);
+    entranceGuid.C = static_cast<std::int32_t>(0x176167A4u);
+    entranceGuid.D = static_cast<std::int32_t>(0x7100C537u);
+    for (int32_t index = 0; index < level->Actors.Num(); ++index)
+    {
+        SDK::AActor* actor = level->Actors.operator[](index);
+        if (actor == nullptr || actor->Class == nullptr
+            || !IsActorClass(actor, "CrMegamachineDoor"))
+        {
+            continue;
+        }
+
+        auto* candidate = static_cast<SDK::ACrMegamachineDoor*>(actor);
+        if (!EqualGuid(candidate->Guid, entranceGuid))
+        {
+            continue;
+        }
+
+        ++*matches;
+        *entrance = candidate;
+    }
+}
+#endif
+
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+
+/** Emits one line per changed observation for the selected FE1 card door.
+ * @param doorIndex Fixed slot corresponding to one of the three exact card-door GUIDs.
+ * @param snapshot Scalar decision and state values to compare and report.
+ */
+void ReplayNativeBindings::ReportRedKeycardDiagnostic(int32_t doorIndex,
+    const RedKeycardDiagnosticSnapshot& snapshot)
+{
+    if (doorIndex < 0 || doorIndex >= static_cast<int32_t>(_lastRedKeycardDiagnostics.size()))
+    {
+        return;
+    }
+
+    auto& previous = _lastRedKeycardDiagnostics[doorIndex];
+    if (previous.valid && previous.restrictionActive == snapshot.restrictionActive
+        && previous.persistentRecord == snapshot.persistentRecord
+        && previous.savedWasOpened == snapshot.savedWasOpened
+        && previous.entranceActorResident == snapshot.entranceActorResident
+        && previous.liveWasOpened == snapshot.liveWasOpened
+        && previous.entranceState == snapshot.entranceState
+        && previous.queriedDoorState == snapshot.queriedDoorState
+        && previous.nativeValidationCalled == snapshot.nativeValidationCalled
+        && previous.nativeValidationResult == snapshot.nativeValidationResult)
+    {
+        return;
+    }
+
+    previous = snapshot;
+    const char* doorGuids[]{
+        "53A59276-43619895-1A646899-F7910F14",
+        "67ADD916-471E88C5-31D60994-E42C44C0",
+        "7BAED904-4523A8E5-3011F4B5-162A6C87"
+    };
+    LOG_INFO("Replay: FE1 RedKeycard decision door=%s replay=%s entrance-record=%d saved-bWasOpened=%d entrance-resident=%d live-bWasOpened=%d entrance-state=%d queried-door-state=%d native-validation=%s result=%d",
+        doorGuids[doorIndex], snapshot.restrictionActive ? "denied" : "forwarded",
+        snapshot.persistentRecord, snapshot.savedWasOpened,
+        snapshot.entranceActorResident, snapshot.liveWasOpened,
+        snapshot.entranceState, snapshot.queriedDoorState,
+        snapshot.nativeValidationCalled == 1 ? "forwarded" : "not-called",
+        snapshot.nativeValidationResult);
+}
+
+#endif
 
 #if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
 /** Clears and invalidates the pending native creation timer for an exact Debug target. */

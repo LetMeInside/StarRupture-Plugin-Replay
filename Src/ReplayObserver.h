@@ -18,14 +18,15 @@
 namespace SDK
 {
     class AActor;
+    class ACrSimpleFoundableMassSpawner;
     class UWorld;
 }
 
 /**
- * Read-only observer for the placed Forgotten Engine finale actors.
+ * Read-only observer for placed Forgotten Engine progression actors.
  *
- * The observer owns only ModLoader callback registrations. It consumes actor
- * pointers synchronously from native lifecycle callbacks and retains none.
+ * The observer owns ModLoader callback registrations and consumes supplied
+ * actor pointers synchronously without retaining UObject references.
  */
 class ReplayObserver final
 {
@@ -46,11 +47,11 @@ private:
     /** @param actor Actor whose original native BeginPlay has just returned. */
     static void HandleActorBeginPlay(void* actor);
 
-    /** Records world entry without retaining the callback-supplied world. */
+    /** Reports world startup without enumerating actors. */
     /** @param world World whose BeginPlay callback is being reported. */
     static void HandleWorldBeginPlay(SDK::UWorld* world);
 
-    /** Records world teardown using ModLoader's stable world name. */
+    /** Cancels world-local reset admission before reporting teardown. */
     /** @param world Ending world; intentionally not retained or inspected. */
     /** @param worldName Stable name supplied by ModLoader for the ending world. */
     static void HandleWorldEndPlay(SDK::UWorld* world, const char* worldName);
@@ -61,7 +62,7 @@ private:
     /** Evaluates save-load admission after experience initialization. */
     static void HandleExperienceLoadComplete();
 
-    /** Classifies one callback-supplied actor and observes only a matching target. */
+    /** Classifies one callback-supplied actor and observes only existing facility targets. */
     /** @param actor Live actor valid for this synchronous lifecycle callback. */
     void ObserveActor(SDK::AActor* actor);
 

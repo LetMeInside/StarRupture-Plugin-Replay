@@ -1,6 +1,6 @@
 /**
- * Stages and commits the FE1 actor-backed infection record reset.
- * It only borrows the admitted Client world and mutates its native save map.
+ * Stages and commits FE1 cyst and selected infection-area-volume records.
+ * It borrows the admitted Client world and uses the native infection save-map writer.
  */
 #pragma once
 
@@ -19,6 +19,7 @@ namespace SDK
 class AActor;
 class ACrGameStateBase;
 struct FGuid;
+struct FInfectionActorSaveData;
 class UWorld;
 }
 
@@ -33,6 +34,7 @@ public:
     {
         bool Succeeded = false;
         std::size_t RestoredRecords = 0;
+        std::size_t RestoredAreaVolumeRecords = 0;
         std::size_t NativeWrites = 0;
     };
 
@@ -48,8 +50,8 @@ public:
     ReplayInfectionRegeneration(const ReplayInfectionRegeneration&) = delete;
     ReplayInfectionRegeneration& operator=(const ReplayInfectionRegeneration&) = delete;
 
-    /** Snapshots and validates all authored records before any facility mutation occurs. */
-    bool Prepare(SDK::UWorld* world);
+    /** Snapshots authored records; world is admitted Client state and the flag selects door controllers. */
+    bool Prepare(SDK::UWorld* world, bool includeDoorProgressionVolumes);
 
     /** Confirms the world and every snapshotted record still match before reset commit. */
     bool ValidatePreparedState() const;
@@ -65,7 +67,7 @@ private:
         bool WasDestroyed = false;
     };
 
-    /** Stores the staged state of one authored placement without retaining any actor. */
+    /** Stores one authored cyst or controller record without retaining a streamed actor. */
     struct Target
     {
         std::array<std::uint32_t, 4> Guid{};
@@ -80,10 +82,17 @@ private:
     /** Captures the live map and associates records only with cataloged GUIDs. */
     bool CaptureRecords(SDK::ACrGameStateBase* gameState);
 
+    /** Clears per-target snapshot flags before another map association pass. */
+    void ResetCapturedTargets();
+
+    /** Associates one native save-map GUID and value with its selected authored placement. */
+    bool AssociateRecord(const SDK::FGuid& guid,
+        const SDK::FInfectionActorSaveData& saveData);
+
     /** Counts destroyed, intact, and absent records after the snapshot is complete. */
     void CountCapturedTargets();
 
-    /** Rejects a reset if any catalog cyst actor is resident in this world. */
+    /** Rejects a reset if selected cyst or controller actors are resident in this world. */
     bool ConfirmNoResidentTargets(SDK::UWorld* world, std::size_t* residentTargets) const;
 
     /** Verifies the authoritative map has not changed since preparation. */
@@ -91,6 +100,22 @@ private:
 
     /** Counts captured destroyed targets whose live native records now contain false. */
     std::size_t CountRestoredRecords() const;
+
+    /** Counts captured destroyed controller records whose live native values now contain false. */
+    std::size_t CountRestoredAreaVolumeRecords() const;
+
+    /** Writes false for existing destroyed entries in targets[0..targetCount). */
+    void ResetDestroyedTargets(Target* targets, std::size_t targetCount);
+
+    /** Finds guid in either catalog and reports whether its index is an area volume. */
+    std::size_t FindTargetIndex(const std::array<std::uint32_t, 4>& guid,
+        bool* isAreaVolume) const;
+
+    /** Returns an immutable target by catalog index and actor category. */
+    const Target* GetTarget(std::size_t targetIndex, bool isAreaVolume) const;
+
+    /** Returns a mutable target by catalog index and actor category. */
+    Target* GetTarget(std::size_t targetIndex, bool isAreaVolume);
 
     /** Confirms the original actor GUID is absent from every resident target cell. */
     bool IsResidentTargetActor(const SDK::AActor* actor) const;
@@ -109,6 +134,7 @@ private:
     SDK::ACrGameStateBase* _gameState = nullptr;
     std::vector<RecordSnapshot> _records;
     std::array<Target, ReplayInfectionCatalog::Placements.size()> _targets{};
+    std::array<Target, ReplayInfectionCatalog::DoorProgressionVolumes.size()> _areaVolumeTargets{};
     std::chrono::steady_clock::time_point _started;
     std::size_t _resolved = 0;
     std::size_t _destroyed = 0;
@@ -117,10 +143,17 @@ private:
     std::size_t _restored = 0;
     std::size_t _nativeWrites = 0;
     std::size_t _targetRecords = 0;
+    std::size_t _volumeRecords = 0;
+    std::size_t _volumeResolved = 0;
+    std::size_t _volumeDestroyed = 0;
+    std::size_t _volumeAlreadyIntact = 0;
+    std::size_t _volumeAbsentIntact = 0;
+    std::size_t _volumeRestored = 0;
     std::size_t _excluded = 0;
     std::size_t _failures = 0;
     std::size_t _recordsBefore = 0;
     bool _prepared = false;
+    bool _includeDoorProgressionVolumes = false;
     bool _unrelatedPreserved = false;
 };
 }

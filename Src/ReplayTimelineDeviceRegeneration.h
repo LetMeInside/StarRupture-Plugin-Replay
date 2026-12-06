@@ -55,6 +55,14 @@ namespace Replay
         /** Identifies the one authored generator without calling SDK GetGuid wrappers. */
         static bool IsGeneratorGuid(const SDK::FGuid& guid);
 
+        /** Returns the stable native GUID assigned to the authored backup generator. */
+#ifdef MODLOADER_CLIENT_BUILD
+        static SDK::FGuid GeneratorGuid();
+#endif
+
+        /** Reuses the resolved native map helper for another validated reflected map. */
+        static bool RemoveMapEntry(void* mapProperty, void* map, std::int32_t internalIndex);
+
     private:
         using GuidWords = std::array<std::uint32_t, 4>;
 
@@ -74,14 +82,6 @@ namespace Replay
         bool ReadMapEntryKey(const void* key, const SDK::FGuid& targetGuid,
             std::int32_t internalIndex, std::int32_t* targetInternalIndex,
             std::vector<GuidWords>* unrelatedGuids) const;
-
-        /** Invokes Unreal's reflected removal operation, including nested value destruction. */
-        static bool RemoveMapEntry(void* mapProperty, void* map, std::int32_t internalIndex);
-
-        /** Returns the stable authored GUID from the placed generator Blueprint default. */
-#ifdef MODLOADER_CLIENT_BUILD
-        static SDK::FGuid GeneratorGuid();
-#endif
 
         IPluginSelf* _self = nullptr;
         SDK::ACrGameStateBase* _gameState = nullptr;

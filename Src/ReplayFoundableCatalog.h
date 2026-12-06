@@ -1,5 +1,5 @@
 /**
- * Supplies the authored Forgotten Engine 1 foundable placements and item rows used at reset.
+ * Supplies immutable FE1 authored foundable rows and separate save-derived ammunition templates.
  * The research catalog records cooked placement provenance and reference-save correlations.
  */
 #pragma once
@@ -12,7 +12,7 @@
 
 namespace Replay
 {
-/** Stores immutable authored loot data. Placement identities are native spawner GUIDs. */
+/** Stores cooked loot rows and separately identified observed templates keyed by native spawner GUID. */
 class ReplayFoundableCatalog final
 {
 public:
@@ -34,8 +34,23 @@ public:
         bool RequiresSecondColumn = false;
     };
 
+    /** Stores one fixed native item stack copied from the retained FE_Init save evidence. */
+    struct ObservedStack
+    {
+        std::size_t ItemClassIndex;
+        int Quantity;
+    };
+
+    /** Associates a persistent lootbox spawner with its observed two-stack ammunition template. */
+    struct ObservedAmmunitionBox
+    {
+        std::array<std::uint32_t, 4> SpawnerGuid;
+        std::array<ObservedStack, 2> Stacks;
+    };
+
     static constexpr std::size_t ConsideredCount = 99;
     static constexpr std::size_t EmptyRowCount = 32;
+    static constexpr std::size_t ObservedAmmunitionRowCount = 8;
 
     /** Returns the authored rows for a placement from Placements, in cooked order. */
     static constexpr std::span<const LootRow> GetLootRows(const Placement& placement)
@@ -82,7 +97,18 @@ public:
     static constexpr Placement ExteriorCompanionPlacement{
         {0x51BA6A4Cu, 0x4933525Fu, 0x858311A6u, 0xCC39A174u}, 107, 1, false};
 
-    /** Interior placements with authored item rows and the exact entrance companion. */
+    /** Observed FE_Init ammo contents; these are save-derived templates, not authored cooked loot rows. */
+    static constexpr std::array<ObservedAmmunitionBox, 4> ObservedAmmunitionBoxes{{
+        {{0xF5F7D725u, 0x4B8DAB9Au, 0xF71B2E83u, 0xA7251AE4u}, {{{23, 125}, {1, 121}}}},
+        {{0xB07C7456u, 0x4D3633C9u, 0x8E84A8A1u, 0x47A3671Au}, {{{5, 177}, {3, 161}}}},
+        {{0xFFBAE80Fu, 0x42694799u, 0x26C96BA5u, 0xBFD00DF5u}, {{{1, 145}, {3, 108}}}},
+        {{0x0303749Eu, 0x4B55AFF7u, 0x608E8F90u, 0x9CC3B72Au}, {{{23, 176}, {3, 121}}}},
+    }};
+
+    static constexpr std::size_t CurrentEmptyRowExclusionCount =
+        EmptyRowCount - ObservedAmmunitionBoxes.size();
+
+    /** Existing 67 interior/entrance placements with authored item rows and the entrance companion. */
     static constexpr std::array<Placement, 67> Placements{{
         {{0xDBB2C106u, 0x4E677451u, 0x8B85669Bu, 0x080DFDE2u}, 0, 1},
         {{0x2CED0B2Bu, 0x414F05B8u, 0x06093A9Eu, 0xF47B4E82u}, 1, 2},

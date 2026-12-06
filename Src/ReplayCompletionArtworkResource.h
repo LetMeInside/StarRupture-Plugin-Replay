@@ -1,0 +1,3 @@
+#pragma once
+
+#define IDR_REPLAY_COMPLETION_ARTWORK 201

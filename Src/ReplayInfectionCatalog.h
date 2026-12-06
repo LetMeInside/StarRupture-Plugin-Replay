@@ -1,5 +1,5 @@
 /**
- * Lists the authored FE1 actor-backed infection placements admitted by reset.
+ * Lists authored FE1 cysts and exact door-progression infection volumes admitted by reset.
  * GUIDs are cooked placement identities, never runtime Mass entity IDs.
  */
 #pragma once
@@ -19,6 +19,13 @@ public:
     struct Placement
     {
         std::array<std::uint32_t, 4> Guid;
+    };
+
+    /** Stores one verified FE1 infection controller and its authored resident cell. */
+    struct AreaVolumePlacement
+    {
+        std::array<std::uint32_t, 4> Guid;
+        const char* Cell;
     };
 
     /** All 34 authored BP_InfectionCyst placements in FE1 cells 03JM and AYOF. */
@@ -59,6 +66,18 @@ public:
         {{{0x61E4F4B8, 0x4A6D3A62, 0x5BB6FEB3, 0x1009E419}}}
     }};
 
+    /** Eight explicit FE1 controllers whose complete authored effects are facility-local. */
+    static constexpr std::array<AreaVolumePlacement, 8> DoorProgressionVolumes{{
+        {{{0xE98DFCE5, 0x4A16FE1E, 0x912C4F8C, 0x627DA77B}}, "03JM1CC1FKTV1XF8LLAK33GZ6"},
+        {{{0x6C3BF111, 0x4B4E41AB, 0x70C6C7A4, 0xF27412C4}}, "AYOFNATHQWXWUMWFVMYXDQWOB"},
+        {{{0xF866243D, 0x4774495A, 0xCC566399, 0x65D85268}}, "AYOFNATHQWXWUMWFVMYXDQWOB"},
+        {{{0xB41D2EEA, 0x403377A1, 0xF1A13894, 0x7B9A673E}}, "AYOFNATHQWXWUMWFVMYXDQWOB"},
+        {{{0xBE88DD4A, 0x472F5143, 0x4B5A9F9E, 0x87F8822A}}, "AYOFNATHQWXWUMWFVMYXDQWOB"},
+        {{{0x7F6D5677, 0x4657AE4C, 0x7862208A, 0x8033FB50}}, "AYOFNATHQWXWUMWFVMYXDQWOB"},
+        {{{0xF1E9CBA7, 0x4376C52B, 0xC79106AD, 0x4DB5F85D}}, "AYOFNATHQWXWUMWFVMYXDQWOB"},
+        {{{0x10E712D7, 0x4F171A4D, 0x83F786A8, 0xE74C2092}}, "AYOFNATHQWXWUMWFVMYXDQWOB"}
+    }};
+
     /** Finds one authored placement by its four native GUID words. */
     static constexpr std::size_t FindIndex(std::uint32_t a, std::uint32_t b,
         std::uint32_t c, std::uint32_t d)
@@ -73,6 +92,22 @@ public:
         }
 
         return Placements.size();
+    }
+
+    /** Finds one selected door-progression controller by its native GUID words. */
+    static constexpr std::size_t FindAreaVolumeIndex(std::uint32_t a, std::uint32_t b,
+        std::uint32_t c, std::uint32_t d)
+    {
+        for (std::size_t index = 0; index < DoorProgressionVolumes.size(); ++index)
+        {
+            const auto& guid = DoorProgressionVolumes[index].Guid;
+            if (guid[0] == a && guid[1] == b && guid[2] == c && guid[3] == d)
+            {
+                return index;
+            }
+        }
+
+        return DoorProgressionVolumes.size();
     }
 };
 }

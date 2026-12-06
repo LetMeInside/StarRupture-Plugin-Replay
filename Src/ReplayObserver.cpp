@@ -1,7 +1,7 @@
 /**
- * Implements targeted, read-only observation of placed Forgotten Engine actors.
+ * Implements read-only observation of the placed Forgotten Engine progression actors.
  *
- * Discovery is driven exclusively by native actor and world lifecycle callbacks.
+ * Observation is driven exclusively by native actor and world lifecycle callbacks.
  * The implementation never searches or iterates the global UObject array.
  */
 #include "ReplayObserver.h"
@@ -22,6 +22,7 @@
 
 #include "plugin_helpers.h"
 #include "ReplayNativeBindings.h"
+#include "ReplayCompletionPresentation.h"
 
 #include "Chimera_classes.hpp"
 #include "CoreUObject_classes.hpp"
@@ -115,6 +116,7 @@ void ReplayObserver::HandleWorldBeginPlay(SDK::UWorld* world)
 /** Records world teardown before its pointer can outlive the callback. */
 void ReplayObserver::HandleWorldEndPlay(SDK::UWorld* world, const char* worldName)
 {
+    ReplayCompletionPresentation::ClearWorld(world);
     ReplayNativeBindings::CancelSaveLoadRearm(world);
     Logf("world EndPlay=%s", worldName != nullptr ? worldName : "<unknown>");
 }
@@ -122,6 +124,7 @@ void ReplayObserver::HandleWorldEndPlay(SDK::UWorld* world, const char* worldNam
 /** Marks the save-loaded world for completed-save admission after experience initialization. */
 void ReplayObserver::HandleSaveLoaded()
 {
+    ReplayCompletionPresentation::ClearForSaveLoad();
     WriteLine("save-loaded boundary; FE ordinary-spawner proof request marked pending");
     ReplayNativeBindings::MarkSaveLoadRearmPending();
 }
@@ -162,7 +165,7 @@ void ReplayObserver::ObserveActor(SDK::AActor* actor)
     }
 }
 
-/** Reports station state and its original parent timeline using direct properties. */
+/** Reports the placed station's sequence and current interaction state. */
 void ReplayObserver::ObserveStation(SDK::AActor* station, const std::string& className)
 {
     const std::string actorName = station->GetFullName();

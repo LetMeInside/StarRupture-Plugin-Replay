@@ -1,6 +1,6 @@
 /**
- * Restores FE1 cysts by clearing their destruction value in native GameState save data.
- * Original streamed actors retain their authored health, visuals, collision, and behavior.
+ * Restores FE1 cyst and selected area-volume completion values in native GameState data.
+ * Natural streaming and native volume logic continue to own actor behavior and door effects.
  */
 #include "ReplayInfectionRegeneration.h"
 #include "ReplayNativeBindings.h"
@@ -61,29 +61,44 @@ ReplayInfectionRegeneration::ReplayInfectionRegeneration()
     {
         _targets[index].Guid = ReplayInfectionCatalog::Placements[index].Guid;
     }
+
+    for (std::size_t index = 0; index < _areaVolumeTargets.size(); ++index)
+    {
+        _areaVolumeTargets[index].Guid =
+            ReplayInfectionCatalog::DoorProgressionVolumes[index].Guid;
+    }
 }
 
-/** Emits one batch summary without logging individual actors or save records. */
+/** Emits separate cyst and selected controller counts without logging individual records. */
 ReplayInfectionRegeneration::~ReplayInfectionRegeneration()
 {
     const double elapsedMilliseconds = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - _started).count();
-    LOG_INFO("Replay: FE1 infection batch catalog=%llu resolved=%llu destroyed=%llu already-intact=%llu absent-intact=%llu records-restored=%llu native-writes=%llu excluded=%llu unrelated-records=%llu unrelated-preserved=%s failures=%llu elapsed=%.2fms",
+    LOG_INFO("Replay: FE1 infection batch cysts catalog=%llu resolved=%llu destroyed=%llu already-intact=%llu absent-intact=%llu restored=%llu area-volumes selected=%llu resolved=%llu destroyed=%llu already-intact=%llu absent-intact=%llu restored=%llu native-writes=%llu excluded=%llu unrelated-records=%llu unrelated-preserved=%s failures=%llu elapsed=%.2fms",
         static_cast<unsigned long long>(_targets.size()),
         static_cast<unsigned long long>(_resolved),
         static_cast<unsigned long long>(_destroyed),
         static_cast<unsigned long long>(_alreadyIntact),
         static_cast<unsigned long long>(_absentIntact),
         static_cast<unsigned long long>(_restored),
+        static_cast<unsigned long long>(_includeDoorProgressionVolumes
+            ? _areaVolumeTargets.size() : 0),
+        static_cast<unsigned long long>(_volumeResolved),
+        static_cast<unsigned long long>(_volumeDestroyed),
+        static_cast<unsigned long long>(_volumeAlreadyIntact),
+        static_cast<unsigned long long>(_volumeAbsentIntact),
+        static_cast<unsigned long long>(_volumeRestored),
         static_cast<unsigned long long>(_nativeWrites),
         static_cast<unsigned long long>(_excluded),
-        static_cast<unsigned long long>(_recordsBefore - _targetRecords),
+        static_cast<unsigned long long>(_recordsBefore - _targetRecords
+            - (_includeDoorProgressionVolumes ? _volumeRecords : 0)),
         _unrelatedPreserved ? "yes" : "not-verified",
         static_cast<unsigned long long>(_failures), elapsedMilliseconds);
 }
 
 /** Validates residency and snapshots all infection keys before any reset component commits. */
-bool ReplayInfectionRegeneration::Prepare(SDK::UWorld* world)
+bool ReplayInfectionRegeneration::Prepare(SDK::UWorld* world,
+    bool includeDoorProgressionVolumes)
 {
     if (world == nullptr || world->GameState == nullptr
         || _native.SaveInfectionActorRawData == nullptr)
@@ -93,11 +108,12 @@ bool ReplayInfectionRegeneration::Prepare(SDK::UWorld* world)
 
     _world = world;
     _gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    _includeDoorProgressionVolumes = includeDoorProgressionVolumes;
     std::size_t residentTargets = 0;
     if (!ConfirmNoResidentTargets(world, &residentTargets))
     {
         _excluded = residentTargets;
-        return Fail("one or more catalog cyst actors are resident or residency could not be inspected");
+        return Fail("one or more selected cyst/controller actors are resident or residency could not be inspected");
     }
 
     if (!CaptureRecords(_gameState))
@@ -112,11 +128,13 @@ bool ReplayInfectionRegeneration::Prepare(SDK::UWorld* world)
 /** Confirms the admitted world and complete infection map are unchanged before commit. */
 bool ReplayInfectionRegeneration::ValidatePreparedState() const
 {
+    std::size_t residentTargets = 0;
     return _prepared && _world != nullptr && _world->GameState == _gameState
+        && ConfirmNoResidentTargets(_world, &residentTargets)
         && MatchesPreparedRecords(_gameState, false);
 }
 
-/** Applies the native false-state update only to already-destroyed, already-persisted targets. */
+/** Applies native false-state updates only to destroyed records already present in the selected catalogs. */
 ReplayInfectionRegeneration::CommitResult ReplayInfectionRegeneration::Commit()
 {
     CommitResult result{};
@@ -128,34 +146,27 @@ ReplayInfectionRegeneration::CommitResult ReplayInfectionRegeneration::Commit()
         return result;
     }
 
-    for (const Target& target : _targets)
+    ResetDestroyedTargets(_targets.data(), _targets.size());
+    if (_includeDoorProgressionVolumes)
     {
-        if (!target.HasRecord || !target.WasDestroyed)
-        {
-            continue;
-        }
-
-        SDK::FInfectionActorSaveData intactState{};
-        intactState.bWasDestroyed = false;
-        _native.SaveInfectionActorRawData(_gameState,
-            SDK::FGuid{static_cast<int32_t>(target.Guid[0]), static_cast<int32_t>(target.Guid[1]),
-                static_cast<int32_t>(target.Guid[2]), static_cast<int32_t>(target.Guid[3])},
-            intactState);
-        ++_nativeWrites;
+        ResetDestroyedTargets(_areaVolumeTargets.data(), _areaVolumeTargets.size());
     }
 
     _restored = CountRestoredRecords();
+    _volumeRestored = CountRestoredAreaVolumeRecords();
     _unrelatedPreserved = MatchesPreparedRecords(_gameState, true);
     if (!_unrelatedPreserved)
     {
         ++_failures;
-        LOG_ERROR("Replay: native infection commit verification failed; records-restored=%llu native-writes=%llu",
+        LOG_ERROR("Replay: native infection commit verification failed; cyst-records-restored=%llu area-volume-records-restored=%llu native-writes=%llu",
             static_cast<unsigned long long>(_restored),
+            static_cast<unsigned long long>(_volumeRestored),
             static_cast<unsigned long long>(_nativeWrites));
     }
 
     result.Succeeded = _unrelatedPreserved;
     result.RestoredRecords = _restored;
+    result.RestoredAreaVolumeRecords = _volumeRestored;
     result.NativeWrites = _nativeWrites;
     return result;
 }
@@ -172,37 +183,69 @@ bool ReplayInfectionRegeneration::CaptureRecords(SDK::ACrGameStateBase* gameStat
     _records.clear();
     _records.reserve(infectionRecords.Num());
     _recordsBefore = static_cast<std::size_t>(infectionRecords.Num());
+    ResetCapturedTargets();
+
+    for (const auto& entry : infectionRecords)
+    {
+        if (!AssociateRecord(entry.Key(), entry.Value()))
+        {
+            return false;
+        }
+    }
+
+    CountCapturedTargets();
+    return true;
+}
+
+/** Clears target map flags before associating the current native snapshot. */
+void ReplayInfectionRegeneration::ResetCapturedTargets()
+{
     _targetRecords = 0;
+    _volumeRecords = 0;
     for (Target& target : _targets)
     {
         target.HasRecord = false;
         target.WasDestroyed = false;
     }
 
-    for (const auto& entry : infectionRecords)
+    for (Target& target : _areaVolumeTargets)
     {
-        const auto guid = CopyGuid(entry.Key());
-        const bool wasDestroyed = entry.Value().bWasDestroyed;
-        _records.push_back({guid, wasDestroyed});
-        const std::size_t targetIndex = ReplayInfectionCatalog::FindIndex(
-            guid[0], guid[1], guid[2], guid[3]);
-        if (targetIndex == _targets.size())
-        {
-            continue;
-        }
+        target.HasRecord = false;
+        target.WasDestroyed = false;
+    }
+}
 
-        Target& target = _targets[targetIndex];
-        if (target.HasRecord)
-        {
-            return false;
-        }
+/** Records one saved value and associates it only with an enabled exact GUID target. */
+bool ReplayInfectionRegeneration::AssociateRecord(const SDK::FGuid& nativeGuid,
+    const SDK::FInfectionActorSaveData& saveData)
+{
+    const auto guid = CopyGuid(nativeGuid);
+    const bool wasDestroyed = saveData.bWasDestroyed;
+    _records.push_back({guid, wasDestroyed});
+    bool isAreaVolume = false;
+    const std::size_t targetIndex = FindTargetIndex(guid, &isAreaVolume);
+    if (targetIndex == (isAreaVolume ? _areaVolumeTargets.size() : _targets.size()))
+    {
+        return true;
+    }
 
-        target.HasRecord = true;
-        target.WasDestroyed = wasDestroyed;
+    Target* target = GetTarget(targetIndex, isAreaVolume);
+    if (target == nullptr || target->HasRecord)
+    {
+        return false;
+    }
+
+    target->HasRecord = true;
+    target->WasDestroyed = wasDestroyed;
+    if (isAreaVolume)
+    {
+        ++_volumeRecords;
+    }
+    else
+    {
         ++_targetRecords;
     }
 
-    CountCapturedTargets();
     return true;
 }
 
@@ -210,6 +253,7 @@ bool ReplayInfectionRegeneration::CaptureRecords(SDK::ACrGameStateBase* gameStat
 void ReplayInfectionRegeneration::CountCapturedTargets()
 {
     _resolved = _targets.size();
+    _volumeResolved = _includeDoorProgressionVolumes ? _areaVolumeTargets.size() : 0;
     for (const Target& target : _targets)
     {
         if (!target.HasRecord)
@@ -225,9 +269,30 @@ void ReplayInfectionRegeneration::CountCapturedTargets()
             ++_alreadyIntact;
         }
     }
+
+    for (const Target& target : _areaVolumeTargets)
+    {
+        if (!_includeDoorProgressionVolumes)
+        {
+            continue;
+        }
+
+        if (!target.HasRecord)
+        {
+            ++_volumeAbsentIntact;
+        }
+        else if (target.WasDestroyed)
+        {
+            ++_volumeDestroyed;
+        }
+        else
+        {
+            ++_volumeAlreadyIntact;
+        }
+    }
 }
 
-/** Rejects an admitted reset if any catalog cyst is still present in loaded world levels. */
+/** Rejects an admitted reset if a selected cyst or volume remains resident in loaded levels. */
 bool ReplayInfectionRegeneration::ConfirmNoResidentTargets(SDK::UWorld* world,
     std::size_t* residentTargets) const
 {
@@ -304,7 +369,7 @@ bool ReplayInfectionRegeneration::MatchesPreparedRecords(
     return true;
 }
 
-/** Counts live false records only for catalog targets that were destroyed at preflight. */
+/** Counts restored cyst records whose true destruction bit was cleared during commit. */
 std::size_t ReplayInfectionRegeneration::CountRestoredRecords() const
 {
     if (_gameState == nullptr || !_gameState->InfectionActors.IsValid())
@@ -328,14 +393,66 @@ std::size_t ReplayInfectionRegeneration::CountRestoredRecords() const
     return restoredRecords;
 }
 
+/** Counts restored area-volume records whose true completion bit was cleared during commit. */
+std::size_t ReplayInfectionRegeneration::CountRestoredAreaVolumeRecords() const
+{
+    if (!_includeDoorProgressionVolumes || _gameState == nullptr
+        || !_gameState->InfectionActors.IsValid())
+    {
+        return 0;
+    }
+
+    std::size_t restoredRecords = 0;
+    for (const auto& entry : _gameState->InfectionActors)
+    {
+        const auto guid = CopyGuid(entry.Key());
+        const std::size_t targetIndex = ReplayInfectionCatalog::FindAreaVolumeIndex(
+            guid[0], guid[1], guid[2], guid[3]);
+        if (targetIndex != _areaVolumeTargets.size()
+            && _areaVolumeTargets[targetIndex].WasDestroyed
+            && !entry.Value().bWasDestroyed)
+        {
+            ++restoredRecords;
+        }
+    }
+
+    return restoredRecords;
+}
+
+/** Applies the existing native writer to destroyed records already present in one catalog. */
+void ReplayInfectionRegeneration::ResetDestroyedTargets(Target* targets,
+    std::size_t targetCount)
+{
+    for (std::size_t index = 0; index < targetCount; ++index)
+    {
+        const Target& target = targets[index];
+        if (!target.HasRecord || !target.WasDestroyed)
+        {
+            continue;
+        }
+
+        SDK::FInfectionActorSaveData intactState{};
+        intactState.bWasDestroyed = false;
+        _native.SaveInfectionActorRawData(_gameState,
+            SDK::FGuid{static_cast<int32_t>(target.Guid[0]), static_cast<int32_t>(target.Guid[1]),
+                static_cast<int32_t>(target.Guid[2]), static_cast<int32_t>(target.Guid[3])},
+            intactState);
+        ++_nativeWrites;
+    }
+}
+
 /** Finds the snapshotted value, applying the intended false value after commit to reset targets. */
 bool ReplayInfectionRegeneration::FindExpectedRecord(
     const std::array<std::uint32_t, 4>& guid, bool afterCommit,
     bool* expectedWasDestroyed) const
 {
-    const std::size_t targetIndex = ReplayInfectionCatalog::FindIndex(
-        guid[0], guid[1], guid[2], guid[3]);
-    if (targetIndex != _targets.size() && afterCommit && _targets[targetIndex].WasDestroyed)
+    bool isAreaVolume = false;
+    const std::size_t targetIndex = FindTargetIndex(guid, &isAreaVolume);
+    const std::size_t targetCount = isAreaVolume
+        ? _areaVolumeTargets.size() : _targets.size();
+    const Target* target = targetIndex == targetCount
+        ? nullptr : GetTarget(targetIndex, isAreaVolume);
+    if (target != nullptr && afterCommit && target->WasDestroyed)
     {
         *expectedWasDestroyed = false;
         return true;
@@ -353,17 +470,82 @@ bool ReplayInfectionRegeneration::FindExpectedRecord(
     return false;
 }
 
+/** Resolves one GUID across the cyst and enabled door-controller catalogs. */
+std::size_t ReplayInfectionRegeneration::FindTargetIndex(
+    const std::array<std::uint32_t, 4>& guid, bool* isAreaVolume) const
+{
+    const std::size_t cystIndex = ReplayInfectionCatalog::FindIndex(
+        guid[0], guid[1], guid[2], guid[3]);
+    if (cystIndex != _targets.size())
+    {
+        *isAreaVolume = false;
+        return cystIndex;
+    }
+
+    if (!_includeDoorProgressionVolumes)
+    {
+        *isAreaVolume = false;
+        return _targets.size();
+    }
+
+    const std::size_t volumeIndex = ReplayInfectionCatalog::FindAreaVolumeIndex(
+        guid[0], guid[1], guid[2], guid[3]);
+    if (volumeIndex != _areaVolumeTargets.size())
+    {
+        *isAreaVolume = true;
+        return volumeIndex;
+    }
+
+    *isAreaVolume = false;
+    return _targets.size();
+}
+
+/** Returns the immutable target from the selected infection-record catalog. */
+const ReplayInfectionRegeneration::Target* ReplayInfectionRegeneration::GetTarget(
+    std::size_t targetIndex, bool isAreaVolume) const
+{
+    if (isAreaVolume)
+    {
+        return targetIndex < _areaVolumeTargets.size()
+            ? &_areaVolumeTargets[targetIndex] : nullptr;
+    }
+
+    return targetIndex < _targets.size() ? &_targets[targetIndex] : nullptr;
+}
+
+/** Returns the mutable target from the selected infection-record catalog. */
+ReplayInfectionRegeneration::Target* ReplayInfectionRegeneration::GetTarget(
+    std::size_t targetIndex, bool isAreaVolume)
+{
+    if (isAreaVolume)
+    {
+        return targetIndex < _areaVolumeTargets.size()
+            ? &_areaVolumeTargets[targetIndex] : nullptr;
+    }
+
+    return targetIndex < _targets.size() ? &_targets[targetIndex] : nullptr;
+}
+
 /** Compares a resident native actor's authored GUID with the validated FE1 catalog. */
 bool ReplayInfectionRegeneration::IsResidentTargetActor(const SDK::AActor* actor) const
 {
-    if (!ReplayNativeBindings::IsActorClass(actor, "CrInfectionActor"))
+    if (ReplayNativeBindings::IsActorClass(actor, "CrInfectionActor"))
+    {
+        const auto guid = CopyGuid(static_cast<const SDK::ACrInfectionActor*>(actor)->GetGuid());
+        return ReplayInfectionCatalog::FindIndex(guid[0], guid[1], guid[2], guid[3])
+            != _targets.size();
+    }
+
+    if (!_includeDoorProgressionVolumes
+        || !ReplayNativeBindings::IsActorClass(actor, "CrInfectionAreaVolume"))
     {
         return false;
     }
 
-    const auto guid = CopyGuid(static_cast<const SDK::ACrInfectionActor*>(actor)->GetGuid());
-    return ReplayInfectionCatalog::FindIndex(guid[0], guid[1], guid[2], guid[3])
-        != _targets.size();
+    const auto guid = CopyGuid(
+        static_cast<const SDK::ACrInfectionAreaVolume*>(actor)->GetGuid());
+    return ReplayInfectionCatalog::FindAreaVolumeIndex(guid[0], guid[1], guid[2], guid[3])
+        != _areaVolumeTargets.size();
 }
 
 /** Converts signed SDK GUID members to their exact unsigned word representation. */

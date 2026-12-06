@@ -26,6 +26,15 @@ namespace
             "Suppress non-finale aliens inside Forgotten Engine facilities when they load"
         },
 #endif
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+        {
+            "Debug",
+            "DisableDoorResets",
+            ConfigValueType::Boolean,
+            "false",
+            "Skip facility-local door regeneration and replay-only RedKeycard restrictions"
+        },
+#endif
     };
 
     static const ConfigSchema SCHEMA =
@@ -94,6 +103,18 @@ namespace ReplayConfig
     {
         return self != nullptr && self->config != nullptr
             && self->config->ReadBool(self, "Debug", "DisableCommonAliens", false);
+    }
+#endif
+
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+    /** Reads the current Debug Boolean without caching it during PluginInit.
+     * @param self Plugin identity whose live configuration is queried.
+     * @return Whether door regeneration is disabled, defaulting to false.
+     */
+    bool ReadDisableDoorResets(IPluginSelf* self)
+    {
+        return self != nullptr && self->config != nullptr
+            && self->config->ReadBool(self, "Debug", "DisableDoorResets", false);
     }
 #endif
 
