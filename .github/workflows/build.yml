@@ -1,0 +1,396 @@
+name: Build and publish Replay
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release and configured Nexus files
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  PLUGIN_NAME: Replay
+  SOLUTION_FILE: Replay.sln
+  VERSION_HEADER: Src/resource.h
+  PLUGIN_PROPS: Src/Replay.props
+  BUILD_CLIENT: 'true'
+  BUILD_SERVER: 'false'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Reject publication outside main
+        if: ${{ inputs.publish && github.ref != 'refs/heads/main' }}
+        shell: pwsh
+        run: throw 'Publication is only allowed from main.'
+
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Checkout StarRupture Plugin SDK
+        uses: actions/checkout@v4
+        with:
+          repository: StarRupture-ModLoader/StarRupture-Plugin-SDK
+          path: plugin-sdk
+          submodules: recursive
+
+      - name: Verify SDK location
+        shell: pwsh
+        run: |
+          $sdkRoot = Join-Path $env:GITHUB_WORKSPACE 'plugin-sdk'
+          foreach ($requiredPath in @('PluginGameBuild.props', 'include/plugin_interface.h', 'StarRupture SDK/Client/build_cl.txt', 'StarRupture SDK/Server/build_cl.txt')) {
+            $candidate = Join-Path $sdkRoot $requiredPath
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+              throw "Required shared SDK file was not found: $candidate"
+            }
+          }
+          Write-Host "Verified shared SDK at $sdkRoot"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Validate release notes and publication settings
+        if: ${{ inputs.publish }}
+        shell: pwsh
+        env:
+          NEXUS_APIKEY: ${{ secrets.NEXUS_APIKEY }}
+          NEXUS_MOD_ID: ${{ vars.NEXUS_MOD_ID }}
+          NEXUS_CLIENT_FILE_ID: ${{ vars.NEXUS_CLIENT_FILE_ID }}
+          NEXUS_SERVER_FILE_ID: ${{ vars.NEXUS_SERVER_FILE_ID }}
+        run: |
+          $notesPath = Join-Path $env:GITHUB_WORKSPACE 'RELEASE_NOTES.md'
+          $notes = [System.IO.File]::ReadAllText($notesPath, [System.Text.Encoding]::UTF8).Trim()
+          if ([string]::IsNullOrWhiteSpace($notes) -or $notes.Contains('RELEASE_NOTES_PLACEHOLDER') -or $notes -match '(?im)\bTODO\b|replace this draft') {
+            throw 'RELEASE_NOTES.md is empty or still contains its starter placeholder.'
+          }
+          if ($env:BUILD_CLIENT -notin @('true', 'false') -or $env:BUILD_SERVER -notin @('true', 'false')) {
+            throw 'BUILD_CLIENT and BUILD_SERVER must be set to the string true or false in build.yml.'
+          }
+          if ($env:BUILD_CLIENT -eq 'false' -and $env:BUILD_SERVER -eq 'false') { throw 'Enable BUILD_CLIENT or BUILD_SERVER in build.yml before publishing.' }
+          if ([string]::IsNullOrWhiteSpace($env:NEXUS_APIKEY) -or $env:NEXUS_APIKEY -match '^(TODO|CHANGEME|PLACEHOLDER)$') {
+            throw 'Configure the NEXUS_APIKEY repository secret before publishing.'
+          }
+          if ($env:NEXUS_MOD_ID -notmatch '^[1-9][0-9]*$') {
+            throw 'Configure the NEXUS_MOD_ID repository variable with this plugin''s numeric Nexus mod ID.'
+          }
+          if ($env:BUILD_CLIENT -eq 'true' -and $env:NEXUS_CLIENT_FILE_ID -notmatch '^[1-9][0-9]*$') {
+            throw 'Configure NEXUS_CLIENT_FILE_ID as a positive numeric repository variable.'
+          }
+          if ($env:BUILD_SERVER -eq 'true' -and $env:NEXUS_SERVER_FILE_ID -notmatch '^[1-9][0-9]*$') {
+            throw 'Configure NEXUS_SERVER_FILE_ID as a positive numeric repository variable.'
+          }
+          $descriptionPath = Join-Path $env:GITHUB_WORKSPACE 'nexus/description.bbcode'
+          if (-not (Test-Path -LiteralPath $descriptionPath -PathType Leaf)) {
+            throw "Nexus description template is missing: $descriptionPath"
+          }
+          Write-Host 'Release notes and selected Nexus publication settings are ready.'
+
+      - name: Read version from resource.h
+        id: version
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:GITHUB_WORKSPACE $env:VERSION_HEADER
+          $content = [System.IO.File]::ReadAllText($path)
+          $values = @{}
+          foreach ($part in @('MAJOR', 'MINOR', 'PATCH')) {
+            $matches = [regex]::Matches($content, "(?m)^\s*#define\s+VERSION_$part\s+([0-9]+)\s*$")
+            if ($matches.Count -ne 1) { throw "resource.h must define VERSION_$part exactly once." }
+            $values[$part] = $matches[0].Groups[1].Value
+          }
+          $version = "$($values.MAJOR).$($values.MINOR).$($values.PATCH)"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VERSION_TAG=v$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Plugin release version: $version"
+
+      - name: Check release and tag conflicts
+        if: ${{ inputs.publish }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_SHA -notmatch '^[0-9a-f]{40}$') { throw 'The checked-out commit SHA is invalid.' }
+          $releaseQuery = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:VERSION_TAG" 2>&1
+          $releaseQueryCode = $LASTEXITCODE
+          if ($releaseQueryCode -eq 0) { throw "A GitHub release already exists for $env:VERSION_TAG." }
+          if (($releaseQuery -join "`n") -notmatch 'HTTP 404|Not Found') { throw "Could not verify whether release $env:VERSION_TAG exists: $($releaseQuery -join ' ')" }
+          $tagQuery = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:VERSION_TAG" 2>&1
+          $tagQueryCode = $LASTEXITCODE
+          if ($tagQueryCode -eq 0) {
+            $tagRef = ($tagQuery -join "`n") | ConvertFrom-Json
+            $tagObject = $tagRef.object
+            for ($depth = 0; $tagObject.type -eq 'tag' -and $depth -lt 5; $depth++) {
+              $tagObjectQuery = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($tagObject.sha)"
+              if ($LASTEXITCODE -ne 0) { throw "Could not resolve existing tag $env:VERSION_TAG." }
+              $tagObject = ($tagObjectQuery | ConvertFrom-Json).object
+            }
+            if ($tagObject.type -ne 'commit' -or $tagObject.sha -ne $env:GITHUB_SHA) {
+              throw "Tag $env:VERSION_TAG already points to a different commit; refusing publication."
+            }
+          } elseif (($tagQuery -join "`n") -notmatch 'HTTP 404|Not Found') {
+            throw "Could not verify whether tag $env:VERSION_TAG exists: $($tagQuery -join ' ')"
+          }
+          Write-Host "Release tag is available for commit $env:GITHUB_SHA."
+
+      - name: Verify interface range and SDK metadata
+        shell: pwsh
+        run: |
+          $propsPath = Join-Path $env:GITHUB_WORKSPACE $env:PLUGIN_PROPS
+          $sdkHeader = Join-Path $env:GITHUB_WORKSPACE 'plugin-sdk/include/plugin_interface.h'
+          $props = [xml][System.IO.File]::ReadAllText($propsPath)
+          $needNodes = @($props.SelectNodes("//*[local-name()='ReplayNeedsInterface']"))
+          if ($needNodes.Count -ne 1) { throw 'Generated project must declare its minimum interface exactly once in its property sheet.' }
+          $interfaceMin = 0
+          $needText = $needNodes[0].InnerText.Trim()
+          if ($needText -notmatch '^[0-9]+$' -or -not [int]::TryParse($needText, [ref]$interfaceMin)) { throw "Property-sheet interface requirement '$needText' must be a decimal integer." }
+          $header = [System.IO.File]::ReadAllText($sdkHeader)
+          $minMatches = [regex]::Matches($header, '(?m)^#define PLUGIN_INTERFACE_VERSION_MIN\s+(\d+)\s*$')
+          $maxMatches = [regex]::Matches($header, '(?m)^#define PLUGIN_INTERFACE_VERSION_MAX\s+(\d+)\s*$')
+          $floorMatches = [regex]::Matches($header, 'static_assert\(PLUGIN_NEEDS_INTERFACE\s*>=\s*(\d+)')
+          if ($minMatches.Count -ne 1 -or $maxMatches.Count -ne 1 -or $floorMatches.Count -ne 1) { throw 'Could not determine the supported interface range from plugin_interface.h.' }
+          $minimum = [Math]::Max([int]$minMatches[0].Groups[1].Value, [int]$floorMatches[0].Groups[1].Value)
+          $maximum = [int]$maxMatches[0].Groups[1].Value
+          if ($interfaceMin -lt $minimum -or $interfaceMin -gt $maximum) { throw "Generated plugin interface $interfaceMin is outside the SDK range $minimum-$maximum." }
+          "PLUGIN_INTERFACE_MIN=$interfaceMin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          foreach ($target in @('Client', 'Server')) {
+            $buildPath = Join-Path $env:GITHUB_WORKSPACE "plugin-sdk/StarRupture SDK/$target/build_cl.txt"
+            $buildCl = [System.IO.File]::ReadAllText($buildPath).Trim()
+            if ($buildCl -notmatch '^[1-9][0-9]*$') { throw "Invalid $target Game-SDK build_cl.txt metadata." }
+            Write-Host "$target Game-SDK build CL: $buildCl"
+          }
+          Write-Host "Plugin interface range: $interfaceMin-$maximum"
+
+      - name: Build configured Release targets
+        shell: pwsh
+        run: |
+          if ($env:BUILD_CLIENT -notin @('true', 'false') -or $env:BUILD_SERVER -notin @('true', 'false')) {
+            throw 'BUILD_CLIENT and BUILD_SERVER must be set to the string true or false in build.yml.'
+          }
+          $targets = @()
+          if ($env:BUILD_CLIENT -eq 'true') { $targets += 'Client' }
+          if ($env:BUILD_SERVER -eq 'true') { $targets += 'Server' }
+          if ($targets.Count -eq 0) { Write-Host 'No Client or Server Release target is enabled in build.yml.' }
+          $sdkRoot = Join-Path $env:GITHUB_WORKSPACE 'plugin-sdk'
+          foreach ($target in $targets) {
+            $configuration = "$target Release"
+            $arguments = @(
+              $env:SOLUTION_FILE,
+              '/m',
+              '/p:Platform=x64',
+              "/p:Configuration=$configuration",
+              "/p:StarRupturePluginSDKRoot=$sdkRoot\"
+            )
+            & msbuild @arguments
+            if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $configuration with exit code $LASTEXITCODE." }
+          }
+          "BUILT_TARGETS=$($targets -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Verify DLL outputs and version resources
+        if: ${{ env.BUILD_CLIENT == 'true' || env.BUILD_SERVER == 'true' }}
+        shell: pwsh
+        run: |
+          foreach ($target in ($env:BUILT_TARGETS -split ',')) {
+            $configuration = "$target Release"
+            $dllPath = Join-Path $env:GITHUB_WORKSPACE "bin/x64/$configuration/plugins/$env:PLUGIN_NAME.dll"
+            $pdbPath = Join-Path $env:GITHUB_WORKSPACE "bin/x64/$configuration/plugins/$env:PLUGIN_NAME.pdb"
+            foreach ($outputPath in @($dllPath, $pdbPath)) {
+              if (-not (Test-Path -LiteralPath $outputPath -PathType Leaf)) { throw "Build output is missing: $outputPath" }
+              if ((Get-Item -LiteralPath $outputPath).Length -le 0) { throw "Build output is empty: $outputPath" }
+            }
+            $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($dllPath)
+            $expected = "$env:VERSION.0"
+            if ($versionInfo.FileVersion.Trim() -ne $expected -or $versionInfo.ProductVersion.Trim() -ne $expected) {
+              throw "DLL file/product version mismatch for $target. Expected $expected, found $($versionInfo.FileVersion)/$($versionInfo.ProductVersion)."
+            }
+            Write-Host "$target DLL and version resources verified: $expected"
+          }
+
+      - name: Generate manifests and stage ZIP packages
+        if: ${{ env.BUILD_CLIENT == 'true' || env.BUILD_SERVER == 'true' }}
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $packageRoot = Join-Path $env:RUNNER_TEMP 'plugin-packages'
+          New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
+          $interface = [int]$env:PLUGIN_INTERFACE_MIN
+          $header = [System.IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'plugin-sdk/include/plugin_interface.h'))
+          $max = [regex]::Match($header, '(?m)^#define PLUGIN_INTERFACE_VERSION_MAX\s+(\d+)\s*$').Groups[1].Value
+          foreach ($target in ($env:BUILT_TARGETS -split ',')) {
+            $targetLower = $target.ToLowerInvariant()
+            $manifestName = "$env:PLUGIN_NAME-$targetLower-manifest.json"
+            $downloadUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:VERSION_TAG/$env:PLUGIN_NAME-$target.dll"
+            $manifest = [ordered]@{
+              plugin_name = $env:PLUGIN_NAME
+              version = $env:VERSION
+              interface_version_min = $interface
+              interface_version_max = [int]$max
+              download_url = $downloadUrl
+            }
+            $manifestPath = Join-Path $packageRoot $manifestName
+            [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+            $targetRoot = Join-Path $packageRoot $target
+            $pluginsDir = Join-Path $targetRoot 'Plugins'
+            New-Item -ItemType Directory -Path $pluginsDir -Force | Out-Null
+            $configuration = "$target Release"
+            $dll = Join-Path $env:GITHUB_WORKSPACE "bin/x64/$configuration/plugins/$env:PLUGIN_NAME.dll"
+            $pdb = Join-Path $env:GITHUB_WORKSPACE "bin/x64/$configuration/plugins/$env:PLUGIN_NAME.pdb"
+            Copy-Item -LiteralPath $dll -Destination (Join-Path $packageRoot "$env:PLUGIN_NAME-$target.dll")
+            Copy-Item -LiteralPath $dll -Destination (Join-Path $pluginsDir "$env:PLUGIN_NAME.dll")
+            Copy-Item -LiteralPath $pdb -Destination (Join-Path $pluginsDir "$env:PLUGIN_NAME.pdb")
+            $sidecar = @{ manifest_url = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/$manifestName" }
+            $sidecarPath = Join-Path $pluginsDir "$env:PLUGIN_NAME.json"
+            [System.IO.File]::WriteAllText($sidecarPath, ($sidecar | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+            foreach ($packageFile in @((Join-Path $pluginsDir "$env:PLUGIN_NAME.dll"), (Join-Path $pluginsDir "$env:PLUGIN_NAME.pdb"), $sidecarPath)) {
+              if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf) -or (Get-Item -LiteralPath $packageFile).Length -le 0) { throw "Package file is missing or empty: $packageFile" }
+            }
+            $archive = Join-Path $packageRoot "$env:PLUGIN_NAME-$target-v$env:VERSION.zip"
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($targetRoot, $archive)
+            $parsedManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            if (
+              $parsedManifest.version -ne $env:VERSION -or
+              $parsedManifest.plugin_name -ne $env:PLUGIN_NAME -or
+              $parsedManifest.interface_version_min -ne $interface -or
+              $parsedManifest.interface_version_max -ne [int]$max -or
+              $parsedManifest.download_url -ne $downloadUrl
+            ) { throw "Manifest validation failed for $target." }
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
+            try {
+              $entries = @($zip.Entries | Where-Object { -not $_.FullName.EndsWith('/') } | ForEach-Object FullName | Sort-Object)
+              $expectedEntries = @("Plugins/$env:PLUGIN_NAME.dll", "Plugins/$env:PLUGIN_NAME.json", "Plugins/$env:PLUGIN_NAME.pdb") | Sort-Object
+              if ($entries.Count -ne 3 -or (Compare-Object $entries $expectedEntries).Count -ne 0) { throw "Package validation failed for $target; expected exactly three files under Plugins/." }
+            } finally { $zip.Dispose() }
+            Write-Host "Prepared and validated $archive"
+          }
+          "PACKAGE_ROOT=$packageRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Upload packages and manifests as workflow artifacts
+        if: ${{ env.BUILD_CLIENT == 'true' || env.BUILD_SERVER == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Replay-packages-v${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/plugin-packages/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub release
+        if: ${{ inputs.publish }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @()
+          foreach ($target in ($env:BUILT_TARGETS -split ',')) {
+            $targetLower = $target.ToLowerInvariant()
+            $assets += Join-Path $env:PACKAGE_ROOT "$env:PLUGIN_NAME-$target.dll"
+            $assets += Join-Path $env:PACKAGE_ROOT "$env:PLUGIN_NAME-$target-v$env:VERSION.zip"
+            $assets += Join-Path $env:PACKAGE_ROOT "$env:PLUGIN_NAME-$targetLower-manifest.json"
+          }
+          foreach ($asset in $assets) { if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset is missing: $asset" } }
+          gh release create $env:VERSION_TAG @assets --target $env:GITHUB_SHA --title "$env:PLUGIN_NAME $env:VERSION_TAG" --notes-file (Join-Path $env:GITHUB_WORKSPACE 'RELEASE_NOTES.md')
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed.' }
+
+      - name: Upload Client package to Nexus Mods
+        if: ${{ inputs.publish && env.BUILD_CLIENT == 'true' }}
+        uses: Nexus-Mods/upload-action@main
+        with:
+          api_key: ${{ secrets.NEXUS_APIKEY }}
+          file_id: ${{ vars.NEXUS_CLIENT_FILE_ID }}
+          filename: ${{ runner.temp }}\plugin-packages\${{ env.PLUGIN_NAME }}-Client-v${{ env.VERSION }}.zip
+          archive_existing_version: true
+          allow_mod_manager_download: true
+          update_mod_version: true
+          display_name: "${{ env.PLUGIN_NAME }} Client v${{ env.VERSION }}"
+          description: "Changelog: https://github.com/${{ github.repository }}/releases/tag/v${{ env.VERSION }}"
+          version: ${{ env.VERSION }}
+
+      - name: Upload Dedicated Server package to Nexus Mods
+        if: ${{ inputs.publish && env.BUILD_SERVER == 'true' }}
+        uses: Nexus-Mods/upload-action@main
+        with:
+          api_key: ${{ secrets.NEXUS_APIKEY }}
+          file_id: ${{ vars.NEXUS_SERVER_FILE_ID }}
+          filename: ${{ runner.temp }}\plugin-packages\${{ env.PLUGIN_NAME }}-Server-v${{ env.VERSION }}.zip
+          archive_existing_version: true
+          allow_mod_manager_download: true
+          update_mod_version: true
+          display_name: "${{ env.PLUGIN_NAME }} Dedicated Server v${{ env.VERSION }}"
+          description: "Changelog: https://github.com/${{ github.repository }}/releases/tag/v${{ env.VERSION }}"
+          version: ${{ env.VERSION }}
+
+      - name: Update Nexus description and append version changelog
+        if: ${{ inputs.publish }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          NEXUS_APIKEY: ${{ secrets.NEXUS_APIKEY }}
+          NEXUS_MOD_ID: ${{ vars.NEXUS_MOD_ID }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ env.VERSION_TAG }}
+          RELEASE_VERSION: ${{ env.VERSION }}
+        run: |
+          $headers = @{ apikey = $env:NEXUS_APIKEY }
+          $globalModId = $null
+          try {
+            $lookup = Invoke-RestMethod -Method Get -Uri "https://api.nexusmods.com/v3/games/starrupture/mods/$env:NEXUS_MOD_ID" -Headers $headers -ContentType 'application/json; charset=utf-8'
+            $globalModId = [string]$lookup.data.id
+            if ($globalModId -notmatch '^[1-9][0-9]*$') { throw 'Nexus lookup returned an invalid global mod ID.' }
+          } catch {
+            Write-Host "::warning title=Nexus metadata unavailable::Nexus archive upload completed. Description and changelog were not updated. $($_.Exception.Message)"
+            return
+          }
+          try {
+            $descriptionPath = Join-Path $env:GITHUB_WORKSPACE 'nexus/description.bbcode'
+            $description = [System.IO.File]::ReadAllText($descriptionPath, [System.Text.Encoding]::UTF8)
+            $description = $description.Replace('{{REPO}}', $env:REPOSITORY).Replace('{{TAG}}', $env:RELEASE_TAG)
+            if ([string]::IsNullOrWhiteSpace($description) -or $description -match '\{\{[^{}]*\}\}') { throw 'Nexus description is empty or contains unresolved placeholders.' }
+            $body = @{ description = $description } | ConvertTo-Json -Compress
+            $response = Invoke-WebRequest -Method Patch -Uri "https://api.nexusmods.com/v3/mods/$globalModId" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+            if ([int]$response.StatusCode -ne 204) { throw "Description update returned HTTP $($response.StatusCode), expected 204." }
+            Write-Host 'Nexus main-page description updated.'
+          } catch {
+            Write-Host "::warning title=Nexus description not updated::Nexus archive upload completed. The page description may need a manual update. $($_.Exception.Message)"
+          }
+          try {
+            $releaseNotes = [System.IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'RELEASE_NOTES.md'), [System.Text.Encoding]::UTF8).Trim()
+            $formattedLines = foreach ($line in ($releaseNotes -split '\r?\n')) {
+              if ($line -match '^#{1,6}\s+(.*)$') { $line = $Matches[1] }
+              elseif ($line -match '^\s*[-*+]\s+(.*)$') { $line = "â€¢ $($Matches[1])" }
+              $line = [regex]::Replace($line, '\*\*(.+?)\*\*', '$1')
+              $line = [regex]::Replace($line, '(?<!\*)\*([^*]+)\*(?!\*)', '$1')
+              $line = [regex]::Replace($line, '`([^`]+)`', '$1')
+              $line = [regex]::Replace($line, '\[([^\]]+)\]\(([^)]+)\)', '$1 ($2)')
+              $line
+            }
+            $changelog = ($formattedLines -join "`n").Trim()
+            if ([string]::IsNullOrWhiteSpace($changelog)) { throw 'Release notes produced an empty Nexus changelog.' }
+            $page = 1
+            $firstPage = Invoke-RestMethod -Method Get -Uri "https://api.nexusmods.com/v3/mods/$globalModId/changelogs?page=$page&page_size=100" -Headers $headers -ContentType 'application/json; charset=utf-8'
+            if ($null -eq $firstPage.meta -or $null -eq $firstPage.meta.page_size -or $null -eq $firstPage.meta.total_count) { throw 'Nexus changelog response omitted pagination metadata.' }
+            $pageSize = [int]$firstPage.meta.page_size
+            $totalCount = [int]$firstPage.meta.total_count
+            if ($pageSize -le 0 -or $totalCount -lt 0) { throw 'Nexus returned invalid changelog pagination metadata.' }
+            $totalPages = [int][Math]::Ceiling($totalCount / [double]$pageSize)
+            $existingVersion = $false
+            while ($page -le $totalPages -and -not $existingVersion) {
+              $currentPage = $firstPage
+              if ($page -gt 1) { $currentPage = Invoke-RestMethod -Method Get -Uri "https://api.nexusmods.com/v3/mods/$globalModId/changelogs?page=$page&page_size=$pageSize" -Headers $headers -ContentType 'application/json; charset=utf-8' }
+              $existingVersion = @($currentPage.data | Where-Object { $_.version -eq $env:RELEASE_VERSION }).Count -gt 0
+              $page++
+            }
+            if ($existingVersion) {
+              Write-Host "Nexus changelog already has version $env:RELEASE_VERSION; skipping append."
+              return
+            }
+            $payload = @{ version = $env:RELEASE_VERSION; changelog = $changelog } | ConvertTo-Json -Compress
+            $response = Invoke-WebRequest -Method Post -Uri "https://api.nexusmods.com/v3/mods/$globalModId/changelogs" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($payload))
+            if ([int]$response.StatusCode -ne 201) { throw "Changelog append returned HTTP $($response.StatusCode), expected 201." }
+            Write-Host "Nexus changelog appended for version $env:RELEASE_VERSION."
+          } catch {
+            Write-Host "::warning title=Nexus changelog not updated::Nexus archive upload completed. Check version $env:RELEASE_VERSION before retrying. $($_.Exception.Message)"
+          }
