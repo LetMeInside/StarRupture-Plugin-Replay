@@ -169,7 +169,7 @@ void FacilityEventBridge::HandleSaveLoaded()
     }
 }
 
-/** Dispatches the bounded observers and leaves the deadline scheduler as a separate step. */
+/** Dispatches bounded observations before cooldown advancement and admission. */
 void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
 {
     (void)deltaSeconds;
@@ -187,11 +187,11 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
     FE1Progression::ObserveResetCellResidency(world);
 #endif
 
-    ProcessArmedDeadlines(world);
+    ProcessRegenerationCooldowns(world);
 }
 
-/** Reads the native clock only when at least one facility deadline is armed. */
-void FacilityEventBridge::ProcessArmedDeadlines(SDK::UWorld* world)
+/** Advances native cooldowns and dispatches at most one current admission opportunity. */
+void FacilityEventBridge::ProcessRegenerationCooldowns(SDK::UWorld* world)
 {
     if (world == nullptr)
     {
@@ -199,32 +199,37 @@ void FacilityEventBridge::ProcessArmedDeadlines(SDK::UWorld* world)
     }
 
     const auto facilities = FacilityRegistry::Definitions();
-    bool deadlineArmed = false;
+    bool cooldownArmed = false;
     for (const FacilityDefinition* facility : facilities)
     {
-        if (facility->RuntimeState().VacancyDeadlineArmed)
+        if (facility->RuntimeState().RegenerationCooldownArmed)
         {
-            deadlineArmed = true;
+            cooldownArmed = true;
             break;
         }
     }
-    if (!deadlineArmed)
+    if (cooldownArmed)
     {
+#ifdef MODLOADER_CLIENT_BUILD
+        const double gameplaySeconds = NativeApi::Functions().GetGameplayTimeSeconds(world);
+        for (const FacilityDefinition* facility : facilities)
+        {
+            FacilityVacancyLifecycle::AdvanceRegenerationCooldown(
+                facility->RuntimeState(), world, gameplaySeconds);
+        }
+#else
         return;
+#endif
     }
 
-#ifdef MODLOADER_CLIENT_BUILD
-    const double gameplaySeconds = NativeApi::Functions().GetGameplayTimeSeconds(world);
-#else
-    const double gameplaySeconds = 0.0;
-#endif
     for (const FacilityDefinition* facility : facilities)
     {
-        VacancyDeadlineTicket ticket{};
-        if (FacilityVacancyLifecycle::ConsumeExpiredDeadline(facility->RuntimeState(),
-            world, gameplaySeconds, &ticket))
+        RegenerationCooldownTicket ticket{};
+        if (FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
+            facility->RuntimeState(), world, &ticket)
+            && facility->OnRegenerationCooldownAdmission != nullptr)
         {
-            facility->OnVacancyDeadline(ticket);
+            facility->OnRegenerationCooldownAdmission(ticket);
         }
     }
 }

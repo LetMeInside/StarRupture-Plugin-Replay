@@ -138,7 +138,7 @@ bool FacilityResetCoordinator::HasSharedResetAdmission(SDK::UWorld* world) const
 bool FacilityResetCoordinator::PrepareVacancyAttempt(SDK::UWorld* world)
 {
     auto& facilityState = _state;
-    if (!facilityState.VacancyEligible || !facilityState.VacancyObservationActive
+    if (!facilityState.RegenerationCooldownExpired || !facilityState.VacancyObservationActive
         || facilityState.VacancyWorld != world || !facilityState.VacancyOccupancyKnown
         || facilityState.VacancyOccupied || facilityState.VacancyFailureLatched)
     {

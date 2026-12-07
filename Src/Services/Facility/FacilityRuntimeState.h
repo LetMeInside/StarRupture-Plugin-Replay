@@ -20,7 +20,8 @@ struct FacilityRuntimeState
 {
     bool SaveLoadRearmPending = false;
     bool SaveLoadAdmissionWaitingForCells = false;
-    bool VacancyAdmissionWaitingForCells = false;
+    bool RegenerationCooldownAdmissionWaiting = false;
+    bool RegenerationCooldownAdmissionAttempted = false;
     bool ResetCellResidencyKnown = false;
     bool ResetRelevantCellsResident = false;
     bool ResetBatchAttempted = false;
@@ -48,7 +49,7 @@ struct FacilityRuntimeState
     SDK::ULevel* FinaleReplayLevel = nullptr;
     std::uint8_t FinaleActorBeginPlayMask = 0;
     std::uint64_t WorldLoadIdentity = 0;
-    std::uint64_t VacancyIntervalIdentity = 0;
+    std::uint64_t RegenerationCooldownIdentity = 0;
     std::uint64_t RegenerationAttemptIdentity = 0;
     std::uint64_t PreparedFinaleHandoffIdentity = 0;
     std::uint64_t QueuedContinuationIdentity = 0;
@@ -67,15 +68,16 @@ struct FacilityRuntimeState
     float PendingCompletionPriorRecordTime = 0.0f;
     bool PendingCompletionPriorRecordActivated = false;
     bool PendingCompletionPriorRecordKnown = false;
+    bool PendingCompletionDepartureQualified = false;
     bool LocalCompletionPriorGlobalCompletionActive = false;
     bool LocalCompletionPriorGlobalCompletionKnown = false;
     std::uint8_t LocalCompletionPriorRecordState = 0;
     float LocalCompletionPriorRecordTime = 0.0f;
     bool LocalCompletionPriorRecordActivated = false;
     bool LocalCompletionPriorRecordKnown = false;
-    double VacancyStartUnpausedSeconds = 0.0;
-    bool VacancyDeadlineArmed = false;
-    bool VacancyEligible = false;
+    double RegenerationCooldownStartGameplaySeconds = 0.0;
+    bool RegenerationCooldownArmed = false;
+    bool RegenerationCooldownExpired = false;
     bool VacancyObservationActive = false;
     bool VacancyOccupancyKnown = false;
     bool VacancyOccupied = false;

@@ -43,7 +43,7 @@ const FacilityDefinition& FE1Facility::Definition()
         OnSaveLoaded,
         FE1Progression::StartPendingSaveLoadRearm,
         RuntimeState,
-        FE1Progression::OnVacancyDeadline,
+        FE1Progression::OnRegenerationCooldownAdmission,
 #ifdef MODLOADER_CLIENT_BUILD
         FE1Progression::CaptureLocalCompletionRecord,
         FE1Progression::ObserveLocalCompletion,

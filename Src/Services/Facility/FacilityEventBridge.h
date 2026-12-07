@@ -43,11 +43,11 @@ private:
     /** Evaluates save-load admission after experience initialization. */
     static void HandleExperienceLoadComplete();
 
-    /** Samples FE1 occupancy, then advances only armed deadlines on the native gameplay clock. */
+    /** Samples FE1 occupancy, then advances cooldowns and retries eligible admission. */
     static void HandleEngineTick(float deltaSeconds);
 
-    /** Checks armed deadlines and submits each expired interval once. */
-    static void ProcessArmedDeadlines(SDK::UWorld* world);
+    /** Advances armed cooldowns and dispatches one attempt at a current safe opportunity. */
+    static void ProcessRegenerationCooldowns(SDK::UWorld* world);
 
     /** Reports a supplied world name using the existing bounded observation buffer. */
     static void LogWorldBoundary(const char* format, const char* worldName);

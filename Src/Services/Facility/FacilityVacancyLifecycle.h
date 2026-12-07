@@ -1,4 +1,4 @@
-/** Owns ephemeral completion and continuous-vacancy state for one facility load. */
+/** Owns ephemeral occupancy qualification and regeneration cooldown state for one facility load. */
 #pragma once
 
 #include <cstdint>
@@ -13,12 +13,12 @@ namespace Replay
 struct FacilityRuntimeState;
 enum class OccupancyResult;
 
-/** Carries the world and interval identities required to reject stale expiry work. */
-struct VacancyDeadlineTicket
+/** Carries the world and cooldown identities required to reject stale admission work. */
+struct RegenerationCooldownTicket
 {
     SDK::UWorld* World = nullptr;
     std::uint64_t WorldLoadIdentity = 0;
-    std::uint64_t VacancyIntervalIdentity = 0;
+    std::uint64_t CooldownIdentity = 0;
 };
 
 /** Carries the aggregate roster and membership result for one authoritative sample. */
@@ -36,7 +36,7 @@ public:
     /** Starts a fresh ephemeral lifetime for a newly loaded authoritative world. */
     static void BeginWorld(FacilityRuntimeState& state, SDK::UWorld* world);
 
-    /** Applies aggregate occupancy and starts timing only after qualified completion and departure. */
+    /** Applies aggregate occupancy and starts one cooldown after qualified completion and departure. */
     static void ObserveAggregateOccupancy(FacilityRuntimeState& state, SDK::UWorld* world,
         const AggregateOccupancyEvidence& evidence, double gameplaySeconds);
 
@@ -56,38 +56,51 @@ public:
     /** Allocates identity for one prepared finale handoff independent of its queue ticket. */
     static std::uint64_t BeginFinaleHandoff(FacilityRuntimeState& state);
 
-    /** Expires an armed deadline once and returns its immutable callback ticket. */
-    static bool ConsumeExpiredDeadline(FacilityRuntimeState& state, SDK::UWorld* world,
-        double gameplaySeconds, VacancyDeadlineTicket* ticket);
+    /** Advances the native gameplay cooldown and retains expiry until successful regeneration. */
+    static void AdvanceRegenerationCooldown(FacilityRuntimeState& state, SDK::UWorld* world,
+        double gameplaySeconds);
+
+    /** Issues one attempt ticket when cooldown expired and current aggregate occupancy is Outside. */
+    static bool TakeCooldownAdmissionOpportunity(FacilityRuntimeState& state,
+        SDK::UWorld* world, RegenerationCooldownTicket* ticket);
+
+    /** Allows a fresh admission attempt after relevant cells naturally unload. */
+    static void AllowCooldownAdmissionRetry(FacilityRuntimeState& state);
+
+    /** Retires the prior completion cooldown after a regeneration branch succeeds. */
+    static void RetireRegenerationCooldown(FacilityRuntimeState& state);
 
     /** Invalidates timing after a clock discontinuity and requires a new occupancy sample. */
     static void InvalidateClock(FacilityRuntimeState& state);
 
-    /** Cancels elapsed vacancy time after external roster or readiness invalidation. */
+    /** Invalidates only current occupancy evidence after roster or readiness transitions. */
     static void InvalidateOccupancy(FacilityRuntimeState& state);
 
     /** Cancels live vacancy work for the matching world without inventing a departure. */
     static void EndWorld(FacilityRuntimeState& state, SDK::UWorld* world);
 
-    /** Checks that delayed work still belongs to the current world and interval. */
+    /** Checks that delayed work still belongs to the current world and cooldown. */
     static bool IsCurrentTicket(const FacilityRuntimeState& state,
-        const VacancyDeadlineTicket& ticket);
+        const RegenerationCooldownTicket& ticket);
 
 private:
     /** Produces a process-local identity that is never serialized. */
     static std::uint64_t NextIdentity();
 
-    /** Starts one full 3,600-second interval for completed, currently known vacancy. */
-    static void StartVacancyInterval(FacilityRuntimeState& state,
+    /** Starts one full 3,600-second cooldown after qualified departure. */
+    static void StartRegenerationCooldown(FacilityRuntimeState& state,
         double gameplaySeconds);
 
-    /** Cancels timing while retaining same-cycle aggregate entry and departure evidence. */
+    /** Marks occupancy unresolved without changing same-cycle or cooldown qualification. */
     static void ObserveUnknownOccupancy(FacilityRuntimeState& state);
 
     /** Records entry and clears any prior vacancy qualification. */
     static void ObserveInsideOccupancy(FacilityRuntimeState& state);
 
-    /** Recognizes direct departure or safely restarts timing after Unknown. */
+    /** Associates a newly observed aggregate departure with the matching pending completion. */
+    static void MarkPendingCompletionDeparture(FacilityRuntimeState& state);
+
+    /** Qualifies departure after Inside or a resolved Unknown interval and starts at most one cooldown. */
     static void ObserveOutsideOccupancy(FacilityRuntimeState& state, double gameplaySeconds);
 
     static std::uint64_t _nextIdentity;

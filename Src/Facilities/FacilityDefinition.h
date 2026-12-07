@@ -21,7 +21,7 @@ namespace Replay
 struct FacilityResetPlan;
 struct CompletionPresentationPolicy;
 struct FacilityRuntimeState;
-struct VacancyDeadlineTicket;
+struct RegenerationCooldownTicket;
 enum class CompletionMessageClassification : std::uint8_t;
 
 /** Identifies one registered facility within this process. */
@@ -43,7 +43,7 @@ struct FacilityDefinition
     void (*OnSaveLoaded)();
     void (*OnExperienceReady)();
     FacilityRuntimeState& (*RuntimeState)();
-    void (*OnVacancyDeadline)(const VacancyDeadlineTicket& ticket);
+    void (*OnRegenerationCooldownAdmission)(const RegenerationCooldownTicket& ticket);
 #ifdef MODLOADER_CLIENT_BUILD
     CompletionMessageClassification (*OnLocalCompletionBeginning)(
         SDK::ACrMegamachineMainEngine* station);

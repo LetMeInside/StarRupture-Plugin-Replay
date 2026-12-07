@@ -1,4 +1,4 @@
-/** Implements facility-neutral vacancy transitions and deadline ownership. */
+/** Implements facility-neutral occupancy qualification and regeneration cooldown ownership. */
 #include "FacilityVacancyLifecycle.h"
 
 #include "FacilityOccupancy.h"
@@ -27,11 +27,12 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
 {
     state.WorldLoadIdentity = NextIdentity();
     state.VacancyWorld = world;
-    state.VacancyIntervalIdentity = 0;
-    state.VacancyStartUnpausedSeconds = 0.0;
-    state.VacancyDeadlineArmed = false;
-    state.VacancyAdmissionWaitingForCells = false;
-    state.VacancyEligible = false;
+    state.RegenerationCooldownIdentity = 0;
+    state.RegenerationCooldownStartGameplaySeconds = 0.0;
+    state.RegenerationCooldownArmed = false;
+    state.RegenerationCooldownExpired = false;
+    state.RegenerationCooldownAdmissionWaiting = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
     state.ResetCellResidencyKnown = false;
     state.ResetRelevantCellsResident = false;
     state.VacancyObservationActive = false;
@@ -53,6 +54,7 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.LocalCompletionPriorWorldLoadIdentity = 0;
     state.LocalCompletionPriorAttemptIdentity = 0;
     state.PendingCompletionPriorRecordKnown = false;
+    state.PendingCompletionDepartureQualified = false;
     state.LocalCompletionPriorGlobalCompletionKnown = false;
     state.LocalCompletionPriorRecordKnown = false;
 }
@@ -81,25 +83,22 @@ void FacilityVacancyLifecycle::ObserveAggregateOccupancy(FacilityRuntimeState& s
     ObserveOutsideOccupancy(state, gameplaySeconds);
 }
 
-/** Cancels elapsed time and preserves only qualification from the current facility cycle. */
+/** Marks occupancy unresolved without changing an armed or expired cooldown. */
 void FacilityVacancyLifecycle::ObserveUnknownOccupancy(FacilityRuntimeState& state)
 {
-    const bool logTransition = state.VacancyObservationActive || state.VacancyDeadlineArmed
-        || state.VacancyEligible;
+    const bool logTransition = state.VacancyObservationActive;
     state.VacancyOccupancyKnown = false;
     state.VacancyObservationActive = false;
     state.VacancyOccupied = false;
-    state.VacancyDeadlineArmed = false;
-    state.VacancyAdmissionWaitingForCells = false;
-    state.VacancyEligible = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
 
     if (logTransition)
     {
-        LOG_INFO("Replay: aggregate facility occupancy became unknown; elapsed vacancy time discarded");
+        LOG_INFO("Replay: aggregate facility occupancy became unknown; cooldown progress retained");
     }
 }
 
-/** Cancels elapsed vacancy timing while retaining same-cycle aggregate qualification. */
+/** Invalidates occupancy evidence while retaining same-cycle and cooldown qualification. */
 void FacilityVacancyLifecycle::InvalidateOccupancy(FacilityRuntimeState& state)
 {
     ObserveUnknownOccupancy(state);
@@ -110,7 +109,7 @@ void FacilityVacancyLifecycle::ObserveInsideOccupancy(FacilityRuntimeState& stat
 {
     if (!state.VacancyOccupancyKnown || !state.VacancyOccupied)
     {
-        LOG_INFO("Replay: aggregate facility occupancy confirmed Inside; vacancy interval cancelled world-load=%llu",
+        LOG_INFO("Replay: aggregate facility occupancy confirmed Inside; regeneration admission is paused world-load=%llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
 
@@ -119,12 +118,21 @@ void FacilityVacancyLifecycle::ObserveInsideOccupancy(FacilityRuntimeState& stat
     state.VacancyOccupied = true;
     state.VacancyEntryObserved = true;
     state.VacancyDepartureQualified = false;
-    state.VacancyDeadlineArmed = false;
-    state.VacancyAdmissionWaitingForCells = false;
-    state.VacancyEligible = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
+    state.PendingCompletionDepartureQualified = false;
 }
 
-/** Qualifies aggregate departure and restarts a fresh interval after any Unknown period. */
+/** Associates a departure transition with the current pending local completion identity. */
+void FacilityVacancyLifecycle::MarkPendingCompletionDeparture(FacilityRuntimeState& state)
+{
+    if (state.PendingLocalCompletionWorldLoadIdentity == state.WorldLoadIdentity
+        && state.PendingLocalCompletionAttemptIdentity == state.RegenerationAttemptIdentity)
+    {
+        state.PendingCompletionDepartureQualified = true;
+    }
+}
+
+/** Qualifies aggregate departure and starts one cooldown when the completed cycle has none. */
 void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& state,
     double gameplaySeconds)
 {
@@ -139,6 +147,8 @@ void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& sta
     {
         state.VacancyEntryObserved = false;
         state.VacancyDepartureQualified = true;
+        state.RegenerationCooldownAdmissionAttempted = false;
+        MarkPendingCompletionDeparture(state);
         LOG_INFO("Replay: aggregate facility occupancy confirmed Outside after Inside; departure qualified world-load=%llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
@@ -146,19 +156,24 @@ void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& sta
     {
         state.VacancyEntryObserved = false;
         state.VacancyDepartureQualified = true;
-        LOG_INFO("Replay: aggregate Outside occupancy restored; a fresh vacancy interval starts");
+        state.RegenerationCooldownAdmissionAttempted = false;
+        MarkPendingCompletionDeparture(state);
+        LOG_INFO("Replay: aggregate Outside occupancy restored after Unknown; departure evidence refreshed");
     }
     else if (!state.VacancyDepartureQualified)
     {
         return;
     }
 
-    if (!state.VacancyCycleComplete || state.VacancyDeadlineArmed || state.VacancyEligible)
+    if (!state.VacancyCycleComplete || state.RegenerationCooldownIdentity != 0)
     {
         return;
     }
 
-    StartVacancyInterval(state, gameplaySeconds);
+    if (state.VacancyDepartureQualified)
+    {
+        StartRegenerationCooldown(state, gameplaySeconds);
+    }
 }
 
 /** Records exact local completion for the current regeneration attempt. */
@@ -173,18 +188,39 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
         return false;
     }
 
+    const bool departureObservedDuringPendingCompletion =
+        state.PendingLocalCompletionWorldLoadIdentity == state.WorldLoadIdentity
+        && state.PendingLocalCompletionAttemptIdentity == attemptIdentity
+        && state.PendingCompletionDepartureQualified
+        && state.VacancyDepartureQualified
+        && !(state.VacancyOccupancyKnown && state.VacancyOccupied);
     if (attemptIdentity == 0)
     {
         state.RegenerationAttemptIdentity = NextIdentity();
     }
     state.VacancyCycleComplete = true;
     state.VacancyEntryObserved = state.VacancyOccupancyKnown && state.VacancyOccupied;
-    state.VacancyDepartureQualified = false;
-    state.VacancyDeadlineArmed = false;
-    state.VacancyAdmissionWaitingForCells = false;
-    state.VacancyEligible = false;
-    LOG_INFO("Replay: facility cycle completed attempt=%llu; waiting for aggregate entry and departure",
-        static_cast<unsigned long long>(attemptIdentity));
+    state.VacancyDepartureQualified = departureObservedDuringPendingCompletion;
+    if (departureObservedDuringPendingCompletion)
+    {
+        state.VacancyEntryObserved = false;
+    }
+    state.RegenerationCooldownIdentity = 0;
+    state.RegenerationCooldownStartGameplaySeconds = 0.0;
+    state.RegenerationCooldownArmed = false;
+    state.RegenerationCooldownExpired = false;
+    state.RegenerationCooldownAdmissionWaiting = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
+    state.PendingCompletionDepartureQualified = false;
+    if (departureObservedDuringPendingCompletion)
+    {
+        LOG_INFO("Replay: facility completion validated after its aggregate departure; cooldown can start on confirmed Outside occupancy");
+    }
+    else
+    {
+        LOG_INFO("Replay: facility cycle completed attempt=%llu; waiting for aggregate entry and departure",
+            static_cast<unsigned long long>(attemptIdentity));
+    }
     return true;
 }
 
@@ -229,59 +265,92 @@ std::uint64_t FacilityVacancyLifecycle::BeginFinaleHandoff(FacilityRuntimeState&
     return state.PreparedFinaleHandoffIdentity;
 }
 
-/** Expires an armed deadline once and returns its immutable callback ticket. */
-bool FacilityVacancyLifecycle::ConsumeExpiredDeadline(FacilityRuntimeState& state,
-    SDK::UWorld* world, double gameplaySeconds, VacancyDeadlineTicket* ticket)
+/** Advances the native gameplay cooldown without coupling it to current occupancy. */
+void FacilityVacancyLifecycle::AdvanceRegenerationCooldown(FacilityRuntimeState& state,
+    SDK::UWorld* world, double gameplaySeconds)
 {
-    if (!state.VacancyDeadlineArmed)
+    if (!state.RegenerationCooldownArmed || state.RegenerationCooldownExpired)
     {
-        return false;
+        return;
     }
-    if (world == nullptr || world != state.VacancyWorld || !state.VacancyObservationActive
-        || !state.VacancyOccupancyKnown || state.VacancyOccupied
-        || !state.VacancyDepartureQualified || state.VacancyFailureLatched || ticket == nullptr)
+    if (world == nullptr || world != state.VacancyWorld || state.WorldLoadIdentity == 0)
     {
-        state.VacancyDeadlineArmed = false;
-        state.VacancyEligible = false;
-        return false;
+        return;
     }
 
-    if (!std::isfinite(gameplaySeconds) || gameplaySeconds < state.VacancyStartUnpausedSeconds)
+    if (!std::isfinite(gameplaySeconds)
+        || gameplaySeconds < state.RegenerationCooldownStartGameplaySeconds)
     {
         InvalidateClock(state);
-        return false;
+        return;
     }
-    if (gameplaySeconds - state.VacancyStartUnpausedSeconds < 3600.0)
+    if (gameplaySeconds - state.RegenerationCooldownStartGameplaySeconds < 3600.0)
+    {
+        return;
+    }
+
+    state.RegenerationCooldownArmed = false;
+    state.RegenerationCooldownExpired = true;
+    LOG_INFO("Replay: regeneration cooldown expired; admission will follow current occupancy and residency world-load=%llu cooldown=%llu attempt=%llu",
+        static_cast<unsigned long long>(state.WorldLoadIdentity),
+        static_cast<unsigned long long>(state.RegenerationCooldownIdentity),
+        static_cast<unsigned long long>(state.RegenerationAttemptIdentity));
+}
+
+/** Issues one safe attempt token for an expired cooldown and current complete Outside sample. */
+bool FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(FacilityRuntimeState& state,
+    SDK::UWorld* world, RegenerationCooldownTicket* ticket)
+{
+    if (ticket == nullptr || world == nullptr || world != state.VacancyWorld
+        || state.WorldLoadIdentity == 0 || state.RegenerationCooldownIdentity == 0
+        || !state.RegenerationCooldownExpired
+        || !state.VacancyObservationActive || !state.VacancyOccupancyKnown
+        || state.VacancyOccupied || state.VacancyFailureLatched
+        || state.RegenerationCooldownAdmissionAttempted)
     {
         return false;
     }
 
-    state.VacancyDeadlineArmed = false;
-    state.VacancyEligible = true;
-    state.VacancyAdmissionWaitingForCells = false;
+    state.RegenerationCooldownAdmissionAttempted = true;
     ticket->World = world;
     ticket->WorldLoadIdentity = state.WorldLoadIdentity;
-    ticket->VacancyIntervalIdentity = state.VacancyIntervalIdentity;
-    LOG_INFO("Replay: vacancy deadline expired; regeneration admission requested world-load=%llu interval=%llu attempt=%llu",
-        static_cast<unsigned long long>(state.WorldLoadIdentity),
-        static_cast<unsigned long long>(state.VacancyIntervalIdentity),
-        static_cast<unsigned long long>(state.RegenerationAttemptIdentity));
+    ticket->CooldownIdentity = state.RegenerationCooldownIdentity;
     return true;
 }
 
-/** Invalidates timing after a clock discontinuity and requires a new occupancy sample. */
+/** Allows a fresh attempt after the current admission was held for resident cells. */
+void FacilityVacancyLifecycle::AllowCooldownAdmissionRetry(FacilityRuntimeState& state)
+{
+    state.RegenerationCooldownAdmissionAttempted = false;
+}
+
+/** Retires the prior cycle's cooldown after an ordinary or finale reset branch succeeds. */
+void FacilityVacancyLifecycle::RetireRegenerationCooldown(FacilityRuntimeState& state)
+{
+    state.RegenerationCooldownIdentity = 0;
+    state.RegenerationCooldownStartGameplaySeconds = 0.0;
+    state.RegenerationCooldownArmed = false;
+    state.RegenerationCooldownExpired = false;
+    state.RegenerationCooldownAdmissionWaiting = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
+}
+
+/** Invalidates the native cooldown after a clock discontinuity and requires fresh occupancy. */
 void FacilityVacancyLifecycle::InvalidateClock(FacilityRuntimeState& state)
 {
-    state.VacancyDeadlineArmed = false;
-    state.VacancyEligible = false;
-    state.VacancyAdmissionWaitingForCells = false;
+    state.RegenerationCooldownIdentity = 0;
+    state.RegenerationCooldownStartGameplaySeconds = 0.0;
+    state.RegenerationCooldownArmed = false;
+    state.RegenerationCooldownExpired = false;
+    state.RegenerationCooldownAdmissionWaiting = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
     state.VacancyOccupancyKnown = false;
     state.VacancyObservationActive = false;
     state.VacancyOccupied = false;
-    LOG_WARN("Replay: vacancy interval invalidated by incompatible gameplay clock observation");
+    LOG_WARN("Replay: regeneration cooldown invalidated by incompatible gameplay clock observation");
 }
 
-/** Cancels live vacancy work for the matching world without inventing a departure. */
+/** Cancels live occupancy and cooldown work for the matching world without inventing a departure. */
 void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld* world)
 {
     if (world != nullptr && state.VacancyWorld != world)
@@ -291,54 +360,65 @@ void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld
 
     if (state.VacancyWorld != nullptr)
     {
-        LOG_INFO("Replay: vacancy world teardown; outstanding interval cancelled world-load=%llu",
+        LOG_INFO("Replay: facility world teardown; outstanding cooldown cancelled world-load=%llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
     state.VacancyWorld = nullptr;
     state.WorldLoadIdentity = NextIdentity();
-    state.VacancyDeadlineArmed = false;
-    state.VacancyAdmissionWaitingForCells = false;
-    state.VacancyEligible = false;
+    state.RegenerationCooldownIdentity = 0;
+    state.RegenerationCooldownStartGameplaySeconds = 0.0;
+    state.RegenerationCooldownArmed = false;
+    state.RegenerationCooldownExpired = false;
+    state.RegenerationCooldownAdmissionWaiting = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
     state.VacancyOccupancyKnown = false;
     state.VacancyObservationActive = false;
     state.VacancyOccupied = false;
     state.VacancyCycleComplete = false;
     state.VacancyEntryObserved = false;
     state.VacancyDepartureQualified = false;
-    state.VacancyIntervalIdentity = 0;
     state.FinaleContinuationIdentity = 0;
     state.PendingLocalCompletionWorldLoadIdentity = 0;
     state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;
     state.LocalCompletionPriorAttemptIdentity = 0;
     state.PendingCompletionPriorRecordKnown = false;
+    state.PendingCompletionDepartureQualified = false;
     state.LocalCompletionPriorGlobalCompletionKnown = false;
     state.LocalCompletionPriorRecordKnown = false;
     state.ResetCellResidencyKnown = false;
     state.ResetRelevantCellsResident = false;
 }
 
-/** Checks that delayed work still belongs to the current world and interval. */
+/** Checks that delayed work still belongs to the current world and cooldown. */
 bool FacilityVacancyLifecycle::IsCurrentTicket(const FacilityRuntimeState& state,
-    const VacancyDeadlineTicket& ticket)
+    const RegenerationCooldownTicket& ticket)
 {
     return ticket.World != nullptr && ticket.World == state.VacancyWorld
         && ticket.WorldLoadIdentity == state.WorldLoadIdentity
-        && ticket.VacancyIntervalIdentity != 0
-        && ticket.VacancyIntervalIdentity == state.VacancyIntervalIdentity
-        && state.VacancyEligible;
+        && ticket.CooldownIdentity != 0
+        && ticket.CooldownIdentity == state.RegenerationCooldownIdentity
+        && state.RegenerationCooldownExpired;
 }
 
-/** Starts one full 3,600-second interval for completed, currently known vacancy. */
-void FacilityVacancyLifecycle::StartVacancyInterval(FacilityRuntimeState& state,
+/** Starts one full 3,600-second cooldown after qualified completion and departure. */
+void FacilityVacancyLifecycle::StartRegenerationCooldown(FacilityRuntimeState& state,
     double gameplaySeconds)
 {
-    state.VacancyIntervalIdentity = NextIdentity();
-    state.VacancyStartUnpausedSeconds = gameplaySeconds;
-    state.VacancyDeadlineArmed = true;
-    state.VacancyEligible = false;
-    LOG_INFO("Replay: one-hour vacancy interval started world-load=%llu interval=%llu",
+    if (!std::isfinite(gameplaySeconds))
+    {
+        InvalidateClock(state);
+        return;
+    }
+
+    state.RegenerationCooldownIdentity = NextIdentity();
+    state.RegenerationCooldownStartGameplaySeconds = gameplaySeconds;
+    state.RegenerationCooldownArmed = true;
+    state.RegenerationCooldownExpired = false;
+    state.RegenerationCooldownAdmissionWaiting = false;
+    state.RegenerationCooldownAdmissionAttempted = false;
+    LOG_INFO("Replay: one-hour regeneration cooldown started after qualified departure world-load=%llu cooldown=%llu",
         static_cast<unsigned long long>(state.WorldLoadIdentity),
-        static_cast<unsigned long long>(state.VacancyIntervalIdentity));
+        static_cast<unsigned long long>(state.RegenerationCooldownIdentity));
 }
 }

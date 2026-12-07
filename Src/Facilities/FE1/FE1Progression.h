@@ -28,7 +28,7 @@ namespace SDK
 
 namespace Replay
 {
-struct VacancyDeadlineTicket;
+struct RegenerationCooldownTicket;
 struct FacilityRuntimeState;
 class SpawnerRegeneration;
 struct FacilityResetPlan;
@@ -49,8 +49,8 @@ public:
     /** Queues one evaluation after native experience restoration on ModLoader's game thread. */
     static void StartPendingSaveLoadRearm();
 
-    /** Receives one consumed vacancy deadline and submits its exact interval to admission. */
-    static void OnVacancyDeadline(const VacancyDeadlineTicket& ticket);
+    /** Submits one expired cooldown to current occupancy, cell and native transaction admission. */
+    static void OnRegenerationCooldownAdmission(const RegenerationCooldownTicket& ticket);
 
     /** Accepts the shared native completion notification for the exact FE1 station only. */
     static void ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station);
@@ -125,8 +125,12 @@ private:
     static VacancyResetOutcome RunVacancyOrdinaryReset(SDK::UWorld* world,
         bool* cancelFinalePreparation);
 
+    /** Runs admitted ordinary and finale branches after the cooldown ticket is validated. */
+    static void RunAdmittedRegenerationCooldown(
+        const RegenerationCooldownTicket& ticket);
+
     /** Prepares one independent finale branch and latches uncertain native failure. */
-    static void PrepareVacancyFinale(SDK::UWorld* world);
+    static bool PrepareVacancyFinale(SDK::UWorld* world);
 
     /** Requires a changed exact FE1 record with the established terminal value shape. */
     static bool HasNewTerminalStationRecord(SDK::UWorld* world,

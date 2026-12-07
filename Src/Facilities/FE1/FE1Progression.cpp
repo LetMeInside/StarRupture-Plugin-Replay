@@ -158,29 +158,43 @@ void FE1Progression::StartPendingSaveLoadRearm()
 #endif
 }
 
-/** Submits one current deadline to the existing coordinator and finale preparation. */
-void FE1Progression::OnVacancyDeadline(const VacancyDeadlineTicket& ticket)
+/** Submits one expired cooldown to existing admission and regeneration paths. */
+void FE1Progression::OnRegenerationCooldownAdmission(const RegenerationCooldownTicket& ticket)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (!FacilityVacancyLifecycle::IsCurrentTicket(facilityState, ticket))
     {
-        LOG_WARN("Replay: stale vacancy deadline rejected world-load=%llu interval=%llu",
+        LOG_WARN("Replay: stale regeneration cooldown admission rejected world-load=%llu cooldown=%llu",
             static_cast<unsigned long long>(ticket.WorldLoadIdentity),
-            static_cast<unsigned long long>(ticket.VacancyIntervalIdentity));
+            static_cast<unsigned long long>(ticket.CooldownIdentity));
         return;
     }
 
     if (!AreResetRelevantCellsUnloaded(ticket.World))
     {
-        facilityState.VacancyAdmissionWaitingForCells = true;
-        LOG_INFO("Replay: FE1 vacancy elapsed with reset cells resident; qualification retained until cell unload");
+        facilityState.RegenerationCooldownAdmissionWaiting = true;
+        LOG_INFO("Replay: FE1 regeneration cooldown expired with reset cells resident; eligibility retained until cell unload");
         return;
     }
 
-    LOG_INFO("Replay: FE1 vacancy regeneration admission started world-load=%llu interval=%llu",
+    facilityState.RegenerationCooldownAdmissionWaiting = false;
+    RunAdmittedRegenerationCooldown(ticket);
+
+#else
+    (void)ticket;
+#endif
+}
+
+/** Runs the existing ordinary and finale reset branches after shared admission. */
+#ifdef MODLOADER_CLIENT_BUILD
+void FE1Progression::RunAdmittedRegenerationCooldown(
+    const RegenerationCooldownTicket& ticket)
+{
+    auto& facilityState = FE1Facility::RuntimeState();
+    LOG_INFO("Replay: FE1 expired cooldown regeneration admission started world-load=%llu cooldown=%llu",
         static_cast<unsigned long long>(ticket.WorldLoadIdentity),
-        static_cast<unsigned long long>(ticket.VacancyIntervalIdentity));
+        static_cast<unsigned long long>(ticket.CooldownIdentity));
     bool cancelFinalePreparation = false;
     const VacancyResetOutcome resetOutcome = RunVacancyOrdinaryReset(
         ticket.World, &cancelFinalePreparation);
@@ -196,32 +210,40 @@ void FE1Progression::OnVacancyDeadline(const VacancyDeadlineTicket& ticket)
     {
         LOG_INFO("Replay: FE1 vacancy regeneration succeeded attempt=%llu",
             static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
+        FacilityVacancyLifecycle::RetireRegenerationCooldown(facilityState);
     }
 
     if (cancelFinalePreparation)
     {
+        facilityState.RegenerationCooldownAdmissionWaiting = true;
         LOG_INFO("Replay: FE1 finale preparation independently cancelled by its existing admission disposition");
         return;
     }
 
-    PrepareVacancyFinale(ticket.World);
-
-#else
-    (void)ticket;
-#endif
+    if (PrepareVacancyFinale(ticket.World))
+    {
+        FacilityVacancyLifecycle::RetireRegenerationCooldown(facilityState);
+    }
 }
+#endif
 
 /** Commits FE1's separate finale disposition after ordinary reset admission returns. */
 #ifdef MODLOADER_CLIENT_BUILD
-void FE1Progression::PrepareVacancyFinale(SDK::UWorld* world)
+bool FE1Progression::PrepareVacancyFinale(SDK::UWorld* world)
 {
     auto& facilityState = FE1Facility::RuntimeState();
-    if (!FE1Finale::PrepareFinaleReplayForWorld(world))
+    if (FE1Finale::PrepareFinaleReplayForWorld(world))
+    {
+        return true;
+    }
+
+    if (!facilityState.VacancyFailureLatched)
     {
         facilityState.VacancyFailureLatched = true;
         LOG_ERROR("Replay: FE1 finale branch failed or became uncertain; attempt protected against repetition attempt=%llu",
             static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
     }
+    return false;
 }
 #endif
 
@@ -377,6 +399,7 @@ void FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
 
     facilityState.PendingLocalCompletionWorldLoadIdentity = facilityState.WorldLoadIdentity;
     facilityState.PendingLocalCompletionAttemptIdentity = attemptIdentity;
+    facilityState.PendingCompletionDepartureQualified = false;
     facilityState.PendingCompletionPriorRecordState = facilityState.LocalCompletionPriorRecordState;
     facilityState.PendingCompletionPriorRecordTime = facilityState.LocalCompletionPriorRecordTime;
     facilityState.PendingCompletionPriorRecordActivated = facilityState.LocalCompletionPriorRecordActivated;
@@ -416,6 +439,7 @@ void FE1Progression::ValidatePendingLocalCompletion(SDK::UWorld* world)
     {
         state.PendingLocalCompletionWorldLoadIdentity = 0;
         state.PendingLocalCompletionAttemptIdentity = 0;
+        state.PendingCompletionDepartureQualified = false;
         LOG_WARN("Replay: FE1 station record publication could not be tied to a pre-completion record");
         return;
     }
@@ -426,10 +450,13 @@ void FE1Progression::ValidatePendingLocalCompletion(SDK::UWorld* world)
     }
 
     const std::uint64_t attemptIdentity = state.PendingLocalCompletionAttemptIdentity;
+    const bool cycleMarked = FacilityVacancyLifecycle::MarkCycleComplete(
+        state, world, attemptIdentity);
     state.PendingLocalCompletionWorldLoadIdentity = 0;
     state.PendingLocalCompletionAttemptIdentity = 0;
     state.PendingCompletionPriorRecordKnown = false;
-    if (FacilityVacancyLifecycle::MarkCycleComplete(state, world, attemptIdentity))
+    state.PendingCompletionDepartureQualified = false;
+    if (cycleMarked)
     {
         LOG_INFO("Replay: FE1 local completion published by authoritative station record attempt=%llu",
             static_cast<unsigned long long>(attemptIdentity));
@@ -617,7 +644,7 @@ void FE1Progression::ObserveResetCellResidency(SDK::UWorld* world)
         || (facilityState.VacancyWorld != nullptr
         && facilityState.VacancyWorld != world)
         || (!facilityState.SaveLoadAdmissionWaitingForCells
-            && !facilityState.VacancyAdmissionWaitingForCells))
+            && !facilityState.RegenerationCooldownAdmissionWaiting))
     {
         return;
     }
@@ -638,14 +665,16 @@ void FE1Progression::ObserveResetCellResidency(SDK::UWorld* world)
         StartPendingSaveLoadRearm();
     }
 
-    if (facilityState.VacancyAdmissionWaitingForCells)
+    if (facilityState.RegenerationCooldownAdmissionWaiting)
     {
-        facilityState.VacancyAdmissionWaitingForCells = false;
-        VacancyDeadlineTicket ticket{};
-        ticket.World = world;
-        ticket.WorldLoadIdentity = facilityState.WorldLoadIdentity;
-        ticket.VacancyIntervalIdentity = facilityState.VacancyIntervalIdentity;
-        OnVacancyDeadline(ticket);
+        FacilityVacancyLifecycle::AllowCooldownAdmissionRetry(facilityState);
+        RegenerationCooldownTicket ticket{};
+        if (FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
+            facilityState, world, &ticket))
+        {
+            facilityState.RegenerationCooldownAdmissionWaiting = false;
+            OnRegenerationCooldownAdmission(ticket);
+        }
     }
 #else
     (void)world;
