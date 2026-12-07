@@ -42,6 +42,7 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.VacancyDepartureQualified = false;
     state.VacancyFailureLatched = false;
     state.RegenerationAttemptIdentity = 0;
+    state.IncompleteReplayRestorationFailed = false;
     state.ResetBatchMutationStarted = false;
     state.PreparedFinaleHandoffIdentity = 0;
     state.FinaleReplayHandoffRetired = false;

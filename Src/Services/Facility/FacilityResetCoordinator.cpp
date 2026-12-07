@@ -178,6 +178,7 @@ void FacilityResetCoordinator::RetireCompletedVacancyAttempt()
     facilityState.FinaleRecoveryMutationStarted = false;
     facilityState.FinaleRecoveryAdmissionConsumed = false;
     facilityState.FinaleRecoveryPriorActivated = false;
+    facilityState.IncompleteReplayRestorationFailed = false;
     facilityState.FinaleRecoveryPriorState = 0;
     facilityState.FinaleRecoveryPriorTime = 0.0f;
     facilityState.FinaleRecoveryWorldLoadIdentity = 0;

@@ -34,7 +34,7 @@ static PluginInfo s_pluginInfo = {
     PLUGIN_DECLARED_INTERFACE,
     REPLAY_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,
-    0
+    PluginLoadSetting(PluginReload::MENU) | PluginUnloadSetting(PluginReload::MENU)
 };
 
 extern "C" __declspec(dllexport)

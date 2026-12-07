@@ -96,6 +96,7 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
     state.FinaleRecoveryMutationStarted = false;
     state.FinaleRecoveryAdmissionConsumed = false;
     state.FinaleRecoveryPriorActivated = false;
+    state.IncompleteReplayRestorationFailed = false;
     state.FinaleRecoveryPriorState = 0;
     state.FinaleRecoveryPriorTime = 0.0f;
     state.IncompleteReplayStreamingWatch = false;
@@ -165,6 +166,7 @@ void FacilityLifecycle::Cancel(FacilityRuntimeState& state, SDK::UWorld* world)
         state.FinaleRecoveryMutationStarted = false;
         state.FinaleRecoveryAdmissionConsumed = false;
         state.FinaleRecoveryPriorActivated = false;
+        state.IncompleteReplayRestorationFailed = false;
         state.FinaleRecoveryPriorState = 0;
         state.FinaleRecoveryPriorTime = 0.0f;
         state.FinaleRecoveryWorldLoadIdentity = 0;

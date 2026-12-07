@@ -391,6 +391,7 @@ bool FE1Finale::PrepareInterruptedFinaleRecovery(SDK::UWorld* world)
     auto& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     if (facilityState.WorldLoadIdentity == 0
+        || facilityState.IncompleteReplayRestorationFailed
         || !ReadInterruptedFinaleStationRecord(world, &record) || record == nullptr)
     {
         LOG_WARN("Replay: interrupted finale recovery denied; exact activated replay stage or authority is unavailable");
@@ -464,6 +465,7 @@ void FE1Finale::ObserveSameSessionInterruptedFinale(SDK::UWorld* world)
         || facilityState.RegenerationAttemptIdentity == 0
         || facilityState.FinaleRecoveryAdmissionConsumed
         || facilityState.FinaleRecoveryMutationStarted
+        || facilityState.IncompleteReplayRestorationFailed
         || facilityState.IncompleteReplayStreamingWatch
         || !IsInterruptedFinaleRecoveryAdmissionReady(world))
     {
@@ -1102,6 +1104,7 @@ bool FE1Finale::FailIncompleteReplayRestoration(SDK::UWorld* world,
     _incompleteReplayRestorationPrepared = false;
     _incompleteReplayWorldLoadIdentity = 0;
     _incompleteReplayAttemptIdentity = 0;
+    facilityState.IncompleteReplayRestorationFailed = true;
     facilityState.IncompleteReplayStreamingWatch = false;
     facilityState.IncompleteReplayCellResidencyKnown = false;
     facilityState.IncompleteReplayCellResident = false;

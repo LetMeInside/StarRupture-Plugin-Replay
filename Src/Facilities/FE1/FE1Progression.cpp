@@ -185,7 +185,7 @@ void FE1Progression::OnVacancyDeadline(const VacancyDeadlineTicket& ticket)
     }
 
     PrepareVacancyFinale(ticket.World);
-    
+
 #else
     (void)ticket;
 #endif

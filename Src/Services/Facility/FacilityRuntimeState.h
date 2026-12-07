@@ -35,6 +35,7 @@ struct FacilityRuntimeState
     bool FinaleRecoveryMutationStarted = false;
     bool FinaleRecoveryAdmissionConsumed = false;
     bool FinaleRecoveryPriorActivated = false;
+    bool IncompleteReplayRestorationFailed = false;
     bool IncompleteReplayStreamingWatch = false;
     bool IncompleteReplayCellResidencyKnown = false;
     bool IncompleteReplayCellResident = false;
