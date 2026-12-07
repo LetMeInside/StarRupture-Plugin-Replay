@@ -1051,7 +1051,7 @@ bool FE1Progression::ShouldRestrictRedKeycardShortcut(
     const SDK::ACrMegamachineDoor* door)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (door == nullptr || FacilityLifecycle::RuntimeSelf() == nullptr || !ReplayConfig::IsEnabled())
+    if (door == nullptr || FacilityLifecycle::RuntimeSelf() == nullptr)
     {
         return false;
     }
@@ -1388,7 +1388,7 @@ void FE1Progression::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UW
         static_cast<std::uint32_t>(spawnerGuid.D)) || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || spawner->Role != SDK::ENetRole::ROLE_Authority
-        || !Replay::FacilityInspection::IsActorClass(spawner, "AbstractMassEnemySpawner") || !ReplayConfig::IsEnabled()
+        || !Replay::FacilityInspection::IsActorClass(spawner, "AbstractMassEnemySpawner")
         || !ReplayConfig::ReadDisableCommonAliens(FacilityLifecycle::RuntimeSelf()))
     {
         return;

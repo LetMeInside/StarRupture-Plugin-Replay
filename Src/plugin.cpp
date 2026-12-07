@@ -1,4 +1,5 @@
-﻿#include "plugin.h"
+﻿/** Exposes Replay metadata and coordinates ModLoader initialization and retirement. */
+#include "plugin.h"
 #include "Native/NativeApi.h"
 #include "Native/Fingerprints.h"
 #include "plugin_helpers.h"
@@ -31,7 +32,7 @@ static PluginInfo s_pluginInfo = {
     "Replay",
     MODLOADER_BUILD_TAG,
     "Kian369",
-    "Controlled Forgotten Engine spawner and finale replay proof; use only with a disposable copy of a completed save",
+    "Revisit the Forgotten Engine with regenerated enemies, infection, loot and the original finale.",
     PLUGIN_DECLARED_INTERFACE,
     REPLAY_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,
@@ -52,7 +53,10 @@ extern "C"
         return &s_pluginInfo;
     }
 
-    /** Initializes runtime bindings before configuration and lifecycle callbacks. */
+    /** Validates required bindings and settings, then starts runtime services when enabled.
+     * @param self ModLoader interfaces borrowed until plugin retirement.
+     * @return True when the enabled or disabled initialization path succeeds.
+     */
     __declspec(dllexport)
     bool PluginInit(IPluginSelf* self)
     {
@@ -78,6 +82,20 @@ extern "C"
             return false;
         }
 
+        if (!ReplayConfig::Initialize(g_self))
+        {
+            LOG_ERROR("Replay: initialization failed at stage: configuration initialization");
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
+        }
+
+        if (!ReplayConfig::IsEnabled())
+        {
+            LOG_INFO("Replay: disabled by configuration; gameplay and presentation services inactive");
+            return true;
+        }
+
         if (!Replay::GameplayAuthorityService::Initialize(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: gameplay authority service");
@@ -89,16 +107,6 @@ extern "C"
         if (!Replay::FacilityLifecycle::InitializeRuntime(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: runtime interface initialization");
-            Replay::FacilityLifecycle::ShutdownRuntime();
-            Replay::GameplayAuthorityService::Shutdown();
-            Replay::NativeApi::Shutdown();
-            g_self = nullptr;
-            return false;
-        }
-
-        if (!ReplayConfig::Initialize(g_self))
-        {
-            LOG_ERROR("Replay: initialization failed at stage: configuration initialization");
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
             Replay::NativeApi::Shutdown();
@@ -168,19 +176,22 @@ extern "C"
     }
 
     /**
-     * Unregisters observer callbacks before releasing the plugin self pointer.
+     * Retires started services before clearing native bindings and the borrowed loader interface.
      */
     __declspec(dllexport)
     void PluginShutdown()
     {
+        if (ReplayConfig::IsEnabled())
+        {
 #ifdef MODLOADER_CLIENT_BUILD
-        Replay::FE1VacancyOccupancyProvider::Shutdown();
-        Replay::GameplayCompletionService::Shutdown();
+            Replay::FE1VacancyOccupancyProvider::Shutdown();
+            Replay::GameplayCompletionService::Shutdown();
 #endif
-        Replay::CompletionPresentation::Shutdown();
-        Replay::FacilityEventBridge::Instance().Shutdown();
-        Replay::FacilityLifecycle::ShutdownRuntime();
-        Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentation::Shutdown();
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
+        }
         Replay::NativeApi::Shutdown();
         s_resolvedAddresses = {};
         LOG_INFO("Replay: shutting down");

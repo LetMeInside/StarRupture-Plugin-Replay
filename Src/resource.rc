@@ -18,7 +18,7 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "Kian369 / LetMeInside\0"
-            VALUE "FileDescription", "TODO: Add plugin description\0"
+            VALUE "FileDescription", "Revisit the Forgotten Engine with regenerated enemies, infection, loot and the original finale.\0"
             VALUE "FileVersion", VERSION_STRING "\0"
             VALUE "InternalName", "Replay.dll\0"
             VALUE "OriginalFilename", "Replay.dll\0"

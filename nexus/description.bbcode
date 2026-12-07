@@ -1,18 +1,83 @@
-[b]Replay[/b]
+[b]Replay for StarRupture[/b]
 
-Development project for replaying the Forgotten Engine
+[b]RETURN. RECLAIM. REPEAT.[/b]
+
+The Forgotten Engine is not forgotten by its inhabitants.
+
+The Vermin are returning, infection is spreading, and the facility needs you once again.
+
+Return to Forgotten Engine 1, restore its systems, recover loot, discover randomized LEMs, and face the original three-wave finale as many times as you dare.
+
+[b]Reclaim the Forgotten Engine[/b]
+
+[list]
+[*][b]Fight the recolonization.[/b] Ordinary Vermin return and cysts spread infection again. Clear the cysts to open infection-controlled doors the way you did on the first run.
+[*][b]Bring the facility back online.[/b] Find and use the native keycards, unlock doors along the original route, and restart the backup generator.
+[*][b]Search the facility again.[/b] Containers and dead bodies yield their authored loot again. Eight LEM rewards are randomized within their original tiers, and the four Control Center ammunition boxes are restocked.
+[*][b]Reactivate the Engine.[/b] Fabricate the Central Core with the original recipe, submit it at the restored device, and survive the original three-wave finale.
+[*][b]See the results.[/b] Replay adds its artwork to the FE1 completion popup and shows a message for your first clear or a successful replay when it can identify the run.
+[/list]
+
+[b]When the Vermin return[/b]
+
+An eligible completed save can regenerate as soon as the world is ready, everyone is outside FE1, and the facility has unloaded. During continuous play, a verified completion and departure start a separate one-hour gameplay cooldown. Revisiting the facility does not pause or restart that cooldown.
+
+If the hour expires while anyone is inside or the relevant parts of the facility are still loaded, regeneration waits until everyone has left and those areas have unloaded. You can repeat the cycle in the same session.
+
+[b]Play solo or bring a crew[/b]
+
+Replay works in standalone play and in a co-op session hosted from the game client. Install it on the host. Other players can clear FE1, use shared keycards, and submit the Central Core while the host keeps building back at base.
+
+Joining players can play without Replay. Installing it on a connected client can customize that player's local completion popup. The host handles regeneration and saves.
 
 [b]Requirements[/b]
-[list]
-[*]StarRupture and the community ModLoader.
-[*]The planned feature targets the game client.
+
+StarRupture Update 3.
+[url=https://www.nexusmods.com/starrupture/mods/89]AlienX Mod Loader[/url] v1.27.0 or later.
+
+[b]Installation[/b]
+
+[list=1]
+[*]Install AlienX Mod Loader and download the Replay Client Release ZIP.
+[*]In Steam, choose Manage > Browse local files for StarRupture.
+[*]Extract the ZIP into StarRupture\Binaries\Win64\ModLoader\ so its Plugins folder places Replay.dll, Replay.json, and Replay.pdb under ModLoader\Plugins\.
+[*]Start StarRupture and load a world. Use ModLoader at the main menu to load, reload, or unload Replay.
 [/list]
 
-[b]Downloads[/b]
-[list]
-[*][url=https://github.com/{{REPO}}/releases/tag/{{TAG}}]Download the latest release[/url].
-[*]Install the ZIP for your game target. Mod Manager downloads are enabled for published files.
+[url=https://github.com/{{REPO}}/releases/tag/{{TAG}}]Download the Replay Client Release ZIP[/url]
+
+[b]Configuration[/b]
+
+General.Enabled defaults to true. Set it to false in Replay's ModLoader configuration to disable gameplay changes and custom completion popups. Reload Replay from the main menu or restart the game to apply the change. Disabling Replay leaves facility changes already saved in place.
+
+[b]Save compatibility[/b]
+
+Replay uses StarRupture's normal saves. It resets local Forgotten Engine 1 progress while preserving permanent progression, radiation, and later facility unlocks. Keep a backup before using Replay on a save you care about.
+
+[b]Uninstallation[/b]
+
+[list=1]
+[*]Finish your current replay and save if possible. Keep a pre-Replay backup if you want to restore the earlier local state.
+[*]Exit StarRupture and remove Replay.dll, Replay.json, and Replay.pdb from ModLoader\Plugins\.
+[*]Restart the game and load your save. Local changes already saved can remain. Incomplete replay progress may depend on Replay.
 [/list]
 
-[b]Source and support[/b]
-[url=https://github.com/{{REPO}}]Source repository[/url] | [url=https://github.com/{{REPO}}/issues]Report an issue[/url]
+[b]Known limitations[/b]
+
+Replay supports Forgotten Engine 1. Dedicated Server support is not currently available and is planned for a future release.
+
+If you interrupt the finale, recovery may restart all three waves after the facility unloads.
+
+[b]Troubleshooting and support[/b]
+
+If FE1 hasn't regenerated, check that the save is eligible and any active cooldown has elapsed. Have every player leave and move far enough away for the facility to unload.
+
+If Replay doesn't load, make sure Steam has updated StarRupture to Update 3, check that AlienX Mod Loader is v1.27.0 or later, and verify the install path. When reporting an issue, include your ModLoader version, whether you were playing solo or hosting, your save stage, and the relevant excerpt from ModLoader\Logs\ModLoader.log.
+
+[url=https://github.com/{{REPO}}/issues]Report an issue[/url]
+
+[b]Software license[/b]
+
+You may install and use official compiled Replay releases made available by the copyright holder for their intended purpose with StarRupture.
+
+Copyright (c) 2026 Kian369 (LetMeInside on GitHub). All rights reserved. See the [url=https://github.com/{{REPO}}/blob/{{TAG}}/LICENSE]full Replay Source Available License[/url].
