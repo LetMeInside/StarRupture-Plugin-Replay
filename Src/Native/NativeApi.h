@@ -56,7 +56,7 @@ namespace Replay
 class NativeApi final
 {
 public:
-    /** Publishes a complete required binding table, plus any optional Client capabilities. */
+    /** Publishes the complete binding table required by this build configuration. */
     static bool Initialize(const ResolvedAddresses& addresses);
 
     /** True after the required bindings for this build have been published. */
@@ -75,17 +75,28 @@ public:
 
     using IsPlayerInForgottenEngineFunction = bool(__fastcall*)(const SDK::ACrCharacterPlayerBase*);
     using GetGameplayTimeSecondsFunction = double(__fastcall*)(const SDK::UObject*);
+    using GetWorldNumPlayerControllersFunction = std::int32_t(__fastcall*)(const SDK::UWorld*);
+
+    /** Matches the native by-value world iterator's verified array pointer and index fields. */
+    struct WorldPlayerControllerIterator
+    {
+        const void* ControllerArray = nullptr;
+        std::int32_t Index = 0;
+        std::int32_t Padding = 0;
+    };
+
+    using GetWorldPlayerControllerIteratorFunction = WorldPlayerControllerIterator*(__fastcall*)(
+        const SDK::UWorld*, WorldPlayerControllerIterator*);
     using GetMassEnemySpawnSubsystemFunction = SDK::UMassEnemySpawnSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEnemyAiHandlerSubsystemFunction = SDK::UMassEnemyAiHandlerSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetCrAISpawnRequestSubsystemFunction = SDK::UCrAISpawnRequestSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEntitySubsystemFunction = SDK::UMassEntitySubsystem*(__fastcall*)(SDK::UWorld*);
-    using IsMassEntityValidFunction = bool(__fastcall*)(void*, SDK::FMassEntityHandle);
+    using IsMassEntityValidFunction = bool(__fastcall*)(const void*, SDK::FMassEntityHandle);
     using UnregisterExecutedSpawnerGuidFunction = bool(__fastcall*)(SDK::UMassEnemySpawnSubsystem*, SDK::FGuid);
     using HasRequiredCardFunction = bool(__fastcall*)(SDK::ACrMegamachineDoor*);
     using GetMassSaveSubsystemFunction = SDK::UCrMassSaveSubsystem*(__fastcall*)(const SDK::UWorld*);
     using FoundableGetIdsFunction = SDK::UCrMassPersistentIDSubsystem*(__fastcall*)(const SDK::UWorld*);
     using FoundableGetItemsFunction = SDK::UAuItemDataBaseSubsystem*(__fastcall*)(const SDK::UWorld*);
-    using FoundableValidFunction = bool(__fastcall*)(const void*, SDK::FMassEntityHandle);
     using FoundableBuiltFunction = bool(__fastcall*)(const void*, SDK::FMassEntityHandle);
     using FoundableFragmentFunction = void*(__fastcall*)(const void*, SDK::FMassEntityHandle, const SDK::UScriptStruct*);
     using FoundableInventoryTypeFunction = SDK::UScriptStruct*(__fastcall*)();
@@ -128,6 +139,8 @@ public:
     {
         IsPlayerInForgottenEngineFunction IsPlayerInForgottenEngine = nullptr;
         GetGameplayTimeSecondsFunction GetGameplayTimeSeconds = nullptr;
+        GetWorldNumPlayerControllersFunction GetWorldNumPlayerControllers = nullptr;
+        GetWorldPlayerControllerIteratorFunction GetWorldPlayerControllerIterator = nullptr;
         GetMassEnemySpawnSubsystemFunction GetMassEnemySpawnSubsystem = nullptr;
         GetMassEnemyAiHandlerSubsystemFunction GetMassEnemyAiHandlerSubsystem = nullptr;
         GetCrAISpawnRequestSubsystemFunction GetCrAISpawnRequestSubsystem = nullptr;
@@ -138,7 +151,6 @@ public:
         GetMassSaveSubsystemFunction GetMassSaveSubsystem = nullptr;
         FoundableGetIdsFunction FoundableGetIds = nullptr;
         FoundableGetItemsFunction FoundableGetItems = nullptr;
-        FoundableValidFunction FoundableValid = nullptr;
         FoundableBuiltFunction FoundableBuilt = nullptr;
         FoundableFragmentFunction FoundableFragment = nullptr;
         FoundableInventoryTypeFunction FoundableInventoryType = nullptr;
@@ -180,9 +192,8 @@ public:
         ResolvedNativeField MassEntityManager;
         ResolvedNativeField SpawnRequests;
         ResolvedNativeField FoundableOwnership;
-        ResolvedNativeField FoundableExecuted;
         ResolvedNativeField MassEntities;
-        ResolvedNativeField MassExecuted;
+        ResolvedNativeField ExecutedSpawnerGuids;
     };
 
     /** Loader-provided asset lookup functions acquired at the existing preparation boundary. */
@@ -202,9 +213,6 @@ public:
     /** Borrows the current function table while Replay's native API is active. */
     static const ClientFunctions& Functions();
 
-    /** Reports readiness of the five optional interception targets as a group. */
-    static bool HasCompletionHooks();
-
     /** Acquires the loader's targeted lookup functions at foundable preparation time. */
     static bool BindAssetLookup(const IPluginEngineEvents& engine);
 
@@ -220,8 +228,14 @@ private:
     /** Converts the foundable functions and private field layouts from the scan contract. */
     static void BindFoundables(ClientFunctions& candidate, const ResolvedAddresses& addresses);
 
-    /** Converts optional popup, text and artwork addresses independently. */
+    /** Converts required Client popup, text and artwork addresses. */
     static void BindPresentation(ClientFunctions& candidate, const ResolvedAddresses& addresses);
+
+    /** Rejects a candidate table missing any capability required by this build. */
+    static bool IsCompleteClientFunctions(const ClientFunctions& functions);
+
+    /** Checks whether one native field has a resolved offset and nonzero layout size. */
+    static bool IsResolvedField(const ResolvedNativeField& field);
 
     static ClientFunctions _functions;
     static AssetLookupFunctions _assets;

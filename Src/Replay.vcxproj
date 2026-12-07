@@ -112,6 +112,7 @@
     <ClInclude Include="Services\Facility\FacilityLifecycle.h" />
     <ClInclude Include="Services\Facility\FacilityInspection.h" />
     <ClInclude Include="Services\Facility\FacilityOccupancy.h" />
+    <ClInclude Include="Services\GameplayAuthorityService.h" />
     <ClInclude Include="Facilities\FacilityDefinition.h" />
     <ClInclude Include="Facilities\FacilityRegistry.h" />
     <ClInclude Include="Facilities\FE1\FE1Facility.h" />
@@ -164,6 +165,7 @@
     <ClCompile Include="Services\Facility\GameplayCompletionService.cpp" />
     <ClCompile Include="Services\Facility\FacilityInspection.cpp" />
     <ClCompile Include="Services\Facility\FacilityOccupancy.cpp" />
+    <ClCompile Include="Services\GameplayAuthorityService.cpp" />
     <ClCompile Include="Facilities\FacilityRegistry.cpp" />
     <ClCompile Include="Facilities\FE1\FE1Facility.cpp" />
     <ClCompile Include="Facilities\FE1\FE1VacancyOccupancyProvider.cpp" />

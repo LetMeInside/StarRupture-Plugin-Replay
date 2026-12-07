@@ -6,6 +6,8 @@
 #include "FacilityInspection.h"
 #include "FacilityRuntimeState.h"
 #include "FacilityVacancyLifecycle.h"
+#include "FacilityOccupancy.h"
+#include "Services/GameplayAuthorityService.h"
 #include "FacilityVacancyLifecycle.h"
 #include "plugin_helpers.h"
 
@@ -37,7 +39,7 @@ bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world,
     bool& cancelFinalePreparation, bool vacancyAdmission)
 {
     auto& facilityState = _state;
-    if (!AdmitOrdinarySpawnerBatch(world, vacancyAdmission))
+    if (!AdmitOrdinarySpawnerBatch(world, vacancyAdmission, cancelFinalePreparation))
     {
         return false;
     }
@@ -78,17 +80,13 @@ bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world,
 }
 
 /** Enforces one attempt per authoritative world and the evidence-backed save admission. */
-bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission)
+bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world,
+    bool vacancyAdmission, bool& cancelFinalePreparation)
 {
     auto& facilityState = _state;
-    if (world == nullptr || world != FacilityInspection::CurrentWorld(_self))
+    if (!HasSharedResetAdmission(world))
     {
-        return false;
-    }
-
-    if (_plan.AreResetCellsUnloaded == nullptr || !_plan.AreResetCellsUnloaded(world))
-    {
-        LOG_WARN("Replay: reset preflight denied; an authored reset-relevant facility cell remains resident or unresolved");
+        cancelFinalePreparation = true;
         return false;
     }
 
@@ -120,6 +118,19 @@ bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world, boo
     }
 
     facilityState.EligibleWorld = world;
+    return true;
+}
+
+/** Confirms the common regeneration gate before operation-specific attempt checks. */
+bool FacilityResetCoordinator::HasSharedResetAdmission(SDK::UWorld* world) const
+{
+    if (world == nullptr || _plan.HasSharedRegenerationAdmission == nullptr
+        || !_plan.HasSharedRegenerationAdmission(world))
+    {
+        LOG_WARN("Replay: shared reset admission denied; authority, aggregate Outside occupancy, or authored-cell residency is unresolved");
+        return false;
+    }
+
     return true;
 }
 
@@ -211,13 +222,6 @@ bool FacilityResetCoordinator::IsNativeResetAdmissionReady(SDK::UWorld* world)
         return false;
     }
 
-    if (Replay::NativeApi::Functions().GetMassEnemySpawnSubsystem == nullptr
-        || Replay::NativeApi::Functions().UnregisterExecutedSpawnerGuid == nullptr)
-    {
-        LOG_WARN("Replay: reset preflight denied; subsystem accessor or native per-GUID unregister binding is unavailable");
-        return false;
-    }
-
     return true;
 }
 
@@ -229,6 +233,13 @@ bool FacilityResetCoordinator::ApplyAdmittedReset(SDK::UWorld* world,
     bool disableDoorResets, bool& cancelFinalePreparation)
 {
     auto& facilityState = _state;
+    if (!HasSharedResetAdmission(world))
+    {
+        cancelFinalePreparation = true;
+        LOG_WARN("Replay: reset transaction admission denied; shared regeneration gate changed");
+        return false;
+    }
+
     facilityState.ResetSpawnerGuids = selectedGuids;
     bool globalActive = false;
     const bool completionKnown = _plan.Spawners.ReadCompletion(
@@ -375,8 +386,9 @@ bool FacilityResetCoordinator::ValidateTimelineResetCommitContext(SDK::UWorld* w
     SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
     bool& cancelFinalePreparation)
 {
-    if (world != nullptr && world == FacilityInspection::CurrentWorld(_self) && subsystem != nullptr
-        && finishedSpawnerGuids != nullptr && Replay::NativeApi::Functions().UnregisterExecutedSpawnerGuid != nullptr)
+    if (world != nullptr && HasSharedResetAdmission(world)
+        && world == FacilityInspection::CurrentWorld(_self) && subsystem != nullptr
+        && finishedSpawnerGuids != nullptr)
     {
         return true;
     }

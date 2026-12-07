@@ -346,8 +346,7 @@ namespace Replay
         std::int32_t internalIndex)
     {
 #ifdef MODLOADER_CLIENT_BUILD
-        if (mapProperty == nullptr || map == nullptr || internalIndex < 0
-            || NativeApi::Functions().ConstructMapHelper == nullptr || NativeApi::Functions().RemoveMapEntry == nullptr)
+        if (mapProperty == nullptr || map == nullptr || internalIndex < 0)
         {
             return false;
         }

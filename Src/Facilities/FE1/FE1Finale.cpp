@@ -10,6 +10,7 @@
 #include "Services/Facility/FacilityOccupancy.h"
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
+#include "Services/GameplayAuthorityService.h"
 #include "Services/Regeneration/SpawnerRegeneration.h"
 #include "Services/Regeneration/TimelineOperations.h"
 #include "plugin_helpers.h"
@@ -265,11 +266,15 @@ bool FE1Finale::IsCurrentPreFinaleRestorationStage(SDK::UWorld* world)
 bool FE1Finale::RefreshIncompleteReplayTarget(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
+    const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
-    if (world == nullptr || world->NetDriver != nullptr
+    if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
+        || facilityState.VacancyWorld != world || facilityState.WorldLoadIdentity == 0
+        || _incompleteReplayWorldLoadIdentity != facilityState.WorldLoadIdentity
+        || _incompleteReplayAttemptIdentity != facilityState.RegenerationAttemptIdentity
         || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
         || !FE1Progression::IsForgottenEngineActive(gameState, &globalActive) || !globalActive
         || !FE1Progression::ReadStationRecord(gameState, &record) || record == nullptr
@@ -461,7 +466,7 @@ void FE1Finale::ObserveSameSessionInterruptedFinale(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
-    if (world == nullptr || world->NetDriver != nullptr
+    if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || facilityState.RegenerationAttemptIdentity == 0
         || facilityState.FinaleRecoveryAdmissionConsumed
         || facilityState.FinaleRecoveryMutationStarted
@@ -502,12 +507,20 @@ void FE1Finale::ObserveInterruptedFinaleRecovery(SDK::UWorld* world)
         return;
     }
 
-    facilityState.FinaleRecoveryPending = false;
     if (!ApplyInterruptedFinaleRecovery(world))
     {
+        if (IsInterruptedFinaleRecoverySnapshotCurrent(world)
+            && !IsInterruptedFinaleRecoveryAdmissionReady(world))
+        {
+            return;
+        }
+
+        facilityState.FinaleRecoveryPending = false;
         LOG_WARN("Replay: interrupted finale recovery ended without retry; preflight or mutation did not verify");
         return;
     }
+
+    facilityState.FinaleRecoveryPending = false;
 
     facilityState.IncompleteReplayStreamingWatch = true;
     facilityState.IncompleteReplayRestorationGeneration = 1;
@@ -521,22 +534,38 @@ void FE1Finale::ObserveInterruptedFinaleRecovery(SDK::UWorld* world)
 #endif
 }
 
-/** Requires standalone authority, confirmed local absence, and all four unloaded cells. */
+/** Requires supported authority, Outside occupancy and the four recovery cells unloaded. */
 bool FE1Finale::IsInterruptedFinaleRecoveryAdmissionReady(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || world->NetDriver != nullptr
-        || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
-        || FacilityOccupancy::ReadLocalPlayer(world, FE1Facility::Definition())
-            != OccupancyResult::Outside)
+    if (world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
+    {
+        return false;
+    }
+
+    const AggregateOccupancySnapshot occupancy = FacilityOccupancy::ReadAggregate(
+        world, FE1Facility::Definition());
+    if (!occupancy.RosterComplete || occupancy.Classification != OccupancyResult::Outside
+        || !FacilityInspection::AreAuthoredCellsUnloaded(world, IsRelevantFinaleCell))
     {
         return false;
     }
 
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     return ReadInterruptedFinaleStationRecord(world, &record)
-        && record != nullptr
-        && FacilityInspection::AreAuthoredCellsUnloaded(world, IsRelevantFinaleCell);
+        && record != nullptr;
+#else
+    (void)world;
+    return false;
+#endif
+}
+
+/** Keeps request validity separate while requiring current transaction admission. */
+bool FE1Finale::IsInterruptedFinaleRecoveryMutationAdmitted(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    return IsInterruptedFinaleRecoverySnapshotCurrent(world)
+        && IsInterruptedFinaleRecoveryAdmissionReady(world);
 #else
     (void)world;
     return false;
@@ -550,7 +579,7 @@ bool FE1Finale::ReadInterruptedFinaleStationRecord(SDK::UWorld* world,
 #ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     bool globalActive = false;
-    return world != nullptr && world->NetDriver == nullptr
+    return world != nullptr && GameplayAuthorityService::AllowsGameplayMutation(world)
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         && gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority
         && FE1Progression::IsForgottenEngineActive(gameState, &globalActive) && globalActive
@@ -572,9 +601,9 @@ bool FE1Finale::IsInterruptedFinaleRecoverySnapshotCurrent(SDK::UWorld* world)
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
-    return world != nullptr && world->NetDriver == nullptr
-        && world == facilityState.FinaleReplayWorld
+    return world != nullptr && world == facilityState.FinaleReplayWorld
         && facilityState.WorldLoadIdentity != 0
+        && facilityState.FinaleRecoveryPending
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         && facilityState.FinaleRecoveryWorldLoadIdentity == facilityState.WorldLoadIdentity
         && facilityState.FinaleRecoveryAttemptIdentity == facilityState.RegenerationAttemptIdentity
@@ -595,8 +624,7 @@ bool FE1Finale::ApplyInterruptedFinaleRecovery(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
-    if (!IsInterruptedFinaleRecoverySnapshotCurrent(world)
-        || !IsInterruptedFinaleRecoveryAdmissionReady(world))
+    if (!IsInterruptedFinaleRecoveryMutationAdmitted(world))
     {
         LOG_WARN("Replay: finale-only recovery preflight rejected; native started-stage evidence changed");
         return false;
@@ -672,6 +700,12 @@ bool FE1Finale::ResetInterruptedFinaleSpawners(SDK::UWorld* world,
         return false;
     }
 
+    if (!IsInterruptedFinaleRecoveryMutationAdmitted(world))
+    {
+        LOG_INFO("Replay: interrupted finale recovery admission changed during native preflight; request retained for revalidation");
+        return false;
+    }
+
     *resetCount = selectedGuids.size();
     FE1Facility::RuntimeState().FinaleRecoveryMutationStarted = true;
     if (!spawners.ApplyFinishedSpawnerReset(world, subsystem, finishedGuids,
@@ -724,7 +758,7 @@ bool FE1Finale::PublishInterruptedFinaleRestart(SDK::UWorld* world,
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
-    if (world == nullptr || world->NetDriver != nullptr
+    if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
         || !FE1Progression::ReadStationRecord(gameState, &record) || record == nullptr
@@ -732,7 +766,7 @@ bool FE1Finale::PublishInterruptedFinaleRestart(SDK::UWorld* world,
         || !record->bWasActivated || !FE1Progression::IsForgottenEngineActive(gameState, &globalActive)
         || !globalActive || gameState->MapMenuDataReplicationHelper == nullptr
         || gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated != priorRadiation
-        || !IsInterruptedFinaleRecoverySnapshotCurrent(world))
+        || !IsInterruptedFinaleRecoveryMutationAdmitted(world))
     {
         return false;
     }
@@ -822,10 +856,14 @@ bool FE1Finale::IsValidIncompleteReplayRestorationRequest(SDK::UWorld* world,
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
-    return world != nullptr && world->NetDriver == nullptr
+    return world != nullptr && GameplayAuthorityService::AllowsGameplayMutation(world)
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
+        && facilityState.VacancyWorld == world && facilityState.WorldLoadIdentity != 0
+        && _incompleteReplayWorldLoadIdentity == facilityState.WorldLoadIdentity
+        && _incompleteReplayAttemptIdentity == facilityState.RegenerationAttemptIdentity
         && gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority
         && FE1Progression::IsForgottenEngineActive(gameState, &globalActive) && globalActive
         && FE1Progression::ReadStationRecord(gameState, &record) && record != nullptr
@@ -1139,9 +1177,10 @@ bool FE1Finale::PrepareFinaleReplayForWorld(SDK::UWorld* world)
 
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     int32_t radiation = -1;
-    if (!InspectFinaleReplayOwnerState(world, &record, &radiation))
+    if (!FE1Progression::HasSharedRegenerationAdmission(world)
+        || !InspectFinaleReplayOwnerState(world, &record, &radiation))
     {
-        LOG_WARN("Replay: finale reset denied; standalone authority, Active completion, outside player, or completed station record is unverified");
+        LOG_WARN("Replay: finale reset denied; shared regeneration admission or completed station record is unverified");
         return false;
     }
 
@@ -1177,6 +1216,15 @@ bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
         return false;
     }
 
+    SDK::FMegamachineTimelineDeviceSaveData* currentRecord = nullptr;
+    int32_t currentRadiation = -1;
+    if (!InspectFinaleReplayOwnerState(world, &currentRecord, &currentRadiation)
+        || currentRecord != record || currentRadiation != radiation)
+    {
+        LOG_WARN("Replay: finale resident handoff denied; authoritative native state changed");
+        return false;
+    }
+
     record->State = SDK::ECrMegamachineDeviceState::Running;
     record->CurrentTime = 0.0f;
     facilityState.FinaleRadiationBefore = radiation;
@@ -1203,7 +1251,7 @@ bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
 #endif
 }
 
-/** Validates the known completed station record and untouched global progression. */
+/** Validates the exact completed station record and untouched global progression. */
 bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
     SDK::FMegamachineTimelineDeviceSaveData** record, int32_t* radiation)
 {
@@ -1217,23 +1265,20 @@ bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
     bool globalActive = false;
     const bool recordKnown = FE1Progression::ReadStationRecord(gameState, record);
     const bool completionKnown = FE1Progression::IsForgottenEngineActive(gameState, &globalActive);
-    const auto occupancy = Replay::FacilityOccupancy::ReadLocalPlayer(world, Replay::FE1Facility::Definition());
     *radiation = gameState != nullptr && gameState->MapMenuDataReplicationHelper != nullptr
         ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
-    const bool eligible = world->NetDriver == nullptr && gameState != nullptr
+    const bool eligible = world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
+        && GameplayAuthorityService::AllowsGameplayMutation(world) && gameState != nullptr
         && gameState->Role == SDK::ENetRole::ROLE_Authority && completionKnown && globalActive
-        && occupancy == Replay::OccupancyResult::Outside && recordKnown && *record != nullptr
+        && recordKnown && *record != nullptr
         && (*record)->bWasActivated
         && (*record)->State == SDK::ECrMegamachineDeviceState::ReadyToStart
         && (*record)->CurrentTime > 0.0f && *radiation >= 0;
     if (!eligible)
     {
-        const char* occupancyName = occupancy == Replay::OccupancyResult::Outside ? "outside"
-            : occupancy == Replay::OccupancyResult::Inside ? "inside" : "unknown";
-        LOG_WARN("Replay: finale owner preflight standalone=%s authority=%s Active=%s occupancy=%s station-record=%s activated=%s state=%d time=%.3f radiation=%d",
-            world->NetDriver == nullptr ? "yes" : "no",
-            gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority ? "yes" : "no",
-            completionKnown && globalActive ? "yes" : "no", occupancyName,
+        LOG_WARN("Replay: finale owner preflight supported-authority=%s Active=%s station-record=%s activated=%s state=%d time=%.3f radiation=%d",
+            GameplayAuthorityService::AllowsGameplayMutation(world) ? "yes" : "no",
+            completionKnown && globalActive ? "yes" : "no",
             recordKnown ? "present" : "missing",
             *record != nullptr && (*record)->bWasActivated ? "yes" : "no",
             *record != nullptr ? static_cast<int32_t>((*record)->State) : -1,
@@ -1253,9 +1298,9 @@ bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
 bool FE1Finale::ConfirmNoFinaleSpawnerWork(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || Replay::NativeApi::Functions().GetMassEnemySpawnSubsystem == nullptr)
+    if (world == nullptr)
     {
-        LOG_WARN("Replay: finale native preflight unavailable; authoritative spawn subsystem binding or world is missing");
+        LOG_WARN("Replay: finale native preflight unavailable; authoritative world is missing");
         return false;
     }
 

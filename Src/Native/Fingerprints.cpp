@@ -67,11 +67,9 @@ void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, Resol
 {
     addresses = {};
 #ifdef MODLOADER_CLIENT_BUILD
-    if (self != nullptr && scanner != nullptr)
-    {
-        ResolveRequired(self, scanner, addresses);
-    }
-    ResolvePresentation(self, scanner, addresses);
+    addresses.RequiredReady = self != nullptr && scanner != nullptr
+        && ResolveRequired(self, scanner, addresses)
+        && ResolvePresentation(self, scanner, addresses);
 #else
     (void)self;
     (void)scanner;
@@ -161,27 +159,6 @@ bool Fingerprints::BindExactField(IPluginHookScanner* scanner, IPluginSelf* self
     }
     field = result;
     return true;
-}
-
-std::uintptr_t Fingerprints::ResolveOptionalPresentationAddress(IPluginSelf* self,
-    IPluginHookScanner* scanner, const char* key, const char* pattern)
-{
-    if (self == nullptr || scanner == nullptr || key == nullptr || pattern == nullptr
-        || scanner->FindAllPatternsInMainModule == nullptr)
-    {
-        return 0;
-    }
-    std::uintptr_t addresses[2]{};
-    const int count = scanner->FindAllPatternsInMainModule(self, pattern, addresses, 2);
-    if (count != 1 || addresses[0] == 0)
-    {
-        if (scanner->ReportWarning != nullptr)
-        {
-            scanner->ReportWarning(self, key, "optional presentation fingerprint was absent or ambiguous");
-        }
-        return 0;
-    }
-    return addresses[0];
 }
 
 bool Fingerprints::BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
@@ -301,6 +278,14 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         "UGameplayStatics::GetTimeSeconds",
         "48 83 EC 28 48 8B D1 41 B8 01 00 00 00 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? F2 0F 10 80 38 08 00 00 48 83 C4 28 C3 0F 57 C0 48 83 C4 28 C3",
         PLUGIN_SCAN_FUNCTION_START);
+    addresses.GetWorldNumPlayerControllers = ResolveNativeAddress(scanner, self,
+        "UWorld::GetNumPlayerControllers",
+        "8B 81 78 02 00 00 C3 CC CC CC CC CC CC CC CC CC 48 83 C1 58 E9 ?? ?? ?? ??",
+        PLUGIN_SCAN_FUNCTION_START);
+    addresses.GetWorldPlayerControllerIterator = ResolveNativeAddress(scanner, self,
+        "UWorld::GetPlayerControllerIterator",
+        "48 8D 81 70 02 00 00 C7 42 08 00 00 00 00 48 89 02 48 8B C2 C3",
+        PLUGIN_SCAN_FUNCTION_START);
     addresses.HasRequiredCard = ResolveNativeAddress(scanner, self,
         "ACrMegamachineDoor::HasRequiredCard",
         "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",
@@ -314,6 +299,9 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
     const bool centralCoreSpawnerBindingsResolved =
         ResolveMassSpawner(self, scanner, addresses);
     addresses.RequiredReady = addresses.IsPlayerInForgottenEngine != 0
+        && addresses.GetGameplayTimeSeconds != 0
+        && addresses.GetWorldNumPlayerControllers != 0
+        && addresses.GetWorldPlayerControllerIterator != 0
         && addresses.HasRequiredCard != 0
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
@@ -332,8 +320,6 @@ bool Fingerprints::ResolveFoundableMass(IPluginSelf* self, IPluginHookScanner* s
             "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 0A 4B EA FF 80 3D 95 02 FE 06 00 48 8B D8")
         && BindAddress(scanner, self, addresses.FoundableGetIds, "UWorld::GetSubsystem<UCrMassPersistentIDSubsystem>",
             "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 1A E3 FF FF 80 3D 05 FC DC 07 00 48 8B D8")
-        && BindAddress(scanner, self, addresses.FoundableValid, "FMassEntityManager::IsEntityValid",
-            "48 89 5C 24 08 48 89 74 24 20 48 89 54 24 10 57 48 83 EC 20 48 8B DA 85 D2 74 75 0F B6 41 60 48")
         && BindAddress(scanner, self, addresses.FoundableBuilt, "FMassEntityManager::IsEntityBuilt",
             "48 89 5C 24 18 48 89 54 24 10 57 48 83 EC 40 48 8B DA 48 8B F9 E8 96 00 00 00 84 C0 75 4B 48 8D")
         && BindAddress(scanner, self, addresses.FoundableFragment, "FMassEntityManager::InternalGetFragmentDataPtr",
@@ -388,10 +374,7 @@ bool Fingerprints::ResolveFoundable(IPluginSelf* self, IPluginHookScanner* scann
         && ResolveFoundableItems(self, scanner, addresses)
         && BindExactField(scanner, self, "UCrMassSaveSubsystem::FoundableEntitiesSpawnData",
             "UCrMassSaveSubsystem", "FoundableEntitiesSpawnData", 0xE0,
-            sizeof(OwnershipMap), addresses.FoundableOwnership)
-        && BindExactField(scanner, self, "UCrMassSaveSubsystem::ExecutedSpawnersGuids",
-            "UCrMassSaveSubsystem", "ExecutedSpawnersGuids", 0x1D0,
-            sizeof(ExecutedSet), addresses.FoundableExecuted);
+            sizeof(OwnershipMap), addresses.FoundableOwnership);
 }
 
 bool Fingerprints::ResolveInfection(IPluginSelf* self, IPluginHookScanner* scanner,
@@ -450,10 +433,10 @@ bool Fingerprints::ResolveMassSpawnerFields(IPluginSelf* self, IPluginHookScanne
             "UCrMassSaveSubsystem::ExecutedSpawnersGuids", "UCrMassSaveSubsystem",
             "ExecutedSpawnersGuids", PLUGIN_FIELD_NATIVE, sizeof(ExecutedSet),
             ExecutedSpawnerGuidsCandidateOffset, &executedCandidate, 1,
-            &addresses.MassExecuted.Offset, &addresses.MassExecuted.Size);
+            &addresses.ExecutedSpawnerGuids.Offset, &addresses.ExecutedSpawnerGuids.Size);
     return entityRegistryResolved && executedSetResolved
         && addresses.MassEntities.Size == sizeof(EntityRegistry)
-        && addresses.MassExecuted.Size == sizeof(ExecutedSet);
+        && addresses.ExecutedSpawnerGuids.Size == sizeof(ExecutedSet);
 }
 
 bool Fingerprints::ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* scanner,
@@ -463,33 +446,33 @@ bool Fingerprints::ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* sca
         && ResolveMassSpawnerFields(self, scanner, addresses);
 }
 
-void Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
+bool Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    addresses.MainEngineCompleted = ResolveOptionalPresentationAddress(self, scanner,
-        "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern);
-    addresses.FlowExecute = ResolveOptionalPresentationAddress(self, scanner,
-        "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern);
-    addresses.FlowDeactivate = ResolveOptionalPresentationAddress(self, scanner,
-        "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern);
-    addresses.PopupExecute = ResolveOptionalPresentationAddress(self, scanner,
-        "UCrPopupWindowFlowEvent::Execute", PopupExecutePattern);
-    addresses.ShowInfoPopupWindow = ResolveOptionalPresentationAddress(self, scanner,
-        "ACrPlayerControllerBase::ShowInfoPopupWindow", ShowInfoPopupWindowPattern);
-    addresses.FTextFromWideString = ResolveOptionalPresentationAddress(self, scanner,
-        "FText::FromString(const WIDECHAR*)", FTextFromWideStringPattern);
-    ResolveArtwork(self, scanner, addresses);
+    return BindAddress(scanner, self, addresses.MainEngineCompleted,
+            "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern)
+        && BindAddress(scanner, self, addresses.FlowExecute,
+            "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern)
+        && BindAddress(scanner, self, addresses.FlowDeactivate,
+            "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern)
+        && BindAddress(scanner, self, addresses.PopupExecute,
+            "UCrPopupWindowFlowEvent::Execute", PopupExecutePattern)
+        && BindAddress(scanner, self, addresses.ShowInfoPopupWindow,
+            "ACrPlayerControllerBase::ShowInfoPopupWindow", ShowInfoPopupWindowPattern)
+        && BindAddress(scanner, self, addresses.FTextFromWideString,
+            "FText::FromString(const WIDECHAR*)", FTextFromWideStringPattern)
+        && ResolveArtwork(self, scanner, addresses);
 }
 
-void Fingerprints::ResolveArtwork(IPluginSelf* self, IPluginHookScanner* scanner,
+bool Fingerprints::ResolveArtwork(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    addresses.CreateTransientTexture = ResolveOptionalPresentationAddress(self, scanner,
-        "UTexture2D::CreateTransient", TextureCreateTransientPattern);
-    addresses.RetainObject = ResolveOptionalPresentationAddress(self, scanner,
-        "UObject::AddRef", UObjectAddRefPattern);
-    addresses.ReleaseObject = ResolveOptionalPresentationAddress(self, scanner,
-        "UObject::ReleaseRef", UObjectReleaseRefPattern);
+    return BindAddress(scanner, self, addresses.CreateTransientTexture,
+            "UTexture2D::CreateTransient", TextureCreateTransientPattern)
+        && BindAddress(scanner, self, addresses.RetainObject,
+            "UObject::AddRef", UObjectAddRefPattern)
+        && BindAddress(scanner, self, addresses.ReleaseObject,
+            "UObject::ReleaseRef", UObjectReleaseRefPattern);
 }
 #endif
 }

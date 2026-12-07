@@ -14,6 +14,7 @@
 #include "Services/Facility/FacilityResetCoordinator.h"
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
+#include "Services/GameplayAuthorityService.h"
 #include "Services/Presentation/CompletionPresentationPolicy.h"
 #include "Services/Regeneration/TimelineDeviceRegeneration.h"
 #include "plugin_helpers.h"
@@ -93,7 +94,7 @@ const FacilityResetPlan& FE1Progression::ResetPlan()
         FE1FoundableCatalog::Definition(),
         FE1DeviceTargets::CentralCore,
         IsCompletedSaveEligible,
-        AreResetRelevantCellsUnloaded,
+        HasSharedRegenerationAdmission,
         ConfirmNoResidentBackupGenerator,
         ConfirmNoResidentFE1Doors,
         "FE1",
@@ -102,6 +103,25 @@ const FacilityResetPlan& FE1Progression::ResetPlan()
         "Central Core"
     };
     return plan;
+}
+
+/** Confirms authority, aggregate vacancy, readiness and unloaded authored reset cells. */
+bool FE1Progression::HasSharedRegenerationAdmission(SDK::UWorld* world)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr)
+    {
+        return false;
+    }
+
+    const AggregateOccupancySnapshot snapshot = FacilityOccupancy::ReadAggregate(
+        world, FE1Facility::Definition());
+    return snapshot.RosterComplete && snapshot.Classification == OccupancyResult::Outside
+        && AreResetRelevantCellsUnloaded(world);
+#else
+    (void)world;
+    return false;
+#endif
 }
 #endif
 
@@ -304,9 +324,14 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
 void FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    auto& facilityState = FE1Facility::RuntimeState();
     const SDK::ULevel* stationLevel = station != nullptr ? station->GetLevel() : nullptr;
     SDK::UWorld* world = stationLevel != nullptr ? stationLevel->OwningWorld : nullptr;
+    if (!GameplayAuthorityService::AllowsGameplayMutation(world))
+    {
+        return;
+    }
+
+    auto& facilityState = FE1Facility::RuntimeState();
     if (station == nullptr || station->CurrentState != SDK::ECrTimelineState::Completed
         || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
@@ -378,7 +403,8 @@ void FE1Progression::ValidatePendingLocalCompletion(SDK::UWorld* world)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto& state = FE1Facility::RuntimeState();
-    if (world == nullptr || state.VacancyWorld != world
+    if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
+        || state.VacancyWorld != world
         || state.PendingLocalCompletionWorldLoadIdentity == 0
         || state.PendingLocalCompletionWorldLoadIdentity != state.WorldLoadIdentity
         || state.PendingLocalCompletionAttemptIdentity != state.RegenerationAttemptIdentity)
@@ -420,7 +446,8 @@ bool FE1Progression::HasNewTerminalStationRecord(SDK::UWorld* world,
 {
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
-    if (gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
+    if (!GameplayAuthorityService::AllowsGameplayMutation(world)
+        || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
         || !ReadStationRecord(gameState, &record) || record == nullptr || !record->bWasActivated
         || (record->State != SDK::ECrMegamachineDeviceState::ReadyToStart
             && record->State != SDK::ECrMegamachineDeviceState::Running)
@@ -881,7 +908,8 @@ bool FE1Progression::PublishTerminalStationCheckpoint(
     SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
-    if (station == nullptr || world == nullptr || station->bIsLoading
+    if (station == nullptr || world == nullptr
+        || !GameplayAuthorityService::AllowsGameplayMutation(world) || station->bIsLoading
         || station->CurrentState != SDK::ECrTimelineState::Completed
         || station->GetProgress() < 1.0f || gameState == nullptr
         || gameState->Role != SDK::ENetRole::ROLE_Authority
@@ -921,7 +949,7 @@ bool FE1Progression::HasUnambiguousIncompleteReplayRecord(
         || replayStartedButNotTerminal;
 }
 
-/** Requires authoritative local completion evidence and an empty facility before save-load reset. */
+/** Requires authoritative local completion evidence and Outside occupancy before save-load reset. */
 bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
@@ -929,21 +957,20 @@ bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
     const SDK::ENetRole role = gameState == nullptr
         ? SDK::ENetRole::ROLE_None : gameState->Role;
     const SavedProgressionClassification classification = ClassifySavedProgression(world);
-    const Replay::OccupancyResult occupancy = Replay::FacilityOccupancy::ReadLocalPlayer(
-        world, Replay::FE1Facility::Definition());
-    const bool standalone = world != nullptr && world->NetDriver == nullptr;
+    const Replay::OccupancyResult occupancy = Replay::FacilityOccupancy::ReadAggregate(
+        world, Replay::FE1Facility::Definition()).Classification;
     const bool authoritative = role == SDK::ENetRole::ROLE_Authority;
     const bool completedLocalPlaythrough = classification
             == SavedProgressionClassification::CompletedLocalPlaythrough
         || classification == SavedProgressionClassification::LegacyCompletedVanillaPlaythrough;
-    const bool eligible = standalone && authoritative && completedLocalPlaythrough
+    const bool eligible = authoritative && completedLocalPlaythrough
         && occupancy == Replay::OccupancyResult::Outside;
     if (!eligible)
     {
         const char* occupancyState = occupancy == Replay::OccupancyResult::Outside ? "outside"
             : occupancy == Replay::OccupancyResult::Inside ? "inside" : "unknown";
-        LOG_WARN("Replay: FE save-load reset denied; local completion classification is not authoritative; standalone=%s authority=%s occupancy=%s classification=%u",
-            standalone ? "yes" : "no", authoritative ? "yes" : "no", occupancyState,
+        LOG_WARN("Replay: FE save-load reset denied; local completion classification is not authoritative; authority=%s occupancy=%s classification=%u",
+            authoritative ? "yes" : "no", occupancyState,
             static_cast<unsigned>(classification));
     }
 
@@ -1060,7 +1087,8 @@ bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
 #ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>(world->GameState);
-    if (world == nullptr || world->NetDriver != nullptr || gameState == nullptr
+    if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
+        || gameState == nullptr
         || gameState->Role != SDK::ENetRole::ROLE_Authority
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
@@ -1125,8 +1153,7 @@ bool FE1Progression::ReadLiveDoorWasOpened(
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (door == nullptr || wasOpened == nullptr || door->Class == nullptr
-        || !Replay::FacilityInspection::IsActorClass(door, "CrMegamachineDoor") || Replay::NativeApi::Functions().LiveDoorWasOpened.Offset < 0
-        || Replay::NativeApi::Functions().LiveDoorWasOpened.Size != sizeof(bool)
+        || !Replay::FacilityInspection::IsActorClass(door, "CrMegamachineDoor")
         || static_cast<std::size_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset)
             > sizeof(SDK::ACrMegamachineDoor) - sizeof(bool))
     {
@@ -1330,7 +1357,8 @@ void FE1Progression::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UW
     if (!FE1SpawnerCatalog::IsNonFinaleAlienSpawnerGuid(static_cast<std::uint32_t>(spawnerGuid.A),
         static_cast<std::uint32_t>(spawnerGuid.B), static_cast<std::uint32_t>(spawnerGuid.C),
         static_cast<std::uint32_t>(spawnerGuid.D)) || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
-        || world->NetDriver != nullptr || spawner->Role != SDK::ENetRole::ROLE_Authority
+        || !GameplayAuthorityService::AllowsGameplayMutation(world)
+        || spawner->Role != SDK::ENetRole::ROLE_Authority
         || !Replay::FacilityInspection::IsActorClass(spawner, "AbstractMassEnemySpawner") || !ReplayConfig::IsEnabled()
         || !ReplayConfig::ReadDisableCommonAliens(FacilityLifecycle::RuntimeSelf()))
     {

@@ -13,6 +13,8 @@
 #include "plugin_helpers.h"
 #include "Services/Facility/FacilityInspection.h"
 #include "Services/Facility/FacilityRuntimeState.h"
+#include <cstdint>
+#include <string>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -77,8 +79,7 @@ bool FE1Facility::TryReadPlayerMembershipWithAbilitySystem(const SDK::AActor* pa
         *abilitySystemOut = nullptr;
     }
 
-    if (!IsReadyPlayerPawn(pawn)
-        || NativeApi::Functions().IsPlayerInForgottenEngine == nullptr)
+    if (!IsReadyPlayerPawn(pawn))
     {
         return false;
     }
@@ -105,16 +106,27 @@ bool FE1Facility::TryReadPlayerMembershipWithAbilitySystem(const SDK::AActor* pa
 #endif
 }
 
-/** Requires the established native player pawn type without reflected name lookup. */
+/** Checks bounded existing class ancestry without reflected class-object discovery. */
 bool FE1Facility::IsReadyPlayerPawn(const SDK::AActor* pawn)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (pawn == nullptr || !pawn->IsA(SDK::ACrCharacterPlayerBase::StaticClass()))
+    if (pawn == nullptr || pawn->Class == nullptr)
     {
         return false;
     }
 
-    return true;
+    const SDK::UStruct* currentClass = pawn->Class;
+    for (std::int32_t depth = 0; currentClass != nullptr && depth < 64; ++depth)
+    {
+        if (currentClass->GetName() == "CrCharacterPlayerBase")
+        {
+            return true;
+        }
+
+        currentClass = currentClass->SuperStruct;
+    }
+
+    return false;
 #else
     (void)pawn;
     return false;

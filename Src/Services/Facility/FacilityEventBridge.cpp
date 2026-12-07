@@ -14,6 +14,7 @@
 #endif
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
+#include "Services/GameplayAuthorityService.h"
 #include "plugin_helpers.h"
 
 #pragma push_macro("min")
@@ -54,6 +55,16 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
         _self->hooks->World->RegisterOnSaveLoaded(HandleSaveLoaded);
         _self->hooks->World->RegisterOnExperienceLoadComplete(HandleExperienceLoadComplete);
     }
+
+#ifdef MODLOADER_CLIENT_BUILD
+    if (_self->hooks->Players == nullptr
+        || _self->hooks->Players->RegisterOnPlayerJoined == nullptr
+        || _self->hooks->Players->RegisterOnPlayerLeft == nullptr)
+    {
+        Shutdown();
+        return false;
+    }
+#endif
 
     if (_self->hooks->Engine != nullptr)
     {
@@ -115,6 +126,7 @@ void FacilityEventBridge::HandleActorBeginPlay(void* actor)
 /** Records the world entry boundary without enumerating actors. */
 void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 {
+    GameplayAuthorityService::BeginWorldLoad(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
         FacilityVacancyLifecycle::BeginWorld(facility->RuntimeState(), world);
@@ -127,6 +139,7 @@ void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* wor
 {
 #ifdef MODLOADER_CLIENT_BUILD
 #endif
+    GameplayAuthorityService::EndWorldLoad(world);
     CompletionPresentation::ClearWorld(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
@@ -148,6 +161,7 @@ void FacilityEventBridge::HandleSaveLoaded()
 {
     CompletionPresentation::ClearForSaveLoad();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
+    GameplayAuthorityService::BeginWorldLoad(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
         FacilityVacancyLifecycle::BeginWorld(facility->RuntimeState(), world);
@@ -200,8 +214,7 @@ void FacilityEventBridge::ProcessArmedDeadlines(SDK::UWorld* world)
     }
 
 #ifdef MODLOADER_CLIENT_BUILD
-    const double gameplaySeconds = NativeApi::Functions().GetGameplayTimeSeconds != nullptr
-        ? NativeApi::Functions().GetGameplayTimeSeconds(world) : -1.0;
+    const double gameplaySeconds = NativeApi::Functions().GetGameplayTimeSeconds(world);
 #else
     const double gameplaySeconds = 0.0;
 #endif
@@ -219,6 +232,11 @@ void FacilityEventBridge::ProcessArmedDeadlines(SDK::UWorld* world)
 /** Consumes the matching save-load request after experience initialization. */
 void FacilityEventBridge::HandleExperienceLoadComplete()
 {
+    SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
+    GameplayAuthorityService::MarkWorldExperienceReady(world);
+#ifdef MODLOADER_CLIENT_BUILD
+    FE1VacancyOccupancyProvider::NotifyExperienceReady(world);
+#endif
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
         facility->OnExperienceReady();

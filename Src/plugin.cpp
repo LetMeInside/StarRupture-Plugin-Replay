@@ -8,6 +8,7 @@
 #include "Services/Facility/FacilityEventBridge.h"
 #include "Services/Facility/GameplayCompletionService.h"
 #include "Services/Presentation/CompletionPresentation.h"
+#include "Services/GameplayAuthorityService.h"
 #ifdef MODLOADER_CLIENT_BUILD
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #endif
@@ -77,10 +78,19 @@ extern "C"
             return false;
         }
 
+        if (!Replay::GameplayAuthorityService::Initialize(g_self))
+        {
+            LOG_ERROR("Replay: initialization failed at stage: gameplay authority service");
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
+        }
+
         if (!Replay::FacilityLifecycle::InitializeRuntime(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: runtime interface initialization");
             Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -90,6 +100,7 @@ extern "C"
         {
             LOG_ERROR("Replay: initialization failed at stage: configuration initialization");
             Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -99,6 +110,7 @@ extern "C"
         {
             LOG_ERROR("Replay: initialization failed at stage: keycard hook installation");
             Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -109,6 +121,7 @@ extern "C"
             LOG_ERROR("Replay: initialization failed at stage: observer initialization");
             Replay::FacilityEventBridge::Instance().Shutdown();
             Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -117,24 +130,36 @@ extern "C"
 #ifdef MODLOADER_CLIENT_BUILD
         if (!Replay::GameplayCompletionService::Initialize(g_self))
         {
-            LOG_WARN("Replay: local gameplay completion observation unavailable; vacancy regeneration remains inactive");
+            LOG_ERROR("Replay: initialization failed at stage: authoritative gameplay completion hook");
+            Replay::KeycardInterception::Shutdown(g_self);
+            Replay::FE1VacancyOccupancyProvider::Shutdown();
+            Replay::GameplayCompletionService::Shutdown();
+            Replay::CompletionPresentation::Shutdown();
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
         }
 
         if (!Replay::FE1VacancyOccupancyProvider::Initialize(g_self))
         {
-            LOG_WARN("Replay: FE1 occupancy or gameplay-clock contract unavailable; vacancy regeneration remains inactive");
+            LOG_ERROR("Replay: initialization failed at stage: authoritative occupancy and gameplay clock");
+            Replay::KeycardInterception::Shutdown(g_self);
+            Replay::GameplayCompletionService::Shutdown();
+            Replay::CompletionPresentation::Shutdown();
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
         }
 
-        if (Replay::NativeApi::HasCompletionHooks())
+        if (!Replay::CompletionPresentation::Initialize(g_self))
         {
-            if (!Replay::CompletionPresentation::Initialize(g_self))
-            {
-                LOG_WARN("Replay: optional completion presentation hooks unavailable; native popup text and image retained");
-            }
-        }
-        else
-        {
-            LOG_WARN("Replay: optional completion presentation bindings unavailable; native popup text and image retained");
+            LOG_WARN("Replay: optional Client completion presentation hooks unavailable; authoritative gameplay completion remains active");
         }
 #endif
 
@@ -155,6 +180,7 @@ extern "C"
         Replay::CompletionPresentation::Shutdown();
         Replay::FacilityEventBridge::Instance().Shutdown();
         Replay::FacilityLifecycle::ShutdownRuntime();
+        Replay::GameplayAuthorityService::Shutdown();
         Replay::NativeApi::Shutdown();
         s_resolvedAddresses = {};
         LOG_INFO("Replay: shutting down");

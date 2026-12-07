@@ -7,6 +7,7 @@
 #include "Native/NativeApi.h"
 #include "Services/Presentation/CompletionPresentation.h"
 #include "Services/Presentation/CompletionPresentationPolicy.h"
+#include "Services/GameplayAuthorityService.h"
 #include "plugin_helpers.h"
 
 #pragma push_macro("min")
@@ -28,8 +29,7 @@ NativeApi::MainEngineCompletedFunction GameplayCompletionService::_original = nu
 bool GameplayCompletionService::Initialize(IPluginSelf* self)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Hooks == nullptr
-        || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr
-        || NativeApi::Functions().MainEngineCompleted == nullptr)
+        || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr)
     {
         return false;
     }
@@ -86,9 +86,12 @@ void __fastcall GameplayCompletionService::OnCompletedDetour(
     _original(station);
     CompletionPresentation::_completionCandidate = previous;
 
+    const bool authoritativeReplayMutationAllowed =
+        GameplayAuthorityService::AllowsGameplayMutation(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
-        if (facility->Completion != nullptr && facility->Completion->MatchesStation(station)
+        if (authoritativeReplayMutationAllowed && facility->Completion != nullptr
+            && facility->Completion->MatchesStation(station)
             && facility->OnLocalCompletion != nullptr)
         {
             facility->OnLocalCompletion(station);

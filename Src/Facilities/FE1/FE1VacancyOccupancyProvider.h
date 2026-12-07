@@ -3,6 +3,7 @@
 
 #include "plugin_interface.h"
 #include <cstdint>
+#include <vector>
 
 namespace SDK
 {
@@ -13,53 +14,64 @@ namespace SDK
 namespace Replay
 {
 struct FacilityRuntimeState;
+struct AggregateOccupancySnapshot;
 
-/** Samples only the authoritative standalone local pawn and publishes FE1 membership. */
+/** Samples the authoritative world roster and publishes aggregate FE1 occupancy. */
 class FE1VacancyOccupancyProvider final
 {
 public:
-    /** Enables bounded tick observation when the clock and membership bindings are available. */
+    /** Enables bounded authoritative roster observation and player lifecycle invalidation. */
     static bool Initialize(IPluginSelf* self);
 
-    /** Drops the borrowed loader interface and clock baseline during plugin retirement. */
+    /** Drops event registrations, participant baselines and the borrowed loader interface. */
     static void Shutdown();
 
-    /** Classifies the current local participant once during the guarded game-thread tick. */
+    /** Marks the current world/load as ready after the native experience callback. */
+    static void NotifyExperienceReady(SDK::UWorld* world);
+
+    /** Invalidates one sample at a native login/logout transition boundary. */
+    static void NotifyRosterTransition();
+
+    /** Classifies the bounded current participant roster during a game-thread tick. */
     static void ObserveTick(SDK::UWorld* world);
 
 private:
-    /** Holds one tick's validated identity values and borrowed pawn pointer. */
-    struct ParticipantSnapshot
+    /** Retains only provider-owned identities needed to invalidate roster or pawn replacement. */
+    struct ParticipantIdentity
     {
-        std::uint64_t ParticipantIdentity = 0;
+        std::uint64_t ControllerIdentity = 0;
         std::uint64_t PawnIdentity = 0;
-        std::uint64_t AbilitySystemIdentity = 0;
-        SDK::AActor* Pawn = nullptr;
-        bool IsReady = false;
     };
-
-    /** Reads only the exact current world-to-local-player ownership chain. */
-    static ParticipantSnapshot ReadParticipant(SDK::UWorld* world);
-
-    /** Validates an actor's GetLevel result against the already-current world. */
-    static bool IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* world);
 
     /** Validates one native clock sample and resets baselines at a new load. */
     static bool ObserveGameplayClock(FacilityRuntimeState& state, SDK::UWorld* world,
         double* gameplaySeconds);
 
-    /** Publishes one trustworthy membership result with its participant identities. */
-    static void PublishMembership(FacilityRuntimeState& state, SDK::UWorld* world,
-        const ParticipantSnapshot& participant, bool inside, double gameplaySeconds);
+    /** Publishes the complete aggregate result or fails closed on unresolved participants. */
+    static void PublishSnapshot(FacilityRuntimeState& state, SDK::UWorld* world,
+        const AggregateOccupancySnapshot& snapshot, double gameplaySeconds);
 
-    /** Publishes Unknown while preserving only safely matching departure qualification. */
-    static void PublishUnknown(FacilityRuntimeState& state, SDK::UWorld* world,
-        const ParticipantSnapshot& participant, double gameplaySeconds);
+    /** Copies this sample's identities and detects join, leave, reconnect or pawn replacement. */
+    static bool ObserveParticipantIdentities(const AggregateOccupancySnapshot& snapshot);
+
+    /** Compares the previous and current bounded participant identity vectors. */
+    static bool SameParticipants(const AggregateOccupancySnapshot& snapshot);
+
+    /** Receives the post-PostLogin boundary without retaining a controller pointer. */
+    static void HandlePlayerJoined(void* playerController);
+
+    /** Receives the pre-Logout boundary without retaining a controller pointer. */
+    static void HandlePlayerLeft(void* exitingController);
 
     static IPluginSelf* _self;
+    static SDK::UWorld* _readyWorld;
+    static std::uint64_t _readyWorldLoadIdentity;
+    static std::vector<ParticipantIdentity> _participants;
     static std::uint64_t _clockWorldLoadIdentity;
     static double _lastGameplaySeconds;
     static bool _hasLastGameplaySeconds;
     static bool _clockInvalid;
+    static bool _hasParticipantBaseline;
+    static bool _rosterTransitionPending;
 };
 }

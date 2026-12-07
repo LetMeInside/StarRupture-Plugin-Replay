@@ -25,7 +25,7 @@ struct FacilityResetPlan
     FoundableLootDefinition Foundables;
     MassSpawnerRearmTarget MassSpawner;
     bool (*IsResetEligible)(SDK::UWorld* world);
-    bool (*AreResetCellsUnloaded)(SDK::UWorld* world);
+    bool (*HasSharedRegenerationAdmission)(SDK::UWorld* world);
     bool (*ConfirmNoResidentTimelineDevice)(IPluginSelf* self, SDK::UWorld* world);
     bool (*ConfirmNoResidentDoors)(SDK::UWorld* world);
     const char* FacilityName;
@@ -47,7 +47,11 @@ public:
 
 private:
     /** Enforces one attempt per authoritative world and the evidence-backed save admission. */
-    bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission);
+    bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission,
+        bool& cancelFinalePreparation);
+
+    /** Applies the supplied facility-independent shared regeneration admission contract. */
+    bool HasSharedResetAdmission(SDK::UWorld* world) const;
 
     /** Validates current vacancy evidence and retires only a safely completed prior attempt. */
     bool PrepareVacancyAttempt(SDK::UWorld* world);

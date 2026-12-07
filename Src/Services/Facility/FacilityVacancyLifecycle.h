@@ -21,13 +21,12 @@ struct VacancyDeadlineTicket
     std::uint64_t VacancyIntervalIdentity = 0;
 };
 
-/** Carries current world, participant, pawn and ASC evidence for one bounded sample. */
-struct VacancyMembershipEvidence
+/** Carries the aggregate roster and membership result for one authoritative sample. */
+struct AggregateOccupancyEvidence
 {
     std::uint64_t WorldLoadIdentity = 0;
-    std::uint64_t ParticipantIdentity = 0;
-    std::uint64_t PawnIdentity = 0;
-    std::uint64_t AbilitySystemIdentity = 0;
+    bool RosterComplete = false;
+    OccupancyResult Classification{};
 };
 
 /** Applies facility-independent replay completion and vacancy transitions. */
@@ -37,10 +36,9 @@ public:
     /** Starts a fresh ephemeral lifetime for a newly loaded authoritative world. */
     static void BeginWorld(FacilityRuntimeState& state, SDK::UWorld* world);
 
-    /** Applies one participant sample and starts timing only after observed entry and departure. */
-    static void ObserveMembership(FacilityRuntimeState& state, SDK::UWorld* world,
-        OccupancyResult occupancy, const VacancyMembershipEvidence& evidence,
-        double gameplaySeconds);
+    /** Applies aggregate occupancy and starts timing only after qualified completion and departure. */
+    static void ObserveAggregateOccupancy(FacilityRuntimeState& state, SDK::UWorld* world,
+        const AggregateOccupancyEvidence& evidence, double gameplaySeconds);
 
     /** Records exact local completion for the current regeneration attempt. */
     static bool MarkCycleComplete(FacilityRuntimeState& state, SDK::UWorld* world,
@@ -65,6 +63,9 @@ public:
     /** Invalidates timing after a clock discontinuity and requires a new occupancy sample. */
     static void InvalidateClock(FacilityRuntimeState& state);
 
+    /** Cancels elapsed vacancy time after external roster or readiness invalidation. */
+    static void InvalidateOccupancy(FacilityRuntimeState& state);
+
     /** Cancels live vacancy work for the matching world without inventing a departure. */
     static void EndWorld(FacilityRuntimeState& state, SDK::UWorld* world);
 
@@ -80,25 +81,14 @@ private:
     static void StartVacancyInterval(FacilityRuntimeState& state,
         double gameplaySeconds);
 
-    /** Cancels timing and preserves departure qualification only for the same participant. */
-    static void ObserveUnknownMembership(FacilityRuntimeState& state,
-        const VacancyMembershipEvidence& evidence);
+    /** Cancels timing while retaining same-cycle aggregate entry and departure evidence. */
+    static void ObserveUnknownOccupancy(FacilityRuntimeState& state);
 
     /** Records entry and clears any prior vacancy qualification. */
-    static void ObserveInsideMembership(FacilityRuntimeState& state,
-        const VacancyMembershipEvidence& evidence);
+    static void ObserveInsideOccupancy(FacilityRuntimeState& state);
 
     /** Recognizes direct departure or safely restarts timing after Unknown. */
-    static void ObserveOutsideMembership(FacilityRuntimeState& state,
-        const VacancyMembershipEvidence& evidence, double gameplaySeconds);
-
-    /** Cancels the old participant's qualification and records the replacement as a baseline. */
-    static void ResetForParticipantReplacement(FacilityRuntimeState& state,
-        const VacancyMembershipEvidence& evidence);
-
-    /** Requires current load and nonzero participant, pawn and ASC identities. */
-    static bool HasCurrentMembershipEvidence(const FacilityRuntimeState& state,
-        const VacancyMembershipEvidence& evidence);
+    static void ObserveOutsideOccupancy(FacilityRuntimeState& state, double gameplaySeconds);
 
     static std::uint64_t _nextIdentity;
 };

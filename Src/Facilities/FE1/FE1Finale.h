@@ -158,11 +158,14 @@ private:
         SDK::ECrMegamachineDeviceState priorState, float priorTime,
         int32_t priorRadiation);
 
-    /** Holds one recovery attempt until all exact finale cells are naturally unloaded. */
+    /** Holds one recovery attempt until shared reset cells are naturally unloaded. */
     static void ObserveInterruptedFinaleRecovery(SDK::UWorld* world);
 
-    /** Requires authoritative Outside occupancy and all four authored finale cells unloaded. */
+    /** Requires authoritative Outside occupancy and all authored reset cells unloaded. */
     static bool IsInterruptedFinaleRecoveryAdmissionReady(SDK::UWorld* world);
+
+    /** Revalidates both captured request evidence and temporary admission before mutation. */
+    static bool IsInterruptedFinaleRecoveryMutationAdmitted(SDK::UWorld* world);
 
     /** Reads one exact authoritative activated finale-stage record without requiring vacancy. */
     static bool ReadInterruptedFinaleStationRecord(SDK::UWorld* world,

@@ -69,6 +69,9 @@ public:
     /** Checks whether every authored cell affected by FE1 reset is unloaded. */
     static bool AreResetRelevantCellsUnloaded(SDK::UWorld* world);
 
+    /** Confirms shared authority, occupancy and authored-cell regeneration admission. */
+    static bool HasSharedRegenerationAdmission(SDK::UWorld* world);
+
     /** Reconsiders only held admissions at a bounded game-thread cell-residency edge. */
     static void ObserveResetCellResidency(SDK::UWorld* world);
 

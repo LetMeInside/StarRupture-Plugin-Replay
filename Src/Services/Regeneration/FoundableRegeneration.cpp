@@ -156,7 +156,8 @@ struct FoundableRegeneration::Native
         handle = (*match).Value();
         auto reverse = ids.HandleIDMap.Find(handle, SameHandle);
         return reverse != end(ids.HandleIDMap) && (*reverse).Value().ID == key.ID
-            && NativeApi::Functions().FoundableValid(manager, handle) && NativeApi::Functions().FoundableBuilt(manager, handle);
+            && NativeApi::Functions().IsMassEntityValid(manager, handle)
+            && NativeApi::Functions().FoundableBuilt(manager, handle);
     }
 
     /** Retains the native replication identities and dirty keys of the copied slot elements. */
@@ -429,7 +430,8 @@ bool FoundableRegeneration::ResolveTargets(SDK::UWorld* world, void* entityManag
     }
     const auto* saveBytes = reinterpret_cast<const std::byte*>(save);
     const auto& owners = *reinterpret_cast<const Native::OwnershipMap*>(saveBytes + NativeApi::Functions().FoundableOwnership.Offset);
-    const auto& executed = *reinterpret_cast<const Native::ExecutedSet*>(saveBytes + NativeApi::Functions().FoundableExecuted.Offset);
+    const auto& executed = *reinterpret_cast<const Native::ExecutedSet*>(
+        saveBytes + NativeApi::Functions().ExecutedSpawnerGuids.Offset);
     for (const auto& entry : owners)
     {
         if (!ResolveTargetEntry(entry.Key(), entry.Value().OwningSpawnerGuid, entityManager, *ids,

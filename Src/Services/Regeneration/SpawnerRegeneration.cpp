@@ -47,10 +47,9 @@ bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (subsystem == nullptr || finishedSpawnerGuids == nullptr || matchingBefore == nullptr
-        || selectedGuids == nullptr || preservedGuids == nullptr
-        || Replay::NativeApi::Functions().GetMassEnemySpawnSubsystem == nullptr)
+        || selectedGuids == nullptr || preservedGuids == nullptr)
     {
-        LOG_WARN("Replay: reset preflight denied; authoritative subsystem binding unavailable");
+        LOG_WARN("Replay: reset preflight denied; required output or subsystem owner is unavailable");
         return false;
     }
 
@@ -119,10 +118,9 @@ bool SpawnerRegeneration::ApplyFinishedSpawnerReset(SDK::UWorld* world,
     bool globalActiveBefore, int32_t radiationBefore)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || world != FacilityInspection::CurrentWorld(_self) || subsystem == nullptr
-        || Replay::NativeApi::Functions().UnregisterExecutedSpawnerGuid == nullptr)
+    if (world == nullptr || world != FacilityInspection::CurrentWorld(_self) || subsystem == nullptr)
     {
-        LOG_WARN("Replay: reset preflight denied; native unregister binding or world changed");
+        LOG_WARN("Replay: reset preflight denied; world or native subsystem owner changed");
         return false;
     }
 
@@ -162,9 +160,7 @@ bool SpawnerRegeneration::ReadFinishedSpawnerGuids(SDK::UMassEnemySpawnSubsystem
     void** finishedSpawnerGuids)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (subsystem == nullptr || finishedSpawnerGuids == nullptr
-        || Replay::NativeApi::Functions().LiveFinishedSpawnerGuids.Offset < 0
-        || Replay::NativeApi::Functions().LiveFinishedSpawnerGuids.Size != sizeof(SDK::TSet<SDK::FGuid>))
+    if (subsystem == nullptr || finishedSpawnerGuids == nullptr)
     {
         return false;
     }
@@ -271,8 +267,7 @@ bool SpawnerRegeneration::ReadWorldMassEntityManager(SDK::UWorld* world,
     void** entityManager)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || entityManager == nullptr || Replay::NativeApi::Functions().GetMassEntitySubsystem == nullptr
-        || Replay::NativeApi::Functions().MassEntityManager.Offset < 0 || Replay::NativeApi::Functions().MassEntityManager.Size != 0x10)
+    if (world == nullptr || entityManager == nullptr)
     {
         return false;
     }
@@ -457,9 +452,7 @@ bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
 bool SpawnerRegeneration::ReadLiveSpawnRequestSet(SDK::UWorld* world, void** requestSet)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || requestSet == nullptr
-        || Replay::NativeApi::Functions().GetCrAISpawnRequestSubsystem == nullptr || Replay::NativeApi::Functions().SpawnRequests.Offset < 0
-        || Replay::NativeApi::Functions().SpawnRequests.Size != sizeof(CrAISpawnRequestSet))
+    if (world == nullptr || requestSet == nullptr)
     {
         return false;
     }
@@ -518,9 +511,7 @@ std::size_t SpawnerRegeneration::CountPendingSelectedRequests(const void* reques
 bool SpawnerRegeneration::ReadLiveSpawnerMap(SDK::UWorld* world, void** spawners)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || spawners == nullptr
-        || Replay::NativeApi::Functions().GetMassEnemyAiHandlerSubsystem == nullptr || Replay::NativeApi::Functions().HandlerSpawners.Offset < 0
-        || Replay::NativeApi::Functions().HandlerSpawners.Size != sizeof(SDK::TMap<SDK::FGuid, SDK::FMassEntityHandle>))
+    if (world == nullptr || spawners == nullptr)
     {
         return false;
     }

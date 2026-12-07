@@ -23,6 +23,8 @@ static_assert(sizeof(SDK::FName) == 8);
 static_assert(sizeof(SDK::EPixelFormat) == 1);
 static_assert(sizeof(NativeApi::NativeByteView64) == 16);
 static_assert(offsetof(NativeApi::NativeByteView64, Num) == 8);
+static_assert(sizeof(NativeApi::WorldPlayerControllerIterator) == 16);
+static_assert(offsetof(NativeApi::WorldPlayerControllerIterator, Index) == 8);
 
 NativeApi::ClientFunctions NativeApi::_functions{};
 NativeApi::AssetLookupFunctions NativeApi::_assets{};
@@ -30,6 +32,10 @@ NativeApi::AssetLookupFunctions NativeApi::_assets{};
 
 bool NativeApi::Initialize(const ResolvedAddresses& addresses)
 {
+    _ready = false;
+#ifdef MODLOADER_CLIENT_BUILD
+    _functions = {};
+#endif
     if (!addresses.RequiredReady)
     {
         return false;
@@ -40,6 +46,10 @@ bool NativeApi::Initialize(const ResolvedAddresses& addresses)
     BindGameplay(candidate, addresses);
     BindFoundables(candidate, addresses);
     BindPresentation(candidate, addresses);
+    if (!IsCompleteClientFunctions(candidate))
+    {
+        return false;
+    }
     _functions = candidate;
 #endif
     _ready = true;
@@ -64,12 +74,6 @@ void NativeApi::Shutdown() noexcept
 const NativeApi::ClientFunctions& NativeApi::Functions()
 {
     return _functions;
-}
-
-bool NativeApi::HasCompletionHooks()
-{
-    return _functions.MainEngineCompleted && _functions.FlowExecute && _functions.FlowDeactivate
-        && _functions.PopupExecute && _functions.ShowInfoPopupWindow;
 }
 
 const NativeApi::AssetLookupFunctions& NativeApi::AssetLookup()
@@ -105,8 +109,13 @@ bool NativeApi::BindAssetLookup(const IPluginEngineEvents& engine)
 
 void NativeApi::BindGameplay(ClientFunctions& candidate, const ResolvedAddresses& addresses)
 {
+    candidate.MainEngineCompleted = reinterpret_cast<MainEngineCompletedFunction>(addresses.MainEngineCompleted);
     candidate.IsPlayerInForgottenEngine = reinterpret_cast<IsPlayerInForgottenEngineFunction>(addresses.IsPlayerInForgottenEngine);
     candidate.GetGameplayTimeSeconds = reinterpret_cast<GetGameplayTimeSecondsFunction>(addresses.GetGameplayTimeSeconds);
+    candidate.GetWorldNumPlayerControllers = reinterpret_cast<GetWorldNumPlayerControllersFunction>(
+        addresses.GetWorldNumPlayerControllers);
+    candidate.GetWorldPlayerControllerIterator = reinterpret_cast<GetWorldPlayerControllerIteratorFunction>(
+        addresses.GetWorldPlayerControllerIterator);
     candidate.GetMassEnemySpawnSubsystem = reinterpret_cast<GetMassEnemySpawnSubsystemFunction>(addresses.GetMassEnemySpawnSubsystem);
     candidate.GetMassEnemyAiHandlerSubsystem = reinterpret_cast<GetMassEnemyAiHandlerSubsystemFunction>(addresses.GetMassEnemyAiHandlerSubsystem);
     candidate.GetCrAISpawnRequestSubsystem = reinterpret_cast<GetCrAISpawnRequestSubsystemFunction>(addresses.GetCrAISpawnRequestSubsystem);
@@ -130,14 +139,13 @@ void NativeApi::BindGameplay(ClientFunctions& candidate, const ResolvedAddresses
     candidate.MassEntityManager = addresses.MassEntityManager;
     candidate.SpawnRequests = addresses.SpawnRequests;
     candidate.MassEntities = addresses.MassEntities;
-    candidate.MassExecuted = addresses.MassExecuted;
+    candidate.ExecutedSpawnerGuids = addresses.ExecutedSpawnerGuids;
 }
 
 void NativeApi::BindFoundables(ClientFunctions& candidate, const ResolvedAddresses& addresses)
 {
     candidate.FoundableGetIds = reinterpret_cast<FoundableGetIdsFunction>(addresses.FoundableGetIds);
     candidate.FoundableGetItems = reinterpret_cast<FoundableGetItemsFunction>(addresses.FoundableGetItems);
-    candidate.FoundableValid = reinterpret_cast<FoundableValidFunction>(addresses.FoundableValid);
     candidate.FoundableBuilt = reinterpret_cast<FoundableBuiltFunction>(addresses.FoundableBuilt);
     candidate.FoundableFragment = reinterpret_cast<FoundableFragmentFunction>(addresses.FoundableFragment);
     candidate.FoundableInventoryType = reinterpret_cast<FoundableInventoryTypeFunction>(addresses.FoundableInventoryType);
@@ -155,12 +163,10 @@ void NativeApi::BindFoundables(ClientFunctions& candidate, const ResolvedAddress
     candidate.FoundableRegister = reinterpret_cast<FoundableRegisterFunction>(addresses.FoundableRegister);
     candidate.FoundableWeakValid = reinterpret_cast<FoundableWeakValidFunction>(addresses.FoundableWeakValid);
     candidate.FoundableOwnership = addresses.FoundableOwnership;
-    candidate.FoundableExecuted = addresses.FoundableExecuted;
 }
 
 void NativeApi::BindPresentation(ClientFunctions& candidate, const ResolvedAddresses& addresses)
 {
-    candidate.MainEngineCompleted = reinterpret_cast<MainEngineCompletedFunction>(addresses.MainEngineCompleted);
     candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
     candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
     candidate.PopupExecute = reinterpret_cast<PopupExecuteFunction>(addresses.PopupExecute);
@@ -169,6 +175,45 @@ void NativeApi::BindPresentation(ClientFunctions& candidate, const ResolvedAddre
     candidate.CreateTransientTexture = reinterpret_cast<CreateTransientTextureFunction>(addresses.CreateTransientTexture);
     candidate.RetainObject = reinterpret_cast<RetainObjectFunction>(addresses.RetainObject);
     candidate.ReleaseObject = reinterpret_cast<ReleaseObjectFunction>(addresses.ReleaseObject);
+}
+
+/** Confirms every Client gameplay, completion, presentation and layout binding is present. */
+bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
+{
+    return functions.IsPlayerInForgottenEngine && functions.GetGameplayTimeSeconds
+        && functions.GetWorldNumPlayerControllers && functions.GetWorldPlayerControllerIterator
+        && functions.GetMassEnemySpawnSubsystem && functions.GetMassEnemyAiHandlerSubsystem
+        && functions.GetCrAISpawnRequestSubsystem && functions.GetMassEntitySubsystem
+        && functions.IsMassEntityValid && functions.UnregisterExecutedSpawnerGuid
+        && functions.HasRequiredCard && functions.GetMassSaveSubsystem
+        && functions.FoundableGetIds && functions.FoundableGetItems
+        && functions.FoundableBuilt && functions.FoundableFragment && functions.FoundableInventoryType
+        && functions.FoundableFragmentType && functions.FoundableStorageType
+        && functions.FoundableInitialize && functions.FoundableCopy && functions.FoundableDestroy
+        && functions.FoundableRemove && functions.FoundableMerge && functions.FoundableInitializeSlots
+        && functions.FoundableAddSlot && functions.FoundableDirty && functions.FoundableGenerate
+        && functions.FoundableRegister && functions.FoundableWeakValid
+        && functions.SaveInfectionActorRawData && functions.ConstructMapHelper
+        && functions.RemoveMapEntry && functions.RemoveExecutedGuid && functions.MainEngineCompleted
+        && functions.FlowExecute && functions.FlowDeactivate && functions.PopupExecute
+        && functions.ShowInfoPopupWindow && functions.FTextFromWideString
+        && functions.CreateTransientTexture && functions.RetainObject && functions.ReleaseObject
+        && IsResolvedField(functions.LiveDoorWasOpened)
+        && IsResolvedField(functions.LiveFinishedSpawnerGuids)
+        && IsResolvedField(functions.HandlerSpawners) && IsResolvedField(functions.MassEntityManager)
+        && IsResolvedField(functions.SpawnRequests) && IsResolvedField(functions.FoundableOwnership)
+        && IsResolvedField(functions.MassEntities)
+        && IsResolvedField(functions.ExecutedSpawnerGuids)
+#ifdef _DEBUG
+        && functions.GetWorldTimerManager && functions.FindTimer && functions.ClearTimer
+#endif
+        ;
+}
+
+/** Confirms a scanned native field has a usable address offset and storage size. */
+bool NativeApi::IsResolvedField(const ResolvedNativeField& field)
+{
+    return field.Offset >= 0 && field.Size > 0;
 }
 #endif
 }

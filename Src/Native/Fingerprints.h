@@ -23,6 +23,8 @@ struct ResolvedAddresses
 #ifdef MODLOADER_CLIENT_BUILD
     std::uintptr_t IsPlayerInForgottenEngine = 0;
     std::uintptr_t GetGameplayTimeSeconds = 0;
+    std::uintptr_t GetWorldNumPlayerControllers = 0;
+    std::uintptr_t GetWorldPlayerControllerIterator = 0;
     std::uintptr_t GetMassEnemySpawnSubsystem = 0;
     std::uintptr_t GetMassEnemyAiHandlerSubsystem = 0;
     std::uintptr_t GetCrAISpawnRequestSubsystem = 0;
@@ -33,7 +35,6 @@ struct ResolvedAddresses
     std::uintptr_t GetMassSaveSubsystem = 0;
     std::uintptr_t FoundableGetIds = 0;
     std::uintptr_t FoundableGetItems = 0;
-    std::uintptr_t FoundableValid = 0;
     std::uintptr_t FoundableBuilt = 0;
     std::uintptr_t FoundableFragment = 0;
     std::uintptr_t FoundableInventoryType = 0;
@@ -74,9 +75,8 @@ struct ResolvedAddresses
     ResolvedNativeField MassEntityManager;
     ResolvedNativeField SpawnRequests;
     ResolvedNativeField FoundableOwnership;
-    ResolvedNativeField FoundableExecuted;
     ResolvedNativeField MassEntities;
-    ResolvedNativeField MassExecuted;
+    ResolvedNativeField ExecutedSpawnerGuids;
 #endif
 };
 
@@ -108,10 +108,6 @@ private:
     /** Validates the required offset and size for a private field. */
     static bool BindExactField(IPluginHookScanner* scanner, IPluginSelf* self, const char* key, const char* type,
         const char* member, std::int32_t expectedOffset, std::uint32_t size, ResolvedNativeField& field);
-
-    /** Returns one unique raw match and warns on misses without a required scan request. */
-    static std::uintptr_t ResolveOptionalPresentationAddress(IPluginSelf* self,
-        IPluginHookScanner* scanner, const char* key, const char* pattern);
 
     /** Resolves a required function-start address into the foundable group. */
     static bool BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
@@ -179,12 +175,12 @@ private:
     static bool ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
-    /** Collects optional Client popup and text addresses using warning-only scanning. */
-    static void ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
+    /** Resolves every Client completion and text capability required by this build. */
+    static bool ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
-    /** Collects optional texture creation, retain and release addresses independently. */
-    static void ResolveArtwork(IPluginSelf* self, IPluginHookScanner* scanner,
+    /** Resolves all Client artwork operations required by this build. */
+    static bool ResolveArtwork(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
 #endif

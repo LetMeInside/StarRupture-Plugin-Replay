@@ -78,12 +78,6 @@ SDK::UTexture2D* CompletionArtwork::GetTexture(IPluginSelf* self)
     {
         return nullptr;
     }
-    if (Replay::NativeApi::Functions().CreateTransientTexture == nullptr || Replay::NativeApi::Functions().RetainObject == nullptr
-        || Replay::NativeApi::Functions().ReleaseObject == nullptr)
-    {
-        self->logger->Warn(self, "Replay: %s completion artwork bindings unavailable; using native image", _definition.FacilityName);
-        return nullptr;
-    }
     std::vector<std::uint8_t> pixels;
     if (!DecodeArtworkPixels(pixels))
     {
@@ -283,7 +277,7 @@ SDK::UTexture2D* CompletionArtwork::CreateArtworkTexture(
 /** Adds UE's strong UObject reference so the cached transient texture survives garbage collection. */
 bool CompletionArtwork::RetainArtworkTexture(SDK::UTexture2D* texture)
 {
-    if (texture == nullptr || Replay::NativeApi::Functions().RetainObject == nullptr)
+    if (texture == nullptr)
     {
         return false;
     }

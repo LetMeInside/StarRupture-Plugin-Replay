@@ -59,9 +59,6 @@ struct FacilityRuntimeState
     float FinaleRecoveryPriorTime = 0.0f;
     std::uint64_t IncompleteReplayRestorationGeneration = 0;
     std::uint64_t IncompleteReplayRestoredGeneration = 0;
-    std::uint64_t VacancyParticipantIdentity = 0;
-    std::uint64_t VacancyPawnIdentity = 0;
-    std::uint64_t VacancyAbilitySystemIdentity = 0;
     std::uint64_t PendingLocalCompletionWorldLoadIdentity = 0;
     std::uint64_t PendingLocalCompletionAttemptIdentity = 0;
     std::uint64_t LocalCompletionPriorWorldLoadIdentity = 0;

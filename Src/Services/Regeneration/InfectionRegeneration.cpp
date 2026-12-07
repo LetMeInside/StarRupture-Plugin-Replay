@@ -76,10 +76,9 @@ InfectionRegeneration::~InfectionRegeneration()
 bool InfectionRegeneration::Prepare(SDK::UWorld* world,
     bool includeDoorProgressionVolumes)
 {
-    if (world == nullptr || world->GameState == nullptr
-        || NativeApi::Functions().SaveInfectionActorRawData == nullptr)
+    if (world == nullptr || world->GameState == nullptr)
     {
-        return Fail("world, GameState, or matched native writer is unavailable");
+        return Fail("world or GameState is unavailable");
     }
 
     _world = world;
@@ -115,7 +114,7 @@ InfectionRegeneration::CommitResult InfectionRegeneration::Commit()
 {
     CommitResult result{};
     if (!_prepared || _world == nullptr || _gameState == nullptr
-        || _world->GameState != _gameState || NativeApi::Functions().SaveInfectionActorRawData == nullptr)
+        || _world->GameState != _gameState)
     {
         ++_failures;
         LOG_ERROR("Replay: infection commit skipped because its prepared world or save map changed");

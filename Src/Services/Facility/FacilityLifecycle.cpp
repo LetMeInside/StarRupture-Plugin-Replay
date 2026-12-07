@@ -26,10 +26,6 @@ bool FacilityLifecycle::InitializeRuntime(IPluginSelf* self)
     }
 
 #ifdef MODLOADER_CLIENT_BUILD
-    if (Replay::NativeApi::Functions().IsPlayerInForgottenEngine == nullptr)
-    {
-        return false;
-    }
 #endif
 
     _runtimeSelf = self;

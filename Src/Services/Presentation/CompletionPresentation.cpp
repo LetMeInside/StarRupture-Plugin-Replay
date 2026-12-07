@@ -44,10 +44,7 @@ thread_local bool CompletionPresentation::_insideShowReplacement = false;
 bool CompletionPresentation::Initialize(IPluginSelf* self)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Hooks == nullptr
-        || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr
-        || Replay::NativeApi::Functions().FlowExecute == nullptr
-        || Replay::NativeApi::Functions().FlowDeactivate == nullptr || Replay::NativeApi::Functions().PopupExecute == nullptr
-        || Replay::NativeApi::Functions().ShowInfoPopupWindow == nullptr)
+        || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr)
     {
         return false;
     }
@@ -215,7 +212,7 @@ bool CompletionPresentation::BuildReplacementText(const CompletionPresentationPo
 /** Calls the matched native FText::FromString overload without reflected class lookup. */
 bool CompletionPresentation::CreateNativeText(const wchar_t* text, SDK::FText* result)
 {
-    if (text == nullptr || result == nullptr || Replay::NativeApi::Functions().FTextFromWideString == nullptr)
+    if (text == nullptr || result == nullptr)
     {
         return false;
     }

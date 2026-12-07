@@ -43,10 +43,9 @@ namespace Replay
         _prepared = false;
         if (_self == nullptr || _self->hooks == nullptr || _self->hooks->Engine == nullptr
             || _self->hooks->Engine->IsGameThread == nullptr || !_self->hooks->Engine->IsGameThread()
-            || world == nullptr || NativeApi::Functions().GetMassSaveSubsystem == nullptr || NativeApi::Functions().MassEntities.Offset < 0
-            || NativeApi::Functions().MassExecuted.Offset < 0)
+            || world == nullptr)
         {
-            return Fail("authoritative Client world, game thread, or native binding is unavailable");
+            return Fail("authoritative Client world or game thread is unavailable");
         }
 
         _world = world;
@@ -59,7 +58,7 @@ namespace Replay
         _entityRegistrations = reinterpret_cast<std::uint8_t*>(_saveSubsystem)
             + NativeApi::Functions().MassEntities.Offset;
         _executedSpawnerGuids = reinterpret_cast<std::uint8_t*>(_saveSubsystem)
-            + NativeApi::Functions().MassExecuted.Offset;
+            + NativeApi::Functions().ExecutedSpawnerGuids.Offset;
         if (!ReadExecutedSnapshot(&_executedSnapshot, &_targetExecuted,
                 &_preservedGuidExecuted, &_executedNativeCount)
             || !ReadTargetEntityRecords(&_targetEntityRecordCount, &_entityRegistryCount)
@@ -90,7 +89,8 @@ namespace Replay
         return NativeApi::Functions().GetMassSaveSubsystem(world) == _saveSubsystem
             && reinterpret_cast<std::uint8_t*>(_saveSubsystem) + NativeApi::Functions().MassEntities.Offset
                 == _entityRegistrations
-            && reinterpret_cast<std::uint8_t*>(_saveSubsystem) + NativeApi::Functions().MassExecuted.Offset
+            && reinterpret_cast<std::uint8_t*>(_saveSubsystem)
+                + NativeApi::Functions().ExecutedSpawnerGuids.Offset
                 == _executedSpawnerGuids;
 #else
         (void)world;
@@ -287,7 +287,7 @@ namespace Replay
         const bool targetEntityPresent = _targetEntityRecordCount == 1;
         if (_targetExecuted && !targetEntityPresent)
         {
-            if (_residentTargetSpawnerCount != 0 || NativeApi::Functions().RemoveExecutedGuid == nullptr)
+            if (_residentTargetSpawnerCount != 0)
             {
                 _prepared = false;
                 return Fail("Target spawner cannot be rearmed while resident or native removal is unavailable");

@@ -48,9 +48,6 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.FinaleReplayHandoffRetired = false;
     state.QueuedContinuationIdentity = 0;
     state.FinaleContinuationIdentity = 0;
-    state.VacancyParticipantIdentity = 0;
-    state.VacancyPawnIdentity = 0;
-    state.VacancyAbilitySystemIdentity = 0;
     state.PendingLocalCompletionWorldLoadIdentity = 0;
     state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;
@@ -60,43 +57,33 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.LocalCompletionPriorRecordKnown = false;
 }
 
-/** Applies one participant sample and starts timing only after observed entry and departure. */
-void FacilityVacancyLifecycle::ObserveMembership(FacilityRuntimeState& state,
-    SDK::UWorld* world, OccupancyResult occupancy,
-    const VacancyMembershipEvidence& evidence, double gameplaySeconds)
+/** Applies one complete aggregate sample for the matching authoritative world load. */
+void FacilityVacancyLifecycle::ObserveAggregateOccupancy(FacilityRuntimeState& state,
+    SDK::UWorld* world, const AggregateOccupancyEvidence& evidence, double gameplaySeconds)
 {
     if (world == nullptr || state.VacancyWorld != world || state.WorldLoadIdentity == 0)
     {
         return;
     }
-    if (evidence.WorldLoadIdentity != state.WorldLoadIdentity)
+    if (evidence.WorldLoadIdentity != state.WorldLoadIdentity || !evidence.RosterComplete
+        || evidence.Classification == OccupancyResult::Unknown)
     {
+        ObserveUnknownOccupancy(state);
         return;
     }
 
-    if (occupancy == OccupancyResult::Unknown || !HasCurrentMembershipEvidence(state, evidence))
+    if (evidence.Classification == OccupancyResult::Inside)
     {
-        ObserveUnknownMembership(state, evidence);
+        ObserveInsideOccupancy(state);
         return;
     }
 
-    if (occupancy == OccupancyResult::Inside)
-    {
-        ObserveInsideMembership(state, evidence);
-        return;
-    }
-
-    ObserveOutsideMembership(state, evidence, gameplaySeconds);
+    ObserveOutsideOccupancy(state, gameplaySeconds);
 }
 
-/** Cancels timing and preserves departure qualification only for the same participant. */
-void FacilityVacancyLifecycle::ObserveUnknownMembership(FacilityRuntimeState& state,
-    const VacancyMembershipEvidence& evidence)
+/** Cancels elapsed time and preserves only qualification from the current facility cycle. */
+void FacilityVacancyLifecycle::ObserveUnknownOccupancy(FacilityRuntimeState& state)
 {
-    const bool preserveVacancyEvidence = (state.VacancyEntryObserved
-        || state.VacancyDepartureQualified)
-        && evidence.ParticipantIdentity != 0
-        && evidence.ParticipantIdentity == state.VacancyParticipantIdentity;
     const bool logTransition = state.VacancyObservationActive || state.VacancyDeadlineArmed
         || state.VacancyEligible;
     state.VacancyOccupancyKnown = false;
@@ -105,38 +92,31 @@ void FacilityVacancyLifecycle::ObserveUnknownMembership(FacilityRuntimeState& st
     state.VacancyDeadlineArmed = false;
     state.VacancyAdmissionWaitingForCells = false;
     state.VacancyEligible = false;
-    state.VacancyEntryObserved = preserveVacancyEvidence && state.VacancyEntryObserved;
-    state.VacancyDepartureQualified = preserveVacancyEvidence
-        && state.VacancyDepartureQualified;
-    if (!preserveVacancyEvidence)
-    {
-        state.VacancyParticipantIdentity = 0;
-        state.VacancyPawnIdentity = 0;
-        state.VacancyAbilitySystemIdentity = 0;
-    }
 
     if (logTransition)
     {
-        LOG_INFO("Replay: FE occupancy became unknown; vacancy qualification cancelled; requalification requires a fresh interval");
+        LOG_INFO("Replay: aggregate facility occupancy became unknown; elapsed vacancy time discarded");
     }
 }
 
-/** Records entry and clears any prior vacancy qualification. */
-void FacilityVacancyLifecycle::ObserveInsideMembership(FacilityRuntimeState& state,
-    const VacancyMembershipEvidence& evidence)
+/** Cancels elapsed vacancy timing while retaining same-cycle aggregate qualification. */
+void FacilityVacancyLifecycle::InvalidateOccupancy(FacilityRuntimeState& state)
+{
+    ObserveUnknownOccupancy(state);
+}
+
+/** Records that at least one relevant participant is inside the facility. */
+void FacilityVacancyLifecycle::ObserveInsideOccupancy(FacilityRuntimeState& state)
 {
     if (!state.VacancyOccupancyKnown || !state.VacancyOccupied)
     {
-        LOG_INFO("Replay: confirmed FE1 local participant entry; vacancy interval cancelled world-load=%llu",
+        LOG_INFO("Replay: aggregate facility occupancy confirmed Inside; vacancy interval cancelled world-load=%llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
 
     state.VacancyOccupancyKnown = true;
     state.VacancyObservationActive = true;
     state.VacancyOccupied = true;
-    state.VacancyParticipantIdentity = evidence.ParticipantIdentity;
-    state.VacancyPawnIdentity = evidence.PawnIdentity;
-    state.VacancyAbilitySystemIdentity = evidence.AbilitySystemIdentity;
     state.VacancyEntryObserved = true;
     state.VacancyDepartureQualified = false;
     state.VacancyDeadlineArmed = false;
@@ -144,43 +124,29 @@ void FacilityVacancyLifecycle::ObserveInsideMembership(FacilityRuntimeState& sta
     state.VacancyEligible = false;
 }
 
-/** Recognizes direct departure or safely restarts timing after Unknown. */
-void FacilityVacancyLifecycle::ObserveOutsideMembership(FacilityRuntimeState& state,
-    const VacancyMembershipEvidence& evidence, double gameplaySeconds)
+/** Qualifies aggregate departure and restarts a fresh interval after any Unknown period. */
+void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& state,
+    double gameplaySeconds)
 {
-    const bool participantChanged = state.VacancyParticipantIdentity != 0
-        && evidence.ParticipantIdentity != state.VacancyParticipantIdentity;
-    if (participantChanged)
-    {
-        ResetForParticipantReplacement(state, evidence);
-        return;
-    }
-
-    const bool sameParticipant = evidence.ParticipantIdentity == state.VacancyParticipantIdentity;
-    const bool directDeparture = state.VacancyOccupancyKnown && state.VacancyOccupied
-        && sameParticipant && evidence.PawnIdentity == state.VacancyPawnIdentity
-        && evidence.AbilitySystemIdentity == state.VacancyAbilitySystemIdentity;
-    const bool vacancyRestored = !state.VacancyOccupancyKnown && sameParticipant
+    const bool directDeparture = state.VacancyOccupancyKnown && state.VacancyOccupied;
+    const bool vacancyRestored = !state.VacancyOccupancyKnown
         && (state.VacancyEntryObserved || state.VacancyDepartureQualified);
     state.VacancyOccupancyKnown = true;
     state.VacancyObservationActive = true;
     state.VacancyOccupied = false;
-    state.VacancyParticipantIdentity = evidence.ParticipantIdentity;
-    state.VacancyPawnIdentity = evidence.PawnIdentity;
-    state.VacancyAbilitySystemIdentity = evidence.AbilitySystemIdentity;
 
     if (directDeparture)
     {
         state.VacancyEntryObserved = false;
         state.VacancyDepartureQualified = true;
-        LOG_INFO("Replay: confirmed FE1 local participant departure world-load=%llu",
+        LOG_INFO("Replay: aggregate facility occupancy confirmed Outside after Inside; departure qualified world-load=%llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
     else if (vacancyRestored)
     {
         state.VacancyEntryObserved = false;
         state.VacancyDepartureQualified = true;
-        LOG_INFO("Replay: FE1 vacancy observation restored; a fresh interval starts at verified Outside");
+        LOG_INFO("Replay: aggregate Outside occupancy restored; a fresh vacancy interval starts");
     }
     else if (!state.VacancyDepartureQualified)
     {
@@ -193,36 +159,6 @@ void FacilityVacancyLifecycle::ObserveOutsideMembership(FacilityRuntimeState& st
     }
 
     StartVacancyInterval(state, gameplaySeconds);
-}
-
-/** Cancels old timing and makes a replacement participant's Outside state a baseline only. */
-void FacilityVacancyLifecycle::ResetForParticipantReplacement(FacilityRuntimeState& state,
-    const VacancyMembershipEvidence& evidence)
-{
-    state.VacancyOccupancyKnown = true;
-    state.VacancyObservationActive = true;
-    state.VacancyOccupied = false;
-    state.VacancyIntervalIdentity = 0;
-    state.VacancyStartUnpausedSeconds = 0.0;
-    state.VacancyDeadlineArmed = false;
-    state.VacancyAdmissionWaitingForCells = false;
-    state.VacancyEligible = false;
-    state.VacancyEntryObserved = false;
-    state.VacancyDepartureQualified = false;
-    state.VacancyParticipantIdentity = evidence.ParticipantIdentity;
-    state.VacancyPawnIdentity = evidence.PawnIdentity;
-    state.VacancyAbilitySystemIdentity = evidence.AbilitySystemIdentity;
-    LOG_WARN("Replay: facility vacancy qualification cancelled because the authoritative participant changed");
-}
-
-/** Requires current load and nonzero participant, pawn and ASC identities. */
-bool FacilityVacancyLifecycle::HasCurrentMembershipEvidence(
-    const FacilityRuntimeState& state, const VacancyMembershipEvidence& evidence)
-{
-    return state.WorldLoadIdentity != 0
-        && evidence.WorldLoadIdentity == state.WorldLoadIdentity
-        && evidence.ParticipantIdentity != 0 && evidence.PawnIdentity != 0
-        && evidence.AbilitySystemIdentity != 0;
 }
 
 /** Records exact local completion for the current regeneration attempt. */
@@ -247,7 +183,7 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
     state.VacancyDeadlineArmed = false;
     state.VacancyAdmissionWaitingForCells = false;
     state.VacancyEligible = false;
-    LOG_INFO("Replay: local facility cycle completed attempt=%llu; waiting for observed entry and departure",
+    LOG_INFO("Replay: facility cycle completed attempt=%llu; waiting for aggregate entry and departure",
         static_cast<unsigned long long>(attemptIdentity));
     return true;
 }
@@ -371,9 +307,6 @@ void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld
     state.VacancyDepartureQualified = false;
     state.VacancyIntervalIdentity = 0;
     state.FinaleContinuationIdentity = 0;
-    state.VacancyParticipantIdentity = 0;
-    state.VacancyPawnIdentity = 0;
-    state.VacancyAbilitySystemIdentity = 0;
     state.PendingLocalCompletionWorldLoadIdentity = 0;
     state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;

@@ -2,7 +2,19 @@
 #include "KeycardInterception.h"
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
+#include "Services/GameplayAuthorityService.h"
 #include "plugin_helpers.h"
+
+#ifdef MODLOADER_CLIENT_BUILD
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include "Chimera_classes.hpp"
+#include "Engine_classes.hpp"
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+#endif
 
 namespace Replay
 {
@@ -16,8 +28,7 @@ bool KeycardInterception::Install(IPluginSelf* self)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (self == nullptr || self->hooks == nullptr || self->hooks->Hooks == nullptr
-        || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr
-        || !Replay::NativeApi::Functions().HasRequiredCard)
+        || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr)
     {
         return false;
     }
@@ -70,21 +81,21 @@ bool __fastcall KeycardInterception::HasRequiredCardDetour(
 {
     const auto policies = FacilityRegistry::Definitions();
     bool restrictionActive = false;
-    for (const FacilityDefinition* facility : policies)
+    const SDK::ULevel* level = door != nullptr ? door->GetLevel() : nullptr;
+    SDK::UWorld* world = level != nullptr ? level->OwningWorld : nullptr;
+    if (GameplayAuthorityService::AllowsGameplayMutation(world))
     {
-        if (facility->RestrictKeycard(door))
+        for (const FacilityDefinition* facility : policies)
         {
-            restrictionActive = true;
-            break;
+            if (facility->RestrictKeycard(door))
+            {
+                restrictionActive = true;
+                break;
+            }
         }
     }
-    bool nativeValidationCalled = false;
-    bool nativeValidationResult = false;
-    if (!restrictionActive && _original != nullptr)
-    {
-        nativeValidationCalled = true;
-        nativeValidationResult = _original(door);
-    }
+    const bool nativeValidationCalled = _original != nullptr;
+    const bool nativeValidationResult = nativeValidationCalled && _original(door);
 
 #if defined(_DEBUG)
     for (const FacilityDefinition* facility : policies)
@@ -93,7 +104,7 @@ bool __fastcall KeycardInterception::HasRequiredCardDetour(
             nativeValidationCalled, nativeValidationResult);
     }
 #endif
-    return !restrictionActive && nativeValidationCalled && nativeValidationResult;
+    return !restrictionActive && nativeValidationResult;
 }
 #endif
 }
