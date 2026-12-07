@@ -5,6 +5,8 @@
 #include "Native/NativeApi.h"
 #include "FacilityInspection.h"
 #include "FacilityRuntimeState.h"
+#include "FacilityVacancyLifecycle.h"
+#include "FacilityVacancyLifecycle.h"
 #include "plugin_helpers.h"
 
 #pragma push_macro("min")
@@ -31,10 +33,11 @@ FacilityResetCoordinator::FacilityResetCoordinator(IPluginSelf* self, const Faci
 }
 
 /** Runs the admitted unloaded enemy and foundable reset for one authoritative world. */
-bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& cancelFinalePreparation)
+bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world,
+    bool& cancelFinalePreparation, bool vacancyAdmission)
 {
     auto& facilityState = _state;
-    if (!AdmitOrdinarySpawnerBatch(world))
+    if (!AdmitOrdinarySpawnerBatch(world, vacancyAdmission))
     {
         return false;
     }
@@ -58,13 +61,13 @@ bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world, boo
     std::size_t matchingBefore = 0;
     std::vector<std::array<std::uint32_t, 4>> selectedGuids;
     std::vector<std::array<std::uint32_t, 4>> preservedBefore;
-    if (!_spawners.PrepareOrdinarySpawnerBatch(world, &subsystem, &finishedSpawnerGuids,
+    if (!_spawners.PrepareSpawnerBatch(world, &subsystem, &finishedSpawnerGuids,
         &matchingBefore, &selectedGuids, &preservedBefore, disableCommonAliens))
     {
         return false;
     }
 
-    if (!_spawners.PreflightOrdinarySpawnerBatch(world, matchingBefore, selectedGuids))
+    if (!_spawners.PreflightSpawnerBatch(world, matchingBefore, selectedGuids))
     {
         return false;
     }
@@ -75,17 +78,126 @@ bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world, boo
 }
 
 /** Enforces one attempt per authoritative world and the evidence-backed save admission. */
-bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world)
+bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission)
 {
     auto& facilityState = _state;
-    if (world == nullptr || world != FacilityInspection::CurrentWorld(_self)
-        || (facilityState.ResetBatchAttempted && facilityState.ResetBatchWorld == world))
+    if (world == nullptr || world != FacilityInspection::CurrentWorld(_self))
     {
         return false;
     }
 
+    if (_plan.AreResetCellsUnloaded == nullptr || !_plan.AreResetCellsUnloaded(world))
+    {
+        LOG_WARN("Replay: reset preflight denied; an authored reset-relevant facility cell remains resident or unresolved");
+        return false;
+    }
+
+    if (vacancyAdmission)
+    {
+        if (!PrepareVacancyAttempt(world))
+        {
+            return false;
+        }
+    }
+    else if (facilityState.ResetBatchAttempted && facilityState.ResetBatchWorld == world)
+    {
+        return false;
+    }
+
+    const std::uint64_t attemptIdentity = FacilityVacancyLifecycle::BeginAttempt(facilityState, world);
+    if (attemptIdentity == 0)
+    {
+        return false;
+    }
+    LOG_INFO("Replay: %s reset attempt identity=%llu admitted for preflight world=%p",
+        _plan.FacilityName, static_cast<unsigned long long>(attemptIdentity),
+        static_cast<void*>(world));
     facilityState.ResetBatchAttempted = true;
     facilityState.ResetBatchWorld = world;
+    if (!IsNativeResetAdmissionReady(world))
+    {
+        return false;
+    }
+
+    facilityState.EligibleWorld = world;
+    return true;
+}
+
+/** Validates current vacancy evidence and retires only a safely completed prior attempt. */
+bool FacilityResetCoordinator::PrepareVacancyAttempt(SDK::UWorld* world)
+{
+    auto& facilityState = _state;
+    if (!facilityState.VacancyEligible || !facilityState.VacancyObservationActive
+        || facilityState.VacancyWorld != world || !facilityState.VacancyOccupancyKnown
+        || facilityState.VacancyOccupied || facilityState.VacancyFailureLatched)
+    {
+        LOG_WARN("Replay: vacancy reset preflight denied; current interval or known-empty evidence is unavailable");
+        return false;
+    }
+
+    const bool priorOrdinaryAttempt = facilityState.ResetBatchAttempted
+        && facilityState.ResetBatchWorld == world;
+    const bool priorFinaleAttempt = facilityState.FinaleReplayAttempted
+        && facilityState.FinaleReplayWorld == world;
+    if (!priorOrdinaryAttempt && !priorFinaleAttempt)
+    {
+        return true;
+    }
+
+    const bool ordinaryBranchSafe = !priorOrdinaryAttempt
+        || !facilityState.ResetBatchMutationStarted || facilityState.ResetBatchApplied;
+    const bool finaleBranchRetired = !priorFinaleAttempt
+        || (facilityState.FinaleReplayHandoffRetired
+            && !facilityState.FinaleReplayPrepared
+            && !facilityState.FinaleActorEvaluationQueued);
+    if (!ordinaryBranchSafe || !facilityState.VacancyCycleComplete || !finaleBranchRetired)
+    {
+        LOG_WARN("Replay: vacancy reset preflight denied; earlier attempt is incomplete, uncertain, or still handing off");
+        return false;
+    }
+
+    RetireCompletedVacancyAttempt();
+    return true;
+}
+
+/** Clears the completed attempt's facility-local guards before a new vacancy attempt. */
+void FacilityResetCoordinator::RetireCompletedVacancyAttempt()
+{
+    auto& facilityState = _state;
+    facilityState.EligibleWorld = nullptr;
+    facilityState.ObservedSpawnerGuids.clear();
+    facilityState.ResetBatchAttempted = false;
+    facilityState.ResetBatchApplied = false;
+    facilityState.ResetBatchMutationStarted = false;
+    facilityState.ResetBatchWorld = nullptr;
+    facilityState.ResetSpawnerGuids.clear();
+    facilityState.FinaleReplayAttempted = false;
+    facilityState.FinaleReplayPrepared = false;
+    facilityState.FinaleReplayHandoffRetired = false;
+    facilityState.FinaleRecoveryPending = false;
+    facilityState.FinaleRecoveryMutationStarted = false;
+    facilityState.FinaleRecoveryAdmissionConsumed = false;
+    facilityState.FinaleRecoveryPriorActivated = false;
+    facilityState.FinaleRecoveryPriorState = 0;
+    facilityState.FinaleRecoveryPriorTime = 0.0f;
+    facilityState.FinaleRecoveryWorldLoadIdentity = 0;
+    facilityState.FinaleRecoveryAttemptIdentity = 0;
+    facilityState.IncompleteReplayStreamingWatch = false;
+    facilityState.IncompleteReplayCellResidencyKnown = false;
+    facilityState.IncompleteReplayCellResident = false;
+    facilityState.IncompleteReplayRestorationGeneration = 0;
+    facilityState.IncompleteReplayRestoredGeneration = 0;
+    facilityState.FinaleReplayWorld = nullptr;
+    facilityState.FinaleReplayLevel = nullptr;
+    facilityState.FinaleActorBeginPlayMask = 0;
+    facilityState.FinaleChildTimelineMask = 0;
+    facilityState.FinaleRadiationBefore = -1;
+    facilityState.FinaleContinuationIdentity = 0;
+}
+
+/** Checks the game-thread, facility eligibility and native subsystem admission contract. */
+bool FacilityResetCoordinator::IsNativeResetAdmissionReady(SDK::UWorld* world)
+{
     if (_self == nullptr || _self->hooks == nullptr || _self->hooks->Engine == nullptr
         || _self->hooks->Engine->IsGameThread == nullptr || !_self->hooks->Engine->IsGameThread())
     {
@@ -98,13 +210,13 @@ bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world)
         return false;
     }
 
-    if (Replay::NativeApi::Functions().GetMassEnemySpawnSubsystem == nullptr || Replay::NativeApi::Functions().UnregisterExecutedSpawnerGuid == nullptr)
+    if (Replay::NativeApi::Functions().GetMassEnemySpawnSubsystem == nullptr
+        || Replay::NativeApi::Functions().UnregisterExecutedSpawnerGuid == nullptr)
     {
         LOG_WARN("Replay: reset preflight denied; subsystem accessor or native per-GUID unregister binding is unavailable");
         return false;
     }
 
-    facilityState.EligibleWorld = world;
     return true;
 }
 
@@ -290,6 +402,7 @@ bool FacilityResetCoordinator::CommitDoorAndTimelineDeviceReset(SDK::UWorld* wor
         return false;
     }
 
+    _state.ResetBatchMutationStarted = true;
     if (!disableDoorResets && !CommitDoorRegenerationBatch(doors, cancelFinalePreparation))
     {
         return false;

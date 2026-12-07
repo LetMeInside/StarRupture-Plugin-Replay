@@ -26,19 +26,16 @@
 namespace Replay
 {
 IPluginSelf* CompletionPresentation::_self = nullptr;
-HookHandle CompletionPresentation::_mainEngineCompletedHook = nullptr;
 HookHandle CompletionPresentation::_flowExecuteHook = nullptr;
 HookHandle CompletionPresentation::_flowDeactivateHook = nullptr;
 HookHandle CompletionPresentation::_popupExecuteHook = nullptr;
 HookHandle CompletionPresentation::_showInfoPopupWindowHook = nullptr;
-NativeApi::MainEngineCompletedFunction CompletionPresentation::_originalMainEngineCompleted = nullptr;
 NativeApi::FlowExecuteFunction CompletionPresentation::_originalFlowExecute = nullptr;
 NativeApi::FlowDeactivateFunction CompletionPresentation::_originalFlowDeactivate = nullptr;
 NativeApi::PopupExecuteFunction CompletionPresentation::_originalPopupExecute = nullptr;
 NativeApi::ShowInfoPopupWindowFunction CompletionPresentation::_originalShowInfoPopupWindow = nullptr;
-CompletionPresentation::ReplayProof CompletionPresentation::_armedReplay{};
-CompletionPresentation::ReplayProof CompletionPresentation::_pendingReplayFlow{};
-thread_local CompletionPresentation::ReplayProof CompletionPresentation::_completionCandidate{};
+CompletionPresentation::CompletionProof CompletionPresentation::_pendingCompletionFlow{};
+thread_local CompletionPresentation::CompletionProof CompletionPresentation::_completionCandidate{};
 thread_local CompletionPresentation::PopupExecutionContext*
     CompletionPresentation::_popupExecutionContext = nullptr;
 thread_local bool CompletionPresentation::_insideShowReplacement = false;
@@ -48,7 +45,7 @@ bool CompletionPresentation::Initialize(IPluginSelf* self)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Hooks == nullptr
         || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr
-        || Replay::NativeApi::Functions().MainEngineCompleted == nullptr || Replay::NativeApi::Functions().FlowExecute == nullptr
+        || Replay::NativeApi::Functions().FlowExecute == nullptr
         || Replay::NativeApi::Functions().FlowDeactivate == nullptr || Replay::NativeApi::Functions().PopupExecute == nullptr
         || Replay::NativeApi::Functions().ShowInfoPopupWindow == nullptr)
     {
@@ -56,9 +53,6 @@ bool CompletionPresentation::Initialize(IPluginSelf* self)
     }
 
     _self = self;
-    _mainEngineCompletedHook = _self->hooks->Hooks->Install(reinterpret_cast<std::uintptr_t>(Replay::NativeApi::Functions().MainEngineCompleted),
-        reinterpret_cast<void*>(&MainEngineCompletedDetour),
-        reinterpret_cast<void**>(&_originalMainEngineCompleted));
     _flowExecuteHook = _self->hooks->Hooks->Install(reinterpret_cast<std::uintptr_t>(Replay::NativeApi::Functions().FlowExecute),
         reinterpret_cast<void*>(&FlowExecuteDetour), reinterpret_cast<void**>(&_originalFlowExecute));
     _flowDeactivateHook = _self->hooks->Hooks->Install(reinterpret_cast<std::uintptr_t>(Replay::NativeApi::Functions().FlowDeactivate),
@@ -69,9 +63,9 @@ bool CompletionPresentation::Initialize(IPluginSelf* self)
     _showInfoPopupWindowHook = _self->hooks->Hooks->Install(reinterpret_cast<std::uintptr_t>(Replay::NativeApi::Functions().ShowInfoPopupWindow),
         reinterpret_cast<void*>(&ShowInfoPopupWindowDetour),
         reinterpret_cast<void**>(&_originalShowInfoPopupWindow));
-    if (_mainEngineCompletedHook == nullptr || _flowExecuteHook == nullptr
+    if (_flowExecuteHook == nullptr
         || _flowDeactivateHook == nullptr || _popupExecuteHook == nullptr
-        || _showInfoPopupWindowHook == nullptr || _originalMainEngineCompleted == nullptr
+        || _showInfoPopupWindowHook == nullptr
         || _originalFlowExecute == nullptr || _originalFlowDeactivate == nullptr
         || _originalPopupExecute == nullptr || _originalShowInfoPopupWindow == nullptr)
     {
@@ -90,7 +84,6 @@ void CompletionPresentation::Shutdown()
     RemoveHook(_popupExecuteHook);
     RemoveHook(_flowDeactivateHook);
     RemoveHook(_flowExecuteHook);
-    RemoveHook(_mainEngineCompletedHook);
     const auto facilities = FacilityRegistry::Definitions();
     for (const FacilityDefinition* facility : facilities)
     {
@@ -99,13 +92,11 @@ void CompletionPresentation::Shutdown()
             facility->Completion->Artwork.ReleaseTexture(_self);
         }
     }
-    _originalMainEngineCompleted = nullptr;
     _originalFlowExecute = nullptr;
     _originalFlowDeactivate = nullptr;
     _originalPopupExecute = nullptr;
     _originalShowInfoPopupWindow = nullptr;
-    _armedReplay = {};
-    _pendingReplayFlow = {};
+    _pendingCompletionFlow = {};
     _completionCandidate = {};
     _popupExecutionContext = nullptr;
     _insideShowReplacement = false;
@@ -119,36 +110,25 @@ void CompletionPresentation::Shutdown()
     _self = nullptr;
 }
 
-/** Arms proof after the facility verifies its native finale preparation. */
-void CompletionPresentation::ArmReplayCompletion(const FacilityDefinition& facility, SDK::UWorld* world)
-{
-    if (world == nullptr || _mainEngineCompletedHook == nullptr || facility.Completion == nullptr)
-    {
-        return;
-    }
-
-    _armedReplay = {world, &facility};
-    _pendingReplayFlow = {};
-}
-
 /** Clears transient provenance only when its owning world is ending. */
 void CompletionPresentation::ClearWorld(SDK::UWorld* world)
 {
-    if (world == nullptr || world == _armedReplay.World)
+    if (world == nullptr || world == _pendingCompletionFlow.World)
     {
-        _armedReplay = {};
+        _pendingCompletionFlow = {};
     }
 
-    if (world == nullptr || world == _pendingReplayFlow.World)
+    if (world == nullptr || world == _completionCandidate.World)
     {
-        _pendingReplayFlow = {};
+        _completionCandidate = {};
     }
 }
 
 /** Invalidates replay provenance on native save-load resume. */
 void CompletionPresentation::ClearForSaveLoad()
 {
-    ClearWorld(nullptr);
+    _pendingCompletionFlow = {};
+    _completionCandidate = {};
 }
 
 /** Tests the native current flow array for this exact authored popup event. */
@@ -197,16 +177,17 @@ void CompletionPresentation::RemoveHook(HookHandle& hook)
     hook = nullptr;
 }
 
-/** Builds one approved body and, for replay only, the replacement title. */
-bool CompletionPresentation::BuildReplacementText(const CompletionPresentationPolicy& policy, bool replayCompletion,
-    const SDK::FText* nativeBody, SDK::FText* replacementTitle, SDK::FText* replacementBody)
+/** Builds approved text only when pre-forward native state classified the playthrough. */
+bool CompletionPresentation::BuildReplacementText(const CompletionPresentationPolicy& policy,
+    CompletionMessageClassification classification, const SDK::FText* nativeBody,
+    SDK::FText* replacementTitle, SDK::FText* replacementBody)
 {
     if (nativeBody == nullptr || replacementTitle == nullptr || replacementBody == nullptr)
     {
         return false;
     }
 
-    if (replayCompletion)
+    if (classification == CompletionMessageClassification::SubsequentPlaythrough)
     {
         if (!CreateNativeText(policy.ReplayTitle, replacementTitle))
         {
@@ -222,7 +203,13 @@ bool CompletionPresentation::BuildReplacementText(const CompletionPresentationPo
         return true;
     }
 
-    return AppendFirstCompletionParagraph(nativeBody, policy.FirstCompletionAppend, replacementBody);
+    if (classification == CompletionMessageClassification::FirstPlaythrough)
+    {
+        return AppendFirstCompletionParagraph(
+            nativeBody, policy.FirstCompletionAppend, replacementBody);
+    }
+
+    return false;
 }
 
 /** Calls the matched native FText::FromString overload without reflected class lookup. */
@@ -293,28 +280,6 @@ void CompletionPresentation::ReleaseNativeText(SDK::FText* text)
     text->TextData = nullptr;
 }
 
-/** Consumes a reset arm only for the exact station's native successful completion. */
-void __fastcall CompletionPresentation::MainEngineCompletedDetour(
-    SDK::ACrMegamachineMainEngine* station)
-{
-    SDK::UWorld* world = Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf());
-    const SDK::ULevel* stationLevel = station != nullptr ? station->GetLevel() : nullptr;
-    const ReplayProof candidate = _armedReplay;
-    if (world == nullptr || world != candidate.World || station == nullptr
-        || stationLevel == nullptr || stationLevel->OwningWorld != world
-        || candidate.Facility == nullptr || !candidate.Facility->Completion->MatchesStation(station))
-    {
-        _originalMainEngineCompleted(station);
-        return;
-    }
-
-    _armedReplay = {};
-    const ReplayProof previousCandidate = _completionCandidate;
-    _completionCandidate = candidate;
-    _originalMainEngineCompleted(station);
-    _completionCandidate = previousCandidate;
-}
-
 /** Records provenance only when native flow admission changes inactive to active. */
 void __fastcall CompletionPresentation::FlowExecuteDetour(
     SDK::UCrFlowSubsystem* flow, const UC::FString& flowName)
@@ -325,12 +290,13 @@ void __fastcall CompletionPresentation::FlowExecuteDetour(
         return;
     }
 
-    const ReplayProof candidate = _completionCandidate;
+    const CompletionProof candidate = _completionCandidate;
     bool targetFlow = false;
     try
     {
         const std::wstring name = flowName.ToWString();
-        targetFlow = candidate.Facility != nullptr && name == candidate.Facility->Completion->FlowName;
+        targetFlow = candidate.Facility != nullptr && candidate.Facility->Completion != nullptr
+            && name == candidate.Facility->Completion->FlowName;
     }
     catch (...)
     {
@@ -341,14 +307,22 @@ void __fastcall CompletionPresentation::FlowExecuteDetour(
         reinterpret_cast<const std::uint8_t*>(flow) + 0xAC);
     const bool candidateIsCurrent = candidate.World != nullptr
         && candidate.World == Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf());
+    if (candidateIsCurrent && targetFlow && _pendingCompletionFlow.World == candidate.World
+        && _pendingCompletionFlow.Facility == candidate.Facility)
+    {
+        _pendingCompletionFlow = {};
+    }
+
     _originalFlowExecute(flow, flowName);
 
     const bool isActive = *reinterpret_cast<const bool*>(
         reinterpret_cast<const std::uint8_t*>(flow) + 0xAC);
-    if (candidateIsCurrent && targetFlow && !wasActive && isActive
+    if (candidateIsCurrent && targetFlow
+        && candidate.Classification != CompletionMessageClassification::Unknown
+        && !wasActive && isActive
         && CurrentFlowContainsPopup(flow, *candidate.Facility->Completion))
     {
-        _pendingReplayFlow = candidate;
+        _pendingCompletionFlow = candidate;
     }
 }
 
@@ -357,9 +331,9 @@ void __fastcall CompletionPresentation::FlowDeactivateDetour(SDK::UCrFlowSubsyst
 {
     _originalFlowDeactivate(flow);
     SDK::UWorld* currentWorld = Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf());
-    if (currentWorld == _pendingReplayFlow.World)
+    if (currentWorld == _pendingCompletionFlow.World)
     {
-        _pendingReplayFlow = {};
+        _pendingCompletionFlow = {};
     }
 }
 
@@ -375,13 +349,16 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
         return;
     }
 
-    PopupExecutionContext context{world, facility->Completion,
-        _pendingReplayFlow.World == world && _pendingReplayFlow.Facility == facility};
+    const bool matchingCompletionFlow = _pendingCompletionFlow.World == world
+        && _pendingCompletionFlow.Facility == facility;
+    const CompletionMessageClassification classification = matchingCompletionFlow
+        ? _pendingCompletionFlow.Classification : CompletionMessageClassification::Unknown;
+    PopupExecutionContext context{world, facility->Completion, classification};
     PopupExecutionContext* previousContext = _popupExecutionContext;
     _popupExecutionContext = &context;
-    if (context.IsReplayCompletion)
+    if (matchingCompletionFlow)
     {
-        _pendingReplayFlow = {};
+        _pendingCompletionFlow = {};
     }
 
     _originalPopupExecute(event, world);
@@ -406,7 +383,8 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     SDK::FText replacementTitle{};
     SDK::FText replacementBody{};
     const bool built = title != nullptr && body != nullptr
-        && BuildReplacementText(*context->Policy, context->IsReplayCompletion, body, &replacementTitle, &replacementBody);
+        && BuildReplacementText(*context->Policy, context->Classification,
+            body, &replacementTitle, &replacementBody);
     if (!built)
     {
         ReleaseNativeText(&replacementTitle);
@@ -416,7 +394,8 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     }
 
     _insideShowReplacement = true;
-    const SDK::FText* forwardedTitle = context->IsReplayCompletion ? &replacementTitle : title;
+    const SDK::FText* forwardedTitle = context->Classification
+        == CompletionMessageClassification::SubsequentPlaythrough ? &replacementTitle : title;
     _originalShowInfoPopupWindow(controller, forwardedImage,
         const_cast<SDK::FText*>(forwardedTitle), &replacementBody, closeCallback);
     _insideShowReplacement = false;

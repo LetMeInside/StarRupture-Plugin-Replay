@@ -29,6 +29,10 @@ public:
     /** Checks loaded membership before dereferencing the candidate level. */
     static bool IsLevelResidentInWorld(SDK::UWorld* world, SDK::ULevel* level);
 
+    /** Fails closed while any authored reset cell is loaded or streaming visibility changes. */
+    static bool AreAuthoredCellsUnloaded(SDK::UWorld* world,
+        bool (*isRelevantCell)(const char* cellName));
+
     /** Matches one class name against the supplied actor's superclass chain. */
     static bool IsActorClass(const SDK::AActor* actor, const char* className);
 

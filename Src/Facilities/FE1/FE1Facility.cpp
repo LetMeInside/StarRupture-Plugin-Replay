@@ -22,6 +22,7 @@
 #include "Chimera_structs.hpp"
 #include "CoreUObject_classes.hpp"
 #include "Engine_classes.hpp"
+#include "GameplayAbilities_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
@@ -39,7 +40,11 @@ const FacilityDefinition& FE1Facility::Definition()
         FE1Progression::CancelSaveLoadRearm,
         OnSaveLoaded,
         FE1Progression::StartPendingSaveLoadRearm,
+        RuntimeState,
+        FE1Progression::OnVacancyDeadline,
 #ifdef MODLOADER_CLIENT_BUILD
+        FE1Progression::CaptureLocalCompletionRecord,
+        FE1Progression::ObserveLocalCompletion,
         FE1Progression::ResetPlan,
         FE1Progression::ShouldRestrictRedKeycardShortcut,
 #ifdef _DEBUG
@@ -60,19 +65,58 @@ FacilityRuntimeState& FE1Facility::RuntimeState()
 
 bool FE1Facility::TryReadPlayerMembership(const SDK::AActor* pawn, bool& inside)
 {
+    return TryReadPlayerMembershipWithAbilitySystem(pawn, inside, nullptr);
+}
+
+bool FE1Facility::TryReadPlayerMembershipWithAbilitySystem(const SDK::AActor* pawn,
+    bool& inside, SDK::UCrAbilitySystemComponent** abilitySystemOut)
+{
 #ifdef MODLOADER_CLIENT_BUILD
-    if (!FacilityInspection::IsActorClass(pawn, "CrCharacterPlayerBase")
+    if (abilitySystemOut != nullptr)
+    {
+        *abilitySystemOut = nullptr;
+    }
+
+    if (!IsReadyPlayerPawn(pawn)
         || NativeApi::Functions().IsPlayerInForgottenEngine == nullptr)
     {
         return false;
     }
 
     const auto* player = static_cast<const SDK::ACrCharacterPlayerBase*>(pawn);
+    SDK::UCrAbilitySystemComponent* abilitySystem = player->GetCrAbilitySystemComponent();
+    if (abilitySystem == nullptr || abilitySystem->OwnerActor != pawn
+        || abilitySystem->AvatarActor != pawn)
+    {
+        return false;
+    }
+
     inside = NativeApi::Functions().IsPlayerInForgottenEngine(player);
+    if (abilitySystemOut != nullptr)
+    {
+        *abilitySystemOut = abilitySystem;
+    }
     return true;
 #else
     (void)pawn;
     (void)inside;
+    (void)abilitySystemOut;
+    return false;
+#endif
+}
+
+/** Requires the established native player pawn type without reflected name lookup. */
+bool FE1Facility::IsReadyPlayerPawn(const SDK::AActor* pawn)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (pawn == nullptr || !pawn->IsA(SDK::ACrCharacterPlayerBase::StaticClass()))
+    {
+        return false;
+    }
+
+    return true;
+#else
+    (void)pawn;
     return false;
 #endif
 }
@@ -106,5 +150,12 @@ bool FE1Facility::ContainsActor(const SDK::AActor* actor)
         && location.Y < FE1FacilityBounds::MaximumY
         && location.Z >= FE1FacilityBounds::MinimumZ
         && location.Z < FE1FacilityBounds::MaximumZ;
+}
+
+/** Includes authored ordinary and finale cells affected by the existing reset plan. */
+bool FE1Facility::IsResetRelevantCell(const char* cellName)
+{
+    return FE1FinaleSpawnerCatalog::IsRelevantCell(cellName)
+        || (cellName != nullptr && FE1SpawnerCatalog::IsRelevantCookedCell(cellName));
 }
 }

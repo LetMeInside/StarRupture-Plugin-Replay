@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace UC
 {
@@ -13,6 +14,7 @@ namespace UC
 }
 namespace SDK
 {
+    enum class ECrMegamachineDeviceState : std::uint8_t;
     class AActor;
     class ACrAISpawner;
     class ACrGameStateBase;
@@ -27,6 +29,7 @@ namespace SDK
 
 namespace Replay
 {
+class SpawnerRegeneration;
 /** Prepares and rearms the authored FE1 finale under its existing admission and residency gates. */
 class FE1Finale final
 {
@@ -34,10 +37,26 @@ public:
     /** Prepares only the existing station record after the full unloaded-case gate passes. */
     static bool PrepareFinaleReplayForWorld(SDK::UWorld* world);
 
+    /** Restores only an exact saved pre-finale stage after native actor initialization. */
+    static bool PrepareIncompleteReplayRestoration(SDK::UWorld* world,
+        std::uint8_t targetState, bool targetActivated);
+
+    /** Arms the approved finale-only restart for an exact started replay save. */
+    static bool PrepareInterruptedFinaleRecovery(SDK::UWorld* world);
+
+    /** Observes bounded authored-cell residency for recovery and replay restoration. */
+    static void ObserveReplayCellResidency(SDK::UWorld* world);
+
+    /** Arms same-session recovery only after the interrupted finale is outside and unloaded. */
+    static void ObserveSameSessionInterruptedFinale(SDK::UWorld* world);
+
+    /** Drops restoration context when its owning world is retired. */
+    static void CancelIncompleteReplayRestoration(SDK::UWorld* world);
+
     /** Verifies that a supplied station is the known authored instance, not a class peer. */
     static bool IsExactFinaleStation(const SDK::AActor* actor);
 
-    /** Queues one post-tick scan after all four original finale actors begin play. */
+    /** Queues a post-tick inspection from an exact finale actor's natural BeginPlay callback. */
     static void ObserveFacilityTimelineBeginPlay(SDK::AActor* actor);
 
 private:
@@ -103,6 +122,125 @@ private:
     static bool ApplyPreparedFinaleToResidentActors(SDK::UWorld* world,
         SDK::ULevel* level);
 
+    /** Arms same-session streaming correction after native finale rearm succeeds. */
+    static bool ArmReplayStreamingContinuity(SDK::UWorld* world, SDK::ULevel* level);
+
+    /** Retires the reset handoff and records its same-session streaming watch. */
+    static bool CompletePreparedFinaleHandoff(SDK::UWorld* world, SDK::ULevel* level);
+
+    /** Rewinds only the pristine local finale timelines and reapplies the saved station stage. */
+    static bool ApplyIncompleteReplayRestorationToResidentActors(SDK::UWorld* world,
+        SDK::ULevel* level);
+
+    /** Rewinds the validated parent and child timelines, restores the exact local stage and verifies it. */
+    static bool ResetIncompleteReplayTimelines(SDK::UWorld* world,
+        SDK::ACrMegamachineMainEngine* station,
+        const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines);
+
+    /** Validates the exact saved pre-finale record and pristine timeline state before mutation. */
+    static bool ValidateIncompleteReplayRestoration(
+        SDK::UWorld* world, SDK::ACrMegamachineMainEngine* station,
+        const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines);
+
+    /** Applies the 42-GUID-only reset after finale cells and Mass work are absent. */
+    static bool ApplyInterruptedFinaleRecovery(SDK::UWorld* world);
+
+    /** Requires all 42 native finale Mass registrations and requests to be absent. */
+    static bool ConfirmNoInterruptedFinaleMassWork(SDK::UWorld* world,
+        SpawnerRegeneration* spawners);
+
+    /** Preflights and unregisters only the selected 42 finale identities. */
+    static bool ResetInterruptedFinaleSpawners(SDK::UWorld* world,
+        bool globalActive, int32_t priorRadiation, std::size_t* resetCount);
+
+    /** Rechecks the interrupted stage and publishes only its native station record. */
+    static bool PublishInterruptedFinaleRestart(SDK::UWorld* world,
+        SDK::ECrMegamachineDeviceState priorState, float priorTime,
+        int32_t priorRadiation);
+
+    /** Holds one recovery attempt until all exact finale cells are naturally unloaded. */
+    static void ObserveInterruptedFinaleRecovery(SDK::UWorld* world);
+
+    /** Requires authoritative Outside occupancy and all four authored finale cells unloaded. */
+    static bool IsInterruptedFinaleRecoveryAdmissionReady(SDK::UWorld* world);
+
+    /** Reads one exact authoritative activated finale-stage record without requiring vacancy. */
+    static bool ReadInterruptedFinaleStationRecord(SDK::UWorld* world,
+        SDK::FMegamachineTimelineDeviceSaveData** record);
+
+    /** Revalidates the captured station state and exact world/load/attempt identities. */
+    static bool IsInterruptedFinaleRecoverySnapshotCurrent(SDK::UWorld* world);
+
+    /** Tracks loaded/unloaded generations without retaining actors or forcing streaming. */
+    static void ObserveIncompleteReplayCellGeneration(SDK::UWorld* world);
+
+    /** Latches a potentially partial finale-only mutation for its current load lifetime. */
+    static bool FailInterruptedFinaleRecovery(SDK::UWorld* world, const char* reason);
+
+    /** Recognizes only activated Started or AlienFormDetected local station records. */
+    static bool IsInterruptedFinaleStage(SDK::ECrMegamachineDeviceState state);
+
+    /** Matches only exact finale catalog GUIDs for the shared native spawner batch. */
+    static bool ShouldResetFinaleSpawnerGuid(std::uint32_t a, std::uint32_t b,
+        std::uint32_t c, std::uint32_t d, bool disableCommonAliens);
+
+    /** Matches only the authored FE1 finale cells used by the 42-GUID selection. */
+    static bool IsFinaleSpawnerResetCell(std::string_view cellName);
+
+    /** Adapts the authored-cell predicate to bounded residency inspection. */
+    static bool IsRelevantFinaleCell(const char* cellName);
+
+    /** Reads permanent global FE completion for shared spawner batch verification. */
+    static bool ReadGlobalCompletion(SDK::ACrGameStateBase* gameState, bool* active);
+
+    /** Confirms the saved pre-finale stage is still the target of an armed restoration. */
+    static bool IsCurrentPreFinaleRestorationStage(SDK::UWorld* world);
+
+    /** Advances the saved target between only the two exact zero-checkpoint pre-finale stages. */
+    static bool RefreshIncompleteReplayTarget(SDK::UWorld* world);
+
+    /** Retires only the current pre-finale stream watch after the local stage starts. */
+    static void RetireIncompleteReplayStreamingWatch();
+
+    /** Rejects a callback already applied to the current resident generation. */
+    static bool IsRestorationGenerationAlreadyApplied();
+
+    /** Indicates an active reset handoff or a current incomplete-replay stream watch. */
+    static bool IsFinaleActorInitializationArmed();
+
+    /** Updates cell generation and rejects callback work already done for that generation. */
+    static bool ShouldIgnoreRestoredActorCallback(SDK::UWorld* world);
+
+    /** Retires a queued continuation only when its prior actor level has streamed out. */
+    static bool CanProcessFinaleActorCallback(SDK::AActor* actor,
+        SDK::UWorld* world, SDK::ULevel** actorLevel);
+
+    /** Applies the authored station setter without changing Core submission ownership. */
+    static bool SetIncompleteReplayStationState(
+        SDK::ACrMegamachineMainEngine* station);
+
+    /** Finishes one prepared restoration after verifying the published native station record. */
+    static bool VerifyIncompleteReplayRestoration(SDK::UWorld* world,
+        SDK::ACrMegamachineMainEngine* station);
+
+    /** Retires this attempt after a failed or uncertain native restoration mutation. */
+    static bool FailIncompleteReplayRestoration(SDK::UWorld* world,
+        const char* reason);
+
+    /** Scans only currently resident levels once for the authored finale cell. */
+    static bool FindResidentFinaleCell(SDK::UWorld* world, SDK::ULevel** level);
+
+    /** Reads only the exact station/timeline cell residency for stream generations. */
+    static bool IsFinaleTimelineCellResident(SDK::UWorld* world, bool* resident);
+
+    /** Requires exact authority, global completion and the saved stage before touching actors. */
+    static bool IsValidIncompleteReplayRestorationRequest(SDK::UWorld* world,
+        std::uint8_t targetState, bool targetActivated);
+
+    /** Captures the validated replay stage and identities before waiting for authored actors. */
+    static bool ArmIncompleteReplayRestoration(SDK::UWorld* world,
+        std::uint8_t targetState, bool targetActivated);
+
     /** Rewinds the parent and restores the local station's authored core requirement. */
     static bool RearmResidentFinaleStation(SDK::UWorld* world,
         SDK::ACrMegamachineMainEngine* station);
@@ -118,6 +256,21 @@ private:
     /** Records one exact finale callback role and its shared callback-supplied level. */
     static bool RecordFinaleActorBeginPlay(SDK::AActor* actor,
         SDK::ULevel** levelForContinuation, std::string* packageName);
+
+    /** Guards the one pending restoration mode independently from completed-save reset handoff. */
+    static bool _incompleteReplayRestorationPrepared;
+
+    /** Copies the native station stage selected from the current save record. */
+    static std::uint8_t _incompleteReplayTargetState;
+
+    /** Copies activation evidence paired with the saved station stage. */
+    static bool _incompleteReplayTargetActivated;
+
+    /** Rejects a restoration continuation from an earlier loaded-world lifetime. */
+    static std::uint64_t _incompleteReplayWorldLoadIdentity;
+
+    /** Rejects a restoration continuation after regeneration attempt identity changes. */
+    static std::uint64_t _incompleteReplayAttemptIdentity;
 
 #ifdef MODLOADER_CLIENT_BUILD
     /** Returns the existing station or child bit for a validated callback actor. */

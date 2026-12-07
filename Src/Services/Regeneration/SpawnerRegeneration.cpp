@@ -1,4 +1,4 @@
-/** Implements native ordinary-spawner inspection, admission and verified removal. */
+/** Implements native selected-spawner inspection, admission and verified removal. */
 #include "SpawnerRegeneration.h"
 
 #include <algorithm>
@@ -38,7 +38,7 @@ SpawnerRegeneration::SpawnerRegeneration(IPluginSelf* self, SpawnerResetSelectio
 }
 
 /** Captures the authoritative subsystem and all target/preservation values for this batch. */
-bool SpawnerRegeneration::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
+bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
     SDK::UMassEnemySpawnSubsystem** subsystem, void** finishedSpawnerGuids,
     std::size_t* matchingBefore,
     std::vector<std::array<std::uint32_t, 4>>* selectedGuids,
@@ -63,16 +63,15 @@ bool SpawnerRegeneration::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
         return false;
     }
 
-    LOG_INFO("Replay: ordinary catalog entries considered=%llu; selected live finished records before=%llu",
-        static_cast<unsigned long long>(_selection.AuthoredOrdinaryCount),
+    LOG_INFO("Replay: selected spawner catalog entries=%llu; live finished records before=%llu",
+        static_cast<unsigned long long>(_selection.AuthoredGuidCount),
         static_cast<unsigned long long>(*matchingBefore));
 #ifdef _DEBUG
-    LOG_INFO("Replay: ordinary reset targets selected=%llu; Debug DisableCommonAliens=%s; zero-selected-expected=%s; foundable-regeneration=continues infection-regeneration=staged",
+    LOG_INFO("Replay: selected reset targets=%llu; Debug DisableCommonAliens=%s",
         static_cast<unsigned long long>(selectedGuids->size()),
-        disableCommonAliens ? "on" : "off",
-        disableCommonAliens ? "yes" : "no");
+        disableCommonAliens ? "on" : "off");
 #else
-    LOG_INFO("Replay: ordinary reset targets selected=%llu; Debug suppression=compiled-out; zero-selected-expected=no; foundable-regeneration=continues infection-regeneration=enabled",
+    LOG_INFO("Replay: selected reset targets=%llu; Debug-specific suppression is compiled out",
         static_cast<unsigned long long>(selectedGuids->size()));
 #endif
     return true;
@@ -88,20 +87,20 @@ bool SpawnerRegeneration::PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
 #endif
 }
 
-/** Admits only a resident-free ordinary batch with no native spawner work. */
-bool SpawnerRegeneration::PreflightOrdinarySpawnerBatch(SDK::UWorld* world,
+/** Admits only a resident-free selected batch with no native spawner work. */
+bool SpawnerRegeneration::PreflightSpawnerBatch(SDK::UWorld* world,
     std::size_t matchingFinishedRecords,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (!CanInspectOrdinarySpawnerBatch(world, matchingFinishedRecords, selectedGuids)
+    if (!CanInspectSpawnerBatch(world, matchingFinishedRecords, selectedGuids)
         || !ConfirmNoResidentCatalogActors(world, selectedGuids)
         || !ConfirmNoNativeSpawnerWork(world, selectedGuids))
     {
         return false;
     }
 
-    LOG_INFO("Replay: clean unloaded ordinary-spawner reset preflight passed; selected finished records=%llu",
+    LOG_INFO("Replay: clean unloaded selected-spawner reset preflight passed; finished records=%llu",
         static_cast<unsigned long long>(matchingFinishedRecords));
     return true;
 #else
@@ -426,7 +425,7 @@ bool SpawnerRegeneration::ConfirmNoNativeSpawnerWork(SDK::UWorld* world,
 }
 
 /** Validates the current authoritative game-thread and finished-set snapshot gates. */
-bool SpawnerRegeneration::CanInspectOrdinarySpawnerBatch(SDK::UWorld* world,
+bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
     std::size_t matchingFinishedRecords,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {

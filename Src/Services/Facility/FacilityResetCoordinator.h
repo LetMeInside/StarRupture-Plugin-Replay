@@ -25,6 +25,7 @@ struct FacilityResetPlan
     FoundableLootDefinition Foundables;
     MassSpawnerRearmTarget MassSpawner;
     bool (*IsResetEligible)(SDK::UWorld* world);
+    bool (*AreResetCellsUnloaded)(SDK::UWorld* world);
     bool (*ConfirmNoResidentTimelineDevice)(IPluginSelf* self, SDK::UWorld* world);
     bool (*ConfirmNoResidentDoors)(SDK::UWorld* world);
     const char* FacilityName;
@@ -41,11 +42,21 @@ public:
     FacilityResetCoordinator(IPluginSelf* self, const FacilityResetPlan& plan, FacilityRuntimeState& state);
 
     /** Runs the admitted unloaded enemy and foundable reset for one authoritative world. */
-    bool ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& cancelFinalePreparation);
+    bool ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& cancelFinalePreparation,
+        bool vacancyAdmission = false);
 
 private:
     /** Enforces one attempt per authoritative world and the evidence-backed save admission. */
-    bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world);
+    bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission);
+
+    /** Validates current vacancy evidence and retires only a safely completed prior attempt. */
+    bool PrepareVacancyAttempt(SDK::UWorld* world);
+
+    /** Clears the completed attempt's facility-local guards before a new vacancy attempt. */
+    void RetireCompletedVacancyAttempt();
+
+    /** Checks the game-thread, facility eligibility and native subsystem admission contract. */
+    bool IsNativeResetAdmissionReady(SDK::UWorld* world);
 
     /** Applies the verified native mutation and retains its exact GUIDs for later observation. */
     bool ApplyAdmittedReset(SDK::UWorld* world,

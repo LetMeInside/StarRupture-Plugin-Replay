@@ -3,7 +3,14 @@
 #include "Facilities/FacilityDefinition.h"
 
 #ifdef MODLOADER_CLIENT_BUILD
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include "Chimera_classes.hpp"
 #include "Engine_classes.hpp"
+#pragma pop_macro("max")
+#pragma pop_macro("min")
 #endif
 
 namespace Replay
@@ -13,7 +20,9 @@ OccupancyResult FacilityOccupancy::ReadLocalPlayer(
     SDK::UWorld* world, const FacilityDefinition& facility)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (world == nullptr || world->OwningGameInstance == nullptr
+    if (world == nullptr || world->NetDriver != nullptr || world->GameState == nullptr
+        || world->GameState->Role != SDK::ENetRole::ROLE_Authority
+        || world->OwningGameInstance == nullptr
         || world->OwningGameInstance->LocalPlayers.Num() != 1)
     {
         return OccupancyResult::Unknown;
@@ -23,7 +32,8 @@ OccupancyResult FacilityOccupancy::ReadLocalPlayer(
     SDK::APlayerController* controller = localPlayer == nullptr ? nullptr : localPlayer->PlayerController;
     SDK::APawn* pawn = controller == nullptr ? nullptr : controller->Pawn;
     bool inside = false;
-    if (pawn == nullptr || !facility.TryReadPlayerMembership(pawn, inside))
+    if (pawn == nullptr || pawn->Role != SDK::ENetRole::ROLE_Authority
+        || controller->Player != localPlayer || !facility.TryReadPlayerMembership(pawn, inside))
     {
         return OccupancyResult::Unknown;
     }

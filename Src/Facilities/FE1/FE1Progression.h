@@ -28,8 +28,11 @@ namespace SDK
 
 namespace Replay
 {
+struct VacancyDeadlineTicket;
+struct FacilityRuntimeState;
 class SpawnerRegeneration;
 struct FacilityResetPlan;
+enum class CompletionMessageClassification : std::uint8_t;
 
 /** Owns FE1 progression policy and dispatches its existing save-load evaluation. */
 class FE1Progression final
@@ -46,9 +49,28 @@ public:
     /** Queues one evaluation after native experience restoration on ModLoader's game thread. */
     static void StartPendingSaveLoadRearm();
 
+    /** Receives one consumed vacancy deadline and submits its exact interval to admission. */
+    static void OnVacancyDeadline(const VacancyDeadlineTicket& ticket);
+
+    /** Accepts the shared native completion notification for the exact FE1 station only. */
+    static void ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station);
+
+    /** Captures scalar FE1 station state before shared native OnCompleted forwarding. */
+    static CompletionMessageClassification CaptureLocalCompletionRecord(
+        SDK::ACrMegamachineMainEngine* station);
+
+    /** Validates the exact station record at the next supported game-thread publication boundary. */
+    static void ValidatePendingLocalCompletion(SDK::UWorld* world);
+
     /** Reads global completion from the existing GameState replication helper. */
     static bool IsForgottenEngineActive(SDK::ACrGameStateBase* gameState,
         bool* active);
+
+    /** Checks whether every authored cell affected by FE1 reset is unloaded. */
+    static bool AreResetRelevantCellsUnloaded(SDK::UWorld* world);
+
+    /** Reconsiders only held admissions at a bounded game-thread cell-residency edge. */
+    static void ObserveResetCellResidency(SDK::UWorld* world);
 
     /** Finds the selected timeline record without adding or recreating a save entry. */
     static bool ReadStationRecord(SDK::ACrGameStateBase* gameState,
@@ -77,11 +99,80 @@ public:
 #endif
 
 private:
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Represents FE1 local progress only when existing native save records are unambiguous. */
+    enum class SavedProgressionClassification : std::uint8_t
+    {
+        OriginalProgression,
+        CompletedLocalPlaythrough,
+        LegacyCompletedVanillaPlaythrough,
+        RegeneratedReplay,
+        IncompleteReplay,
+        Unknown
+    };
+
+    enum class VacancyResetOutcome : std::uint8_t
+    {
+        PreflightRejected,
+        MutationUncertain,
+        Succeeded
+    };
+
+    /** Runs one coordinator attempt and preserves its pre-write versus uncertain outcome. */
+    static VacancyResetOutcome RunVacancyOrdinaryReset(SDK::UWorld* world,
+        bool* cancelFinalePreparation);
+
+    /** Prepares one independent finale branch and latches uncertain native failure. */
+    static void PrepareVacancyFinale(SDK::UWorld* world);
+
+    /** Requires a changed exact FE1 record with the established terminal value shape. */
+    static bool HasNewTerminalStationRecord(SDK::UWorld* world,
+        const FacilityRuntimeState& state);
+
+    /** Requires a natively distinguishable completed local playthrough and known vacancy. */
+    static bool IsCompletedSaveEligible(SDK::UWorld* world);
+
+    /** Classifies only local progression states that native save records distinguish reliably. */
+    static SavedProgressionClassification ClassifySavedProgression(SDK::UWorld* world);
+
+    /** Rejects contradictory local completion records when permanent progression is Inactive. */
+    static SavedProgressionClassification ClassifyOriginalProgression(
+        SDK::ACrGameStateBase* gameState);
+
+    /** Classifies only exact endpoint, legacy, and known replay states under global Active. */
+    static SavedProgressionClassification ClassifyActiveProgression(
+        SDK::ACrGameStateBase* gameState);
+
+    /** Recognizes the authored parent-timeline endpoint checkpoint on a completed station record. */
+    static bool IsTerminalStationCheckpoint(
+        const SDK::FMegamachineTimelineDeviceSaveData& record);
+
+    /** Matches only the reviewed legacy completed-vanilla station record. */
+    static bool IsLegacyCompletedVanillaRecord(
+        const SDK::FMegamachineTimelineDeviceSaveData& record);
+
+    /** Publishes the native timeline endpoint only after an authoritative local completion. */
+    static bool PublishTerminalStationCheckpoint(
+        SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world);
+
+    /** Recognizes exact local replay reset/start records that cannot occur after vanilla completion. */
+    static bool HasUnambiguousIncompleteReplayRecord(
+        std::uint8_t recordState, float checkpointSeconds, bool activated);
+#endif
+
     /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
     static void RunPendingSaveLoadEvaluation(void* context);
 
     /** Consumes the matching request and invokes the reset's callback-independent entry point. */
     static void EvaluatePendingSaveLoad();
+
+    /** Restores only recognized zero-checkpoint pre-finale replay stages. */
+    static void HandleIncompleteReplaySaveLoad(SDK::UWorld* world,
+        std::uint8_t classification);
+
+    /** Continues one validated completed-save admission after the cell-unloaded gate. */
+    static void AdmitCompletedSaveRegeneration(SDK::UWorld* world,
+        std::uint8_t classification);
 
     /** Denies the reset if the authored generator actor is resident in either FE1 cell. */
     static bool ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UWorld* world);
@@ -96,9 +187,6 @@ private:
     /** Searches one validated FE1 level's actor array for the exact generator GUID. */
     static bool InspectBackupGeneratorCellActors(
         IPluginSelf* self, const UC::TArray<SDK::AActor*>* actors);
-
-    /** Requires authoritative global completion, a completed station record, and an empty facility. */
-    static bool IsCompletedSaveEligible(SDK::UWorld* world);
 
     /** Matches the three verified FE1 RedKeycard shortcut and Tech Stations doors. */
     static bool IsRedKeycardShortcutGuid(const SDK::FGuid& guid);

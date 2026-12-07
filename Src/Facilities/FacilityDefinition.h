@@ -12,6 +12,7 @@ namespace SDK
 {
     class AActor;
     class ACrMegamachineDoor;
+    class ACrMegamachineMainEngine;
     class UWorld;
 }
 
@@ -19,6 +20,9 @@ namespace Replay
 {
 struct FacilityResetPlan;
 struct CompletionPresentationPolicy;
+struct FacilityRuntimeState;
+struct VacancyDeadlineTicket;
+enum class CompletionMessageClassification : std::uint8_t;
 
 /** Identifies one registered facility within this process. */
 enum class FacilityId
@@ -38,7 +42,12 @@ struct FacilityDefinition
     void (*OnWorldEnding)(SDK::UWorld* world);
     void (*OnSaveLoaded)();
     void (*OnExperienceReady)();
+    FacilityRuntimeState& (*RuntimeState)();
+    void (*OnVacancyDeadline)(const VacancyDeadlineTicket& ticket);
 #ifdef MODLOADER_CLIENT_BUILD
+    CompletionMessageClassification (*OnLocalCompletionBeginning)(
+        SDK::ACrMegamachineMainEngine* station);
+    void (*OnLocalCompletion)(SDK::ACrMegamachineMainEngine* station);
     const FacilityResetPlan& (*ResetPlan)();
     bool (*RestrictKeycard)(const SDK::ACrMegamachineDoor* door);
 #ifdef _DEBUG

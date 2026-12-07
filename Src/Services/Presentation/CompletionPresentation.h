@@ -12,6 +12,7 @@ namespace SDK
 
 #ifdef MODLOADER_CLIENT_BUILD
 #include "Native/NativeApi.h"
+#include "Services/Presentation/CompletionPresentationPolicy.h"
 namespace SDK
 {
     class ACrMegamachineMainEngine;
@@ -45,9 +46,6 @@ public:
     /** Clears provenance and removes all presentation detours before DLL retirement. */
     static void Shutdown();
 
-    /** Arms proof after the registered facility verifies its native finale preparation. */
-    static void ArmReplayCompletion(const FacilityDefinition& facility, SDK::UWorld* world);
-
     /** Clears transient provenance only when its owning world is ending. */
     static void ClearWorld(SDK::UWorld* world);
 
@@ -55,11 +53,13 @@ public:
     static void ClearForSaveLoad();
 
 private:
-    /** Identifies the world and registered facility for one transient proof or candidate. */
-    struct ReplayProof
+    friend class GameplayCompletionService;
+    /** Carries pre-forward native completion classification to its delayed popup. */
+    struct CompletionProof
     {
         SDK::UWorld* World = nullptr;
         const FacilityDefinition* Facility = nullptr;
+        CompletionMessageClassification Classification = CompletionMessageClassification::Unknown;
     };
 
     /** Borrows one matching facility policy for a synchronous native popup call. */
@@ -67,7 +67,7 @@ private:
     {
         SDK::UWorld* World;
         const CompletionPresentationPolicy* Policy;
-        bool IsReplayCompletion;
+        CompletionMessageClassification Classification;
     };
 
     /** Finds the policy whose authored popup matches this native flow event. */
@@ -80,8 +80,9 @@ private:
     /** Removes one optional native detour while the ModLoader hook interface is live. */
     static void RemoveHook(HookHandle& hook);
 
-    /** Builds one approved body and, for replay only, the replacement title. */
-    static bool BuildReplacementText(const CompletionPresentationPolicy& policy, bool replayCompletion,
+    /** Builds approved text only when pre-forward native state classified the playthrough. */
+    static bool BuildReplacementText(const CompletionPresentationPolicy& policy,
+        CompletionMessageClassification classification,
         const SDK::FText* nativeBody, SDK::FText* replacementTitle, SDK::FText* replacementBody);
 
     /** Calls the matched native FText::FromString overload without reflected class lookup. */
@@ -97,10 +98,6 @@ private:
 
     /** Releases an engine-created text history through the matched ITextData Release slot. */
     static void ReleaseNativeText(SDK::FText* text);
-
-    /** Consumes a reset arm only for the exact station's native successful completion. */
-    static void __fastcall MainEngineCompletedDetour(
-        SDK::ACrMegamachineMainEngine* station);
 
     /** Records provenance only when native flow admission changes inactive to active. */
     static void __fastcall FlowExecuteDetour(
@@ -119,26 +116,22 @@ private:
         SDK::FText* title, SDK::FText* body, void* closeCallback);
 
     static IPluginSelf* _self;
-    static HookHandle _mainEngineCompletedHook;
     static HookHandle _flowExecuteHook;
     static HookHandle _flowDeactivateHook;
     static HookHandle _popupExecuteHook;
     static HookHandle _showInfoPopupWindowHook;
-    static NativeApi::MainEngineCompletedFunction _originalMainEngineCompleted;
     static NativeApi::FlowExecuteFunction _originalFlowExecute;
     static NativeApi::FlowDeactivateFunction _originalFlowDeactivate;
     static NativeApi::PopupExecuteFunction _originalPopupExecute;
     static NativeApi::ShowInfoPopupWindowFunction _originalShowInfoPopupWindow;
-    static ReplayProof _armedReplay;
-    static ReplayProof _pendingReplayFlow;
-    static thread_local ReplayProof _completionCandidate;
+    static CompletionProof _pendingCompletionFlow;
+    static thread_local CompletionProof _completionCandidate;
     static thread_local PopupExecutionContext* _popupExecutionContext;
     static thread_local bool _insideShowReplacement;
 #else
     /** Server builds have no presentation bindings or UI resources. */
     static bool Initialize(IPluginSelf*) { return false; }
     static void Shutdown() {}
-    static void ArmReplayCompletion(const FacilityDefinition&, SDK::UWorld*) {}
     static void ClearWorld(SDK::UWorld*) {}
     static void ClearForSaveLoad() {}
 #endif

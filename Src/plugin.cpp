@@ -6,7 +6,11 @@
 #include "Services/Facility/FacilityLifecycle.h"
 #include "Services/Progression/KeycardInterception.h"
 #include "Services/Facility/FacilityEventBridge.h"
+#include "Services/Facility/GameplayCompletionService.h"
 #include "Services/Presentation/CompletionPresentation.h"
+#ifdef MODLOADER_CLIENT_BUILD
+#include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
+#endif
 
 IPluginSelf* g_self = nullptr;
 IPluginSelf* GetSelf() { return g_self; }
@@ -111,6 +115,16 @@ extern "C"
         }
 
 #ifdef MODLOADER_CLIENT_BUILD
+        if (!Replay::GameplayCompletionService::Initialize(g_self))
+        {
+            LOG_WARN("Replay: local gameplay completion observation unavailable; vacancy regeneration remains inactive");
+        }
+
+        if (!Replay::FE1VacancyOccupancyProvider::Initialize(g_self))
+        {
+            LOG_WARN("Replay: FE1 occupancy or gameplay-clock contract unavailable; vacancy regeneration remains inactive");
+        }
+
         if (Replay::NativeApi::HasCompletionHooks())
         {
             if (!Replay::CompletionPresentation::Initialize(g_self))
@@ -134,6 +148,10 @@ extern "C"
     __declspec(dllexport)
     void PluginShutdown()
     {
+#ifdef MODLOADER_CLIENT_BUILD
+        Replay::FE1VacancyOccupancyProvider::Shutdown();
+        Replay::GameplayCompletionService::Shutdown();
+#endif
         Replay::CompletionPresentation::Shutdown();
         Replay::FacilityEventBridge::Instance().Shutdown();
         Replay::FacilityLifecycle::ShutdownRuntime();

@@ -22,6 +22,7 @@ struct ResolvedAddresses
     bool RequiredReady = false;
 #ifdef MODLOADER_CLIENT_BUILD
     std::uintptr_t IsPlayerInForgottenEngine = 0;
+    std::uintptr_t GetGameplayTimeSeconds = 0;
     std::uintptr_t GetMassEnemySpawnSubsystem = 0;
     std::uintptr_t GetMassEnemyAiHandlerSubsystem = 0;
     std::uintptr_t GetCrAISpawnRequestSubsystem = 0;

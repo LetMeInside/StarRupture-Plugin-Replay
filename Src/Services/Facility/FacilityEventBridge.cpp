@@ -6,6 +6,14 @@
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
 #include "Services/Presentation/CompletionPresentation.h"
+#include "Services/Facility/FacilityInspection.h"
+#ifdef MODLOADER_CLIENT_BUILD
+#include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
+#include "Facilities/FE1/FE1Progression.h"
+#include "Native/NativeApi.h"
+#endif
+#include "Services/Facility/FacilityRuntimeState.h"
+#include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "plugin_helpers.h"
 
 #pragma push_macro("min")
@@ -47,6 +55,11 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
         _self->hooks->World->RegisterOnExperienceLoadComplete(HandleExperienceLoadComplete);
     }
 
+    if (_self->hooks->Engine != nullptr)
+    {
+        _self->hooks->Engine->RegisterOnTick(HandleEngineTick);
+    }
+
     LOG_INFO("Replay: controlled ordinary-spawner proof armed for one eligible loaded world");
     return true;
 }
@@ -67,6 +80,11 @@ void FacilityEventBridge::Shutdown()
             _self->hooks->World->UnregisterOnBeforeWorldEndPlay(HandleWorldEndPlay);
             _self->hooks->World->UnregisterOnSaveLoaded(HandleSaveLoaded);
             _self->hooks->World->UnregisterOnExperienceLoadComplete(HandleExperienceLoadComplete);
+        }
+
+        if (_self->hooks->Engine != nullptr)
+        {
+            _self->hooks->Engine->UnregisterOnTick(HandleEngineTick);
         }
     }
 
@@ -97,15 +115,22 @@ void FacilityEventBridge::HandleActorBeginPlay(void* actor)
 /** Records the world entry boundary without enumerating actors. */
 void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 {
+    for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
+    {
+        FacilityVacancyLifecycle::BeginWorld(facility->RuntimeState(), world);
+    }
     LogWorldBoundary("world BeginPlay=%s", world != nullptr ? world->GetName().c_str() : "<null>");
 }
 
 /** Records world teardown before its pointer can outlive the callback. */
 void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* worldName)
 {
+#ifdef MODLOADER_CLIENT_BUILD
+#endif
     CompletionPresentation::ClearWorld(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
+        FacilityVacancyLifecycle::EndWorld(facility->RuntimeState(), world);
         facility->OnWorldEnding(world);
     }
     LogWorldBoundary("world EndPlay=%s", worldName != nullptr ? worldName : "<unknown>");
@@ -122,9 +147,72 @@ void FacilityEventBridge::LogWorldBoundary(const char* format, const char* world
 void FacilityEventBridge::HandleSaveLoaded()
 {
     CompletionPresentation::ClearForSaveLoad();
+    SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
+        FacilityVacancyLifecycle::BeginWorld(facility->RuntimeState(), world);
         facility->OnSaveLoaded();
+    }
+}
+
+/** Dispatches the bounded observers and leaves the deadline scheduler as a separate step. */
+void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
+{
+    (void)deltaSeconds;
+    IPluginSelf* self = Instance()._self;
+    if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
+        || self->hooks->Engine->IsGameThread == nullptr || !self->hooks->Engine->IsGameThread())
+    {
+        return;
+    }
+
+    SDK::UWorld* world = FacilityInspection::CurrentWorld(self);
+#ifdef MODLOADER_CLIENT_BUILD
+    FE1VacancyOccupancyProvider::ObserveTick(world);
+    FE1Progression::ValidatePendingLocalCompletion(world);
+    FE1Progression::ObserveResetCellResidency(world);
+#endif
+
+    ProcessArmedDeadlines(world);
+}
+
+/** Reads the native clock only when at least one facility deadline is armed. */
+void FacilityEventBridge::ProcessArmedDeadlines(SDK::UWorld* world)
+{
+    if (world == nullptr)
+    {
+        return;
+    }
+
+    const auto facilities = FacilityRegistry::Definitions();
+    bool deadlineArmed = false;
+    for (const FacilityDefinition* facility : facilities)
+    {
+        if (facility->RuntimeState().VacancyDeadlineArmed)
+        {
+            deadlineArmed = true;
+            break;
+        }
+    }
+    if (!deadlineArmed)
+    {
+        return;
+    }
+
+#ifdef MODLOADER_CLIENT_BUILD
+    const double gameplaySeconds = NativeApi::Functions().GetGameplayTimeSeconds != nullptr
+        ? NativeApi::Functions().GetGameplayTimeSeconds(world) : -1.0;
+#else
+    const double gameplaySeconds = 0.0;
+#endif
+    for (const FacilityDefinition* facility : facilities)
+    {
+        VacancyDeadlineTicket ticket{};
+        if (FacilityVacancyLifecycle::ConsumeExpiredDeadline(facility->RuntimeState(),
+            world, gameplaySeconds, &ticket))
+        {
+            facility->OnVacancyDeadline(ticket);
+        }
     }
 }
 

@@ -74,6 +74,7 @@ public:
     };
 
     using IsPlayerInForgottenEngineFunction = bool(__fastcall*)(const SDK::ACrCharacterPlayerBase*);
+    using GetGameplayTimeSecondsFunction = double(__fastcall*)(const SDK::UObject*);
     using GetMassEnemySpawnSubsystemFunction = SDK::UMassEnemySpawnSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEnemyAiHandlerSubsystemFunction = SDK::UMassEnemyAiHandlerSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetCrAISpawnRequestSubsystemFunction = SDK::UCrAISpawnRequestSubsystem*(__fastcall*)(SDK::UWorld*);
@@ -126,6 +127,7 @@ public:
     struct ClientFunctions
     {
         IsPlayerInForgottenEngineFunction IsPlayerInForgottenEngine = nullptr;
+        GetGameplayTimeSecondsFunction GetGameplayTimeSeconds = nullptr;
         GetMassEnemySpawnSubsystemFunction GetMassEnemySpawnSubsystem = nullptr;
         GetMassEnemyAiHandlerSubsystemFunction GetMassEnemyAiHandlerSubsystem = nullptr;
         GetCrAISpawnRequestSubsystemFunction GetCrAISpawnRequestSubsystem = nullptr;

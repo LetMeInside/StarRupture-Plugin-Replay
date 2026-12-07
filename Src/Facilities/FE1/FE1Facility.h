@@ -6,6 +6,7 @@ struct IPluginSelf;
 namespace SDK
 {
     class AActor;
+    class UCrAbilitySystemComponent;
 }
 
 namespace Replay
@@ -26,10 +27,20 @@ public:
     /** Tests an actor's root location against the authored FE1 bounds. */
     static bool ContainsActor(const SDK::AActor* actor);
 
-private:
-    /** Reads the existing native player predicate after verifying the pawn class and binding. */
+    /** Matches only authored FE1 cells containing actors affected by regeneration. */
+    static bool IsResetRelevantCell(const char* cellName);
+
+    /** Verifies the player pawn's FE1 native type before ASC access. */
+    static bool IsReadyPlayerPawn(const SDK::AActor* pawn);
+
+    /** Reads the established FE1 native membership predicate for a ready player pawn. */
     static bool TryReadPlayerMembership(const SDK::AActor* pawn, bool& inside);
 
+    /** Reads membership and returns the same validated ASC for bounded occupancy evidence. */
+    static bool TryReadPlayerMembershipWithAbilitySystem(const SDK::AActor* pawn,
+        bool& inside, SDK::UCrAbilitySystemComponent** abilitySystem);
+
+private:
     /** Routes the borrowed actor to FE1 gameplay first, then to targeted diagnostics. */
     static void ObserveActor(IPluginSelf* self, SDK::AActor* actor);
 

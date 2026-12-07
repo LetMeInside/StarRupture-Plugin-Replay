@@ -1,4 +1,4 @@
-/** Declares a bounded native ordinary enemy-spawner reset operation. */
+/** Declares bounded inspection and reset of a caller-selected native spawner GUID batch. */
 #pragma once
 
 #include <array>
@@ -26,14 +26,14 @@ namespace Replay
 /** Supplies a facility's native finished-GUID policy, residency cells and completion read. */
 struct SpawnerResetSelection
 {
-    std::size_t AuthoredOrdinaryCount;
+    std::size_t AuthoredGuidCount;
     bool (*ShouldResetFinishedGuid)(std::uint32_t, std::uint32_t,
         std::uint32_t, std::uint32_t, bool);
     bool (*IsResidentCell)(std::string_view);
     bool (*ReadCompletion)(SDK::ACrGameStateBase*, bool*);
 };
 
-/** Inspects and mutates native enemy spawner state at the caller's existing reset boundary. */
+/** Inspects and mutates selected native spawner state at the caller's admitted reset boundary. */
 class SpawnerRegeneration final
 {
 public:
@@ -41,14 +41,14 @@ public:
     SpawnerRegeneration(IPluginSelf* self, SpawnerResetSelection selection);
 
     /** Captures the live subsystem and selected and unrelated finished GUIDs. */
-    bool PrepareOrdinarySpawnerBatch(SDK::UWorld* world,
+    bool PrepareSpawnerBatch(SDK::UWorld* world,
         SDK::UMassEnemySpawnSubsystem** subsystem, void** finishedSpawnerGuids,
         std::size_t* matchingBefore,
         std::vector<std::array<std::uint32_t, 4>>* selectedGuids,
         std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
         bool disableCommonAliens);
     /** Checks current-world and game-thread authority, residency and pending work. */
-    bool PreflightOrdinarySpawnerBatch(SDK::UWorld* world,
+    bool PreflightSpawnerBatch(SDK::UWorld* world,
         std::size_t matchingFinishedRecords,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
     /** Unregisters selected native GUIDs and verifies live records and progression. */
@@ -92,7 +92,7 @@ private:
     bool ConfirmNoNativeSpawnerWork(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
     /** Verifies the current-world, game-thread and finished GUID count gates. */
-    bool CanInspectOrdinarySpawnerBatch(SDK::UWorld* world,
+    bool CanInspectSpawnerBatch(SDK::UWorld* world,
         std::size_t matchingFinishedRecords,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
     /** Borrows the native request set from the matched world subsystem. */

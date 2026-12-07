@@ -297,6 +297,10 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
 
     addresses.IsPlayerInForgottenEngine = ResolveNativeAddress(scanner, self, "ACrCharacterPlayerBase::IsPlayerInForgottenEngine",
             nullptr, PLUGIN_SCAN_FUNCTION_START);
+    addresses.GetGameplayTimeSeconds = ResolveNativeAddress(scanner, self,
+        "UGameplayStatics::GetTimeSeconds",
+        "48 83 EC 28 48 8B D1 41 B8 01 00 00 00 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? F2 0F 10 80 38 08 00 00 48 83 C4 28 C3 0F 57 C0 48 83 C4 28 C3",
+        PLUGIN_SCAN_FUNCTION_START);
     addresses.HasRequiredCard = ResolveNativeAddress(scanner, self,
         "ACrMegamachineDoor::HasRequiredCard",
         "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",

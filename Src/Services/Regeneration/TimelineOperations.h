@@ -14,5 +14,8 @@ class TimelineOperations final
 public:
     /** Resets a stopped, empty timeline, checkpoints it, and verifies zero progress. */
     static bool ResetStoppedTimeline(SDK::ACrTimelineEvent* timeline);
+
+    /** Rewinds a stopped or load-completed sequence with no owned spawner work. */
+    static bool ResetInactiveTimeline(SDK::ACrTimelineEvent* timeline);
 };
 }

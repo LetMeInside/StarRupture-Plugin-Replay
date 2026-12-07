@@ -69,6 +69,50 @@ bool FacilityInspection::IsLevelResidentInWorld(SDK::UWorld* world,
 #endif
 }
 
+/** Checks only the world's bounded resident and visibility-transition level arrays. */
+bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
+    bool (*isRelevantCell)(const char* cellName))
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || isRelevantCell == nullptr)
+    {
+        return false;
+    }
+
+    const auto containsRelevantCell = [world, isRelevantCell](const auto& levels)
+    {
+        for (SDK::ULevel* level : levels)
+        {
+            if (level == nullptr || level->OwningWorld != world)
+            {
+                return true;
+            }
+
+            std::string packageName;
+            if (!FacilityInspection::GetLevelCellPackageName(level, &packageName))
+            {
+                return true;
+            }
+
+            if (isRelevantCell(packageName.c_str()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    return !containsRelevantCell(world->Levels)
+        && !containsRelevantCell(world->MakingVisibleLevels)
+        && !containsRelevantCell(world->MakingInvisibleLevels);
+#else
+    (void)world;
+    (void)isRelevantCell;
+    return false;
+#endif
+}
+
 /** Checks a native base class using the supplied actor's reflected hierarchy only. */
 bool FacilityInspection::IsActorClass(const SDK::AActor* actor, const char* className)
 {

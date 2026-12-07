@@ -1,6 +1,19 @@
 /** Declares the facility-authored inputs for shared completion interception. */
 #pragma once
 
+#include <cstdint>
+
+namespace Replay
+{
+/** Classifies completion text using evidence captured before native forwarding. */
+enum class CompletionMessageClassification : std::uint8_t
+{
+    Unknown,
+    FirstPlaythrough,
+    SubsequentPlaythrough
+};
+}
+
 #ifdef MODLOADER_CLIENT_BUILD
 namespace SDK
 {
