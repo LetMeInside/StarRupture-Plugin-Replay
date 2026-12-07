@@ -1,0 +1,171 @@
+/** Implements bounded native inspection without retaining objects or requesting streaming. */
+#include "FacilityInspection.h"
+
+#include <cstring>
+
+#include "plugin_interface.h"
+
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include "Chimera_classes.hpp"
+#include "Chimera_structs.hpp"
+#include "CoreUObject_classes.hpp"
+#include "Engine_classes.hpp"
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+
+namespace Replay
+{
+/** Reads the outermost package identity through the supplied level's direct outer chain. */
+bool FacilityInspection::GetLevelCellPackageName(SDK::ULevel* level,
+    std::string* packageName)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (level == nullptr || packageName == nullptr)
+    {
+        return false;
+    }
+
+    SDK::UObject* outermost = level;
+    while (outermost->Outer != nullptr)
+    {
+        outermost = outermost->Outer;
+    }
+
+    *packageName = outermost->Name.ToString();
+    return !packageName->empty();
+#else
+    (void)level;
+    (void)packageName;
+    return false;
+#endif
+}
+
+/** Validates a borrowed level pointer by membership before dereferencing it. */
+bool FacilityInspection::IsLevelResidentInWorld(SDK::UWorld* world,
+    SDK::ULevel* level)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (world == nullptr || level == nullptr)
+    {
+        return false;
+    }
+
+    for (SDK::ULevel* loadedLevel : world->Levels)
+    {
+        if (loadedLevel == level)
+        {
+            return level->OwningWorld == world;
+        }
+    }
+
+    return false;
+#else
+    (void)world;
+    (void)level;
+    return false;
+#endif
+}
+
+/** Checks a native base class using the supplied actor's reflected hierarchy only. */
+bool FacilityInspection::IsActorClass(const SDK::AActor* actor, const char* className)
+{
+    if (actor == nullptr || actor->Class == nullptr || className == nullptr)
+    {
+        return false;
+    }
+
+    for (SDK::UStruct* currentClass = actor->Class; currentClass != nullptr;
+        currentClass = currentClass->SuperStruct)
+    {
+        if (currentClass->GetName() == className)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** Reads the SDK-declared SpawnerGuid from the supplied live native spawner. */
+bool FacilityInspection::ReadSpawnerGuid(const SDK::ACrAISpawner* spawner,
+    SDK::FGuid* spawnerGuid)
+{
+    if (spawner == nullptr || spawnerGuid == nullptr)
+    {
+        return false;
+    }
+
+    *spawnerGuid = spawner->SpawnerGuid;
+    const SDK::FGuid invalidGuid{};
+    return !EqualGuid(*spawnerGuid, invalidGuid);
+}
+
+/** Compares a GUID key from the GameState map by its four native words. */
+bool FacilityInspection::EqualGuid(const SDK::FGuid& left, const SDK::FGuid& right)
+{
+    return left.A == right.A && left.B == right.B && left.C == right.C && left.D == right.D;
+}
+
+/** Reads the current world only through ModLoader's supported SDK-global binding. */
+SDK::UWorld* FacilityInspection::CurrentWorld(const IPluginSelf* self)
+{
+    if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
+        || self->hooks->Engine->GetSdkGlobals == nullptr)
+    {
+        return nullptr;
+    }
+
+    const PluginSdkGlobals* globals = self->hooks->Engine->GetSdkGlobals();
+    if (globals == nullptr || globals->gworld == 0)
+    {
+        return nullptr;
+    }
+
+    return *reinterpret_cast<SDK::UWorld**>(globals->gworld);
+}
+
+/** Reads a caller-selected actor GUID through ModLoader object properties. */
+bool FacilityInspection::ReadActorGuid(IPluginSelf* self, SDK::AActor* actor,
+    const char* propertyName, SDK::FGuid* guid)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (actor == nullptr || guid == nullptr || self == nullptr || self->hooks == nullptr
+        || self->hooks->ObjectProperties == nullptr || !self->hooks->ObjectProperties->IsReady())
+    {
+        return false;
+    }
+
+    auto* properties = self->hooks->ObjectProperties;
+    PluginPropertyHandle property = properties->FindPropertyOnObject(actor, propertyName);
+    if (property == nullptr || properties->GetPropertySize(property) != sizeof(SDK::FGuid))
+    {
+        return false;
+    }
+
+    char structName[64]{};
+    if (!properties->GetPropertyStructTypeName(property, structName, sizeof(structName))
+        || std::strcmp(structName, "Guid") != 0)
+    {
+        return false;
+    }
+
+    void* rawGuid = properties->GetPropertyRawPtr(actor, property);
+    if (rawGuid == nullptr)
+    {
+        return false;
+    }
+
+    *guid = *static_cast<const SDK::FGuid*>(rawGuid);
+    return true;
+#else
+    (void)self;
+    (void)propertyName;
+    (void)actor;
+    (void)guid;
+    return false;
+#endif
+}
+}

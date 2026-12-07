@@ -1,0 +1,45 @@
+/** Declares bounded inspection of live worlds, levels and supplied actors. */
+#pragma once
+
+#include <string>
+
+struct IPluginSelf;
+
+namespace SDK
+{
+    class AActor;
+    class ACrAISpawner;
+    class ULevel;
+    class UWorld;
+    struct FGuid;
+}
+
+namespace Replay
+{
+/** Reads borrowed native objects synchronously at their callers' existing lifecycle boundaries. */
+class FacilityInspection final
+{
+public:
+    /** Returns the current world through the loader's GWorld binding. */
+    static SDK::UWorld* CurrentWorld(const IPluginSelf* self);
+
+    /** Reads the borrowed level's outermost package identity. */
+    static bool GetLevelCellPackageName(SDK::ULevel* level, std::string* packageName);
+
+    /** Checks loaded membership before dereferencing the candidate level. */
+    static bool IsLevelResidentInWorld(SDK::UWorld* world, SDK::ULevel* level);
+
+    /** Matches one class name against the supplied actor's superclass chain. */
+    static bool IsActorClass(const SDK::AActor* actor, const char* className);
+
+    /** Copies a specified reflected actor GUID only when its native shape matches. */
+    static bool ReadActorGuid(IPluginSelf* self, SDK::AActor* actor,
+        const char* propertyName, SDK::FGuid* guid);
+
+    /** Copies the native spawner GUID and checks for the zero identity. */
+    static bool ReadSpawnerGuid(const SDK::ACrAISpawner* spawner, SDK::FGuid* guid);
+
+    /** Compares all four native words of a GUID. */
+    static bool EqualGuid(const SDK::FGuid& left, const SDK::FGuid& right);
+};
+}

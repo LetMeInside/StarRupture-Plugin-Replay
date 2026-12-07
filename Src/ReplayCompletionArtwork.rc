@@ -1,3 +1,0 @@
-#include "ReplayCompletionArtworkResource.h"
-
-IDR_REPLAY_COMPLETION_ARTWORK RCDATA "Resources/ReplayCompletionThumbnail.png"

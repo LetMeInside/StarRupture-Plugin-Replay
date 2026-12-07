@@ -1,16 +1,16 @@
 ﻿#include "plugin.h"
+#include "Native/NativeApi.h"
+#include "Native/Fingerprints.h"
 #include "plugin_helpers.h"
 #include "Config/Config.h"
-#include "ReplayNativeBindings.h"
-#include "ReplayObserver.h"
-#include "ReplayCompletionPresentation.h"
+#include "Services/Facility/FacilityLifecycle.h"
+#include "Services/Progression/KeycardInterception.h"
+#include "Services/Facility/FacilityEventBridge.h"
+#include "Services/Presentation/CompletionPresentation.h"
 
 IPluginSelf* g_self = nullptr;
 IPluginSelf* GetSelf() { return g_self; }
-static bool s_nativeBindingsReady = false;
-#ifdef MODLOADER_CLIENT_BUILD
-static bool s_completionPresentationBindingsReady = false;
-#endif
+static Replay::ResolvedAddresses s_resolvedAddresses{};
 
 #ifndef MODLOADER_BUILD_TAG
 #define MODLOADER_BUILD_TAG "0.1.0"
@@ -36,11 +36,7 @@ static PluginInfo s_pluginInfo = {
 extern "C" __declspec(dllexport)
 void OnPluginLoadHooks(IPluginSelf* self, IPluginHookScanner* scanner)
 {
-    s_nativeBindingsReady = ReplayNativeBindings::ResolveRequiredBindings(self, scanner);
-#ifdef MODLOADER_CLIENT_BUILD
-    s_completionPresentationBindingsReady =
-        ReplayCompletionPresentation::ResolveNativeBindings(self, scanner);
-#endif
+    Replay::Fingerprints::Resolve(self, scanner, s_resolvedAddresses);
 }
 
 extern "C"
@@ -59,25 +55,29 @@ extern "C"
         if (g_self == nullptr || g_self->hooks == nullptr)
         {
             LOG_ERROR("Replay: initialization failed at stage: plugin interfaces unavailable");
-            ReplayNativeBindings::Shutdown();
-            s_nativeBindingsReady = false;
+            s_resolvedAddresses = {};
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
         }
 
-        if (!s_nativeBindingsReady)
+        const bool nativeBindingsReady = Replay::NativeApi::Initialize(s_resolvedAddresses);
+        s_resolvedAddresses = {};
+        if (!nativeBindingsReady)
         {
             LOG_ERROR("Replay: initialization failed at stage: native binding readiness");
-            ReplayNativeBindings::Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
         }
 
-        if (!ReplayNativeBindings::InitializeRuntime(g_self))
+        if (!Replay::FacilityLifecycle::InitializeRuntime(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: runtime interface initialization");
-            ReplayNativeBindings::Shutdown();
-            s_nativeBindingsReady = false;
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
         }
@@ -85,35 +85,35 @@ extern "C"
         if (!ReplayConfig::Initialize(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: configuration initialization");
-            ReplayNativeBindings::Shutdown();
-            s_nativeBindingsReady = false;
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
         }
 
-        if (!ReplayNativeBindings::InstallKeycardProgressionRestriction())
+        if (!Replay::KeycardInterception::Install(Replay::FacilityLifecycle::RuntimeSelf()))
         {
             LOG_ERROR("Replay: initialization failed at stage: keycard hook installation");
-            ReplayNativeBindings::Shutdown();
-            s_nativeBindingsReady = false;
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
         }
 
-        if (!ReplayObserver::Instance().Initialize(g_self))
+        if (!Replay::FacilityEventBridge::Instance().Initialize(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: observer initialization");
-            ReplayObserver::Instance().Shutdown();
-            ReplayNativeBindings::Shutdown();
-            s_nativeBindingsReady = false;
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
         }
 
 #ifdef MODLOADER_CLIENT_BUILD
-        if (s_completionPresentationBindingsReady)
+        if (Replay::NativeApi::HasCompletionHooks())
         {
-            if (!ReplayCompletionPresentation::Initialize(g_self))
+            if (!Replay::CompletionPresentation::Initialize(g_self))
             {
                 LOG_WARN("Replay: optional completion presentation hooks unavailable; native popup text and image retained");
             }
@@ -134,14 +134,12 @@ extern "C"
     __declspec(dllexport)
     void PluginShutdown()
     {
-        ReplayCompletionPresentation::Shutdown();
-        ReplayObserver::Instance().Shutdown();
-        ReplayNativeBindings::Shutdown();
+        Replay::CompletionPresentation::Shutdown();
+        Replay::FacilityEventBridge::Instance().Shutdown();
+        Replay::FacilityLifecycle::ShutdownRuntime();
+        Replay::NativeApi::Shutdown();
+        s_resolvedAddresses = {};
         LOG_INFO("Replay: shutting down");
-        s_nativeBindingsReady = false;
-#ifdef MODLOADER_CLIENT_BUILD
-        s_completionPresentationBindingsReady = false;
-#endif
         g_self = nullptr;
     }
 }
