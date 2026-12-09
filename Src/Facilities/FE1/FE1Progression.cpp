@@ -443,9 +443,33 @@ void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
         return;
     }
 
+    const AggregateOccupancySnapshot occupancy = FacilityOccupancy::ReadAggregate(
+        world, FE1Facility::Definition());
+    std::uint32_t eligibleParticipants = 0;
+    bool participantRosterKnown = occupancy.RosterComplete;
+    for (const ParticipantOccupancy& participant : occupancy.Participants)
+    {
+        if (participant.Classification == OccupancyResult::Inside)
+        {
+            ++eligibleParticipants;
+        }
+        else if (participant.Classification == OccupancyResult::Unknown)
+        {
+            participantRosterKnown = false;
+        }
+    }
+
+    if (!participantRosterKnown)
+    {
+        eligibleParticipants = 0;
+        LOG_WARN("Replay: FE1 replay reward skipped because the authoritative participant roster or FE1 membership was incomplete");
+    }
+
     *replayRewardGranted = FoundableRegeneration::AwardReplayCompletionReward(
         FacilityLifecycle::RuntimeSelf(), world,
-        FE1FoundableCatalog::ReplayCompletionRewardPlacementGuid);
+        FE1FoundableCatalog::ReplayCompletionRewardPlacementGuid,
+        FE1FoundableCatalog::ReplayCompletionRewardWarbondItemClassPath,
+        eligibleParticipants);
 }
 #endif
 

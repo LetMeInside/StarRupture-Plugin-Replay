@@ -19,6 +19,8 @@ public:
     /** Authored FE1 blue Control Room reward box used for subsequent-completion rewards. */
     static constexpr std::array<std::uint32_t, 4> ReplayCompletionRewardPlacementGuid{
         0xBD56A1BD, 0x46E3023F, 0xA4B4629C, 0x5A8040B1};
+    static constexpr const wchar_t* ReplayCompletionRewardWarbondItemClassPath =
+        L"/Game/Chimera/Items/I_ArmoryToken.I_ArmoryToken_C";
 
     static constexpr std::size_t ConsideredCount = 99;
     static constexpr std::size_t EmptyRowCount = 32;
@@ -34,7 +36,7 @@ public:
         L"/Game/Chimera/Weapons/AmmoTypes/I_StandardAmmoItem.I_StandardAmmoItem_C",
         L"/Game/Chimera/Items/I_AntidoteShards.I_AntidoteShards_C",
         L"/Game/Chimera/Weapons/AmmoTypes/I_PistolAmmoItem.I_PistolAmmoItem_C",
-        L"/Game/Chimera/Items/I_ArmoryToken.I_ArmoryToken_C",
+        ReplayCompletionRewardWarbondItemClassPath,
         L"/Game/Chimera/Items/I_DataItemA3.I_DataItemA3_C",
         L"/Game/Chimera/Items/I_Generator.I_Generator_C",
         L"/Game/Chimera/Items/I_Accumulator.I_Accumulator_C",

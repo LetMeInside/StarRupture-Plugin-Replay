@@ -113,11 +113,33 @@ void CompletionPresentation::Shutdown()
         _engineShutdownCallbackRegistered = false;
     }
 
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown removing ShowInfoPopupWindow hook");
+#endif
     RemoveHook(_showInfoPopupWindowHook);
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown ShowInfoPopupWindow hook removal returned");
+    LOG_INFO("Replay: presentation shutdown removing popup Execute hook");
+#endif
     RemoveHook(_popupExecuteHook);
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown popup Execute hook removal returned");
+    LOG_INFO("Replay: presentation shutdown removing wait Execute hook");
+#endif
     RemoveHook(_waitFlowEventExecuteHook);
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown wait Execute hook removal returned");
+    LOG_INFO("Replay: presentation shutdown removing flow Deactivate hook");
+#endif
     RemoveHook(_flowDeactivateHook);
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown flow Deactivate hook removal returned");
+    LOG_INFO("Replay: presentation shutdown removing flow Execute hook");
+#endif
     RemoveHook(_flowExecuteHook);
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown flow Execute hook removal returned");
+#endif
     const auto facilities = FacilityRegistry::Definitions();
     for (const FacilityDefinition* facility : facilities)
     {
@@ -148,6 +170,9 @@ void CompletionPresentation::Shutdown()
     _textLibraryDefaultObject = nullptr;
     _stringToTextFunction = nullptr;
     _textToStringFunction = nullptr;
+#ifdef _DEBUG
+    LOG_INFO("Replay: presentation shutdown cleanup body completed");
+#endif
 }
 
 /** Clears transient provenance only when its owning world is ending. */
@@ -316,8 +341,13 @@ void CompletionPresentation::RemoveHook(HookHandle& hook)
 void CompletionPresentation::EngineShutdownCallback()
 {
     _engineShutdownStarted = true;
-    LOG_INFO("Replay: completion presentation retired before engine shutdown");
+#ifdef _DEBUG
+    LOG_INFO("Replay: engine shutdown presentation callback entered");
+#endif
     Shutdown();
+#ifdef _DEBUG
+    LOG_INFO("Replay: engine shutdown presentation callback returned");
+#endif
 }
 
 /** Builds replay text for proven repeats and appends the approved paragraph otherwise. */
@@ -636,8 +666,10 @@ void __fastcall CompletionPresentation::WaitFlowEventExecuteDetour(
 
     event->World = world;
     _replayWaitEvent = nullptr;
-    LOG_INFO("Replay: subsequent FE1 native dialogue wait completed at event index=3");
     event->Complete();
+#ifdef _DEBUG
+    LOG_INFO("Replay: native completion wait Complete call returned at event index=3");
+#endif
 }
 
 /** Scopes popup presentation to the event while forwarding the native execution flag. */
@@ -704,10 +736,13 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
     LOG_INFO("Replay: authored completion popup executing classification=%u",
         static_cast<unsigned int>(classification));
     _originalPopupExecute(event, world, executionFlag);
+#ifdef _DEBUG
+    LOG_INFO("Replay: native completion popup Execute call returned");
+#endif
     _popupExecutionContext = previousContext;
 }
 
-/** Substitutes artwork and selects replay text or augments the localized native text. */
+/** Substitutes the popup image and text, transferring by-value text ownership to the native callee. */
 void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     SDK::ACrPlayerControllerBase* controller, SDK::UTexture2D* image,
     SDK::FText* title, SDK::FText* body, void* closeCallback)
@@ -738,13 +773,18 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     }
 
     _insideShowReplacement = true;
-    const SDK::FText* forwardedTitle = context->Classification
-        == CompletionMessageClassification::SubsequentPlaythrough ? &replacementTitle : title;
+    const bool replacesTitle = context->Classification
+        == CompletionMessageClassification::SubsequentPlaythrough;
     _originalShowInfoPopupWindow(controller, forwardedImage,
-        const_cast<SDK::FText*>(forwardedTitle), &replacementBody, closeCallback);
+        replacesTitle ? &replacementTitle : title, &replacementBody, closeCallback);
     _insideShowReplacement = false;
-    ReleaseNativeText(&replacementTitle);
-    ReleaseNativeText(&replacementBody);
+    // ShowInfoPopupWindow consumes its by-value arguments. Retire only the
+    // incoming native arguments that the detour displaced.
+    if (replacesTitle)
+    {
+        ReleaseNativeText(title);
+    }
+    ReleaseNativeText(body);
 }
 }
 #endif

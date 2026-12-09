@@ -3,6 +3,7 @@
  * CL-130045 bindings are resolved through ModLoader before staging any inventory.
  */
 #include "FoundableRegeneration.h"
+#include "Services/Facility/FacilityInspection.h"
 #include "Services/Loot/LemSelection.h"
 #include "Native/NativeApi.h"
 
@@ -19,10 +20,12 @@
 #undef max
 #include "AuItems_classes.hpp"
 #include "Chimera_classes.hpp"
+#include "Chimera_parameters.hpp"
 #include "ChimeraMassCommon_classes.hpp"
 #include "CoreUObject_classes.hpp"
 #include "Engine_classes.hpp"
 #include "MassActors_structs.hpp"
+#include "BP_Foundable_Base_parameters.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
@@ -192,14 +195,16 @@ struct FoundableRegeneration::Native
         return true;
     }
 
-    /** Resolves the exact resident FE1 reward box by its authored GUID and persistent Mass identity. */
+    /** Resolves the FE1 reward inventory by its authored GUID and persistent Mass identity. */
     static bool ResolveReplayRewardStorage(SDK::UWorld* world,
         const std::array<std::uint32_t, 4>& rewardGuid, Storage** storage,
-        void** entityManager, const SDK::UScriptStruct** actorType, Entity* entity)
+        void** entityManager, const SDK::UScriptStruct** actorType, Entity* entity,
+        std::uint32_t* persistentId, bool* usesInputContainer)
     {
         auto* save = world != nullptr ? NativeApi::Functions().GetMassSaveSubsystem(world) : nullptr;
         if (save == nullptr || storage == nullptr || entityManager == nullptr
-            || actorType == nullptr || entity == nullptr)
+            || actorType == nullptr || entity == nullptr || persistentId == nullptr
+            || usesInputContainer == nullptr)
         {
             return false;
         }
@@ -207,43 +212,480 @@ struct FoundableRegeneration::Native
         const auto* saveBytes = reinterpret_cast<const std::byte*>(save);
         const auto& owners = *reinterpret_cast<const OwnershipMap*>(
             saveBytes + NativeApi::Functions().FoundableOwnership.Offset);
-        std::uint32_t persistentId = 0;
+        *persistentId = 0;
+        *usesInputContainer = false;
+        if (!FindRewardPersistentId(owners, rewardGuid, persistentId))
+        {
+            return false;
+        }
+
+        const Storage* inputStorage = nullptr;
+        const SDK::UScriptStruct* resolvedActorType = nullptr;
+        if (ResolveResidentStorage(world, rewardGuid, *persistentId, true,
+            entityManager, &resolvedActorType, &inputStorage, entity) && inputStorage->Items.Num() > 0)
+        {
+            *storage = const_cast<Storage*>(inputStorage);
+            *actorType = resolvedActorType;
+            *usesInputContainer = true;
+            return true;
+        }
+
+        const Storage* resolvedStorage = nullptr;
+        if (!ResolveResidentStorage(world, rewardGuid, *persistentId, false,
+            entityManager, &resolvedActorType, &resolvedStorage, entity))
+        {
+            return false;
+        }
+        *storage = const_cast<Storage*>(resolvedStorage);
+        *actorType = resolvedActorType;
+        return true;
+    }
+
+    /** Finds the unique persistent Mass identity assigned to the authored reward placement. */
+    static bool FindRewardPersistentId(const OwnershipMap& owners,
+        const std::array<std::uint32_t, 4>& rewardGuid, std::uint32_t* persistentId)
+    {
+        if (persistentId == nullptr)
+        {
+            return false;
+        }
+
+        *persistentId = 0;
         for (const auto& entry : owners)
         {
             if (!Matches(entry.Value().OwningSpawnerGuid, rewardGuid))
             {
                 continue;
             }
-            if (persistentId != 0)
+            if (*persistentId != 0)
             {
                 return false;
             }
-            persistentId = entry.Key().ID;
-        }
-        if (persistentId == 0)
-        {
-            return false;
+            *persistentId = entry.Key().ID;
         }
 
-        const Storage* inputStorage = nullptr;
-        if (ResolveResidentStorage(world, rewardGuid, persistentId, true,
-            entityManager, actorType, &inputStorage, entity) && inputStorage->Items.Num() > 0)
-        {
-            *storage = const_cast<Storage*>(inputStorage);
-            return HasResidentRepresentation(*entityManager, *entity, *actorType, **storage,
-                nullptr, nullptr);
-        }
-
-        const Storage* resolvedStorage = nullptr;
-        if (!ResolveResidentStorage(world, rewardGuid, persistentId, false,
-            entityManager, actorType, &resolvedStorage, entity))
-        {
-            return false;
-        }
-        *storage = const_cast<Storage*>(resolvedStorage);
-        return HasResidentRepresentation(*entityManager, *entity, *actorType, **storage,
-            nullptr, nullptr);
+        return *persistentId != 0;
     }
+
+    /** Checks whether a storage component owns the selected inventory on this exact Mass entity. */
+    static bool IsMatchingRewardStorageComponent(
+        const SDK::UCrBuildingItemStorageComponent* storageComponent, Entity entity,
+        bool usesInputContainer)
+    {
+        if (storageComponent == nullptr || storageComponent->Class == nullptr
+            || storageComponent->Class->GetName() != "CrBuildingItemStorageComponent")
+        {
+            return false;
+        }
+
+        using StorageType = SDK::ECrBuildingItemStorageType;
+        const auto inventoryType = storageComponent->InventoryType;
+        // The native inventory view maps Drone to Input and DroppedItems to Main.
+        const bool matchesInventory = usesInputContainer
+            ? inventoryType == StorageType::Input || inventoryType == StorageType::Drone
+            : inventoryType == StorageType::Main || inventoryType == StorageType::DroppedItems;
+        const auto* massActorComponent = storageComponent->MassActorComponent;
+        return matchesInventory
+            && massActorComponent != nullptr
+            && SameHandle(massActorComponent->EntityHandle, entity);
+    }
+
+    /** Confirms the reward Blueprint represents the selected native storage and Mass entity. */
+    static bool IsMatchingRewardActor(SDK::AActor* actor, Entity entity,
+        const SDK::UCrBuildingItemStorageComponent* storageComponent, bool usesInputContainer)
+    {
+        if (actor == nullptr || actor->Class == nullptr
+            || actor->Class->GetName() != "BP_Foundable_RewardLootbox_C"
+            || !IsMatchingRewardStorageComponent(storageComponent, entity, usesInputContainer))
+        {
+            return false;
+        }
+
+        auto* storageActor = static_cast<SDK::ACrStorageAsBuilding*>(actor);
+        const auto* massActorComponent = storageActor->MassActorComponent;
+        return storageActor->Storage == storageComponent
+            && massActorComponent != nullptr
+            && SameHandle(massActorComponent->EntityHandle, entity);
+    }
+
+    /** Resolves a resident reward actor through the selected container's validated weak storage owner. */
+    static SDK::AActor* ResolveActorThroughStorageOwner(
+        const Storage& storage, Entity entity, bool usesInputContainer,
+        const char** resolutionStatus)
+    {
+        if (resolutionStatus != nullptr)
+        {
+            *resolutionStatus = "reward storage owner weak reference invalid";
+        }
+
+        if (NativeApi::Functions().FoundableWeakValid(&storage.Owner))
+        {
+            auto* storageComponent = storage.Owner.Get();
+            if (IsMatchingRewardStorageComponent(storageComponent, entity, usesInputContainer))
+            {
+                auto* ownerActor = storageComponent->GetOwner();
+                if (IsMatchingRewardActor(ownerActor, entity, storageComponent, usesInputContainer))
+                {
+                    if (resolutionStatus != nullptr)
+                    {
+                        *resolutionStatus = "resident reward actor resolved through storage Owner";
+                    }
+                    return ownerActor;
+                }
+                if (resolutionStatus != nullptr)
+                {
+                    *resolutionStatus = "storage Owner component has no matching reward actor";
+                }
+            }
+            else if (resolutionStatus != nullptr)
+            {
+                *resolutionStatus = "storage Owner component does not match selected inventory and Mass entity";
+            }
+        }
+
+        return nullptr;
+    }
+
+    /** Resolves a matching reward actor from the entity's MassActorFragment when its Owner path is unavailable. */
+    static SDK::AActor* ResolveActorThroughMassFragment(void* entityManager, Entity entity,
+        const SDK::UScriptStruct* actorType, bool usesInputContainer,
+        const char** resolutionStatus)
+    {
+        if (entityManager == nullptr || actorType == nullptr)
+        {
+            if (resolutionStatus != nullptr)
+            {
+                *resolutionStatus = "Mass actor fragment lookup unavailable";
+            }
+            return nullptr;
+        }
+
+        const auto* actorFragment = static_cast<const SDK::FMassActorFragment*>(
+            NativeApi::Functions().FoundableFragment(entityManager, entity, actorType));
+        if (actorFragment == nullptr)
+        {
+            if (resolutionStatus != nullptr)
+            {
+                *resolutionStatus = "MassActorFragment missing";
+            }
+            return nullptr;
+        }
+        if (!NativeApi::Functions().FoundableWeakValid(&actorFragment->Actor))
+        {
+            if (resolutionStatus != nullptr)
+            {
+                *resolutionStatus = "MassActorFragment weak actor reference invalid";
+            }
+            return nullptr;
+        }
+
+        auto* fragmentActor = actorFragment->Actor.Get();
+        if (fragmentActor != nullptr && fragmentActor->Class != nullptr
+            && fragmentActor->Class->GetName() == "BP_Foundable_RewardLootbox_C")
+        {
+            auto* storageActor = static_cast<SDK::ACrStorageAsBuilding*>(fragmentActor);
+            if (IsMatchingRewardActor(fragmentActor, entity, storageActor->Storage, usesInputContainer))
+            {
+                if (resolutionStatus != nullptr)
+                {
+                    *resolutionStatus = "resident reward actor resolved through MassActorFragment";
+                }
+                return fragmentActor;
+            }
+        }
+
+        if (resolutionStatus != nullptr)
+        {
+            *resolutionStatus = "MassActorFragment did not resolve the matching reward actor";
+        }
+        return nullptr;
+    }
+
+    /** Resolves the exact reward representation from its storage owner or matching Mass actor fragment. */
+    static SDK::AActor* ResolveResidentActor(void* entityManager, Entity entity,
+        const SDK::UScriptStruct* actorType, const Storage& storage,
+        bool usesInputContainer, const char** ownerResolutionStatus,
+        const char** fragmentResolutionStatus)
+    {
+        SDK::AActor* actor = ResolveActorThroughStorageOwner(
+            storage, entity, usesInputContainer, ownerResolutionStatus);
+        if (actor != nullptr)
+        {
+            if (fragmentResolutionStatus != nullptr)
+            {
+                *fragmentResolutionStatus = "not queried; storage Owner resolved the reward actor";
+            }
+            return actor;
+        }
+
+        return ResolveActorThroughMassFragment(entityManager, entity, actorType,
+            usesInputContainer, fragmentResolutionStatus);
+    }
+
+    /** Replays the foundable Blueprint's native occupancy refresh pair on its resident representation. */
+    static bool RefreshRewardVisualState(IPluginSelf* self, SDK::AActor* actor,
+        std::uint32_t persistentId, const char* inventoryName, const Storage& live,
+        std::uint32_t participantCount,
+        std::uint32_t insertedLems, std::uint32_t insertedWarbonds,
+        std::int32_t warbondMaxStack, const Entity& entity)
+    {
+#ifndef _DEBUG
+        (void)persistentId;
+        (void)inventoryName;
+        (void)live;
+        (void)participantCount;
+        (void)insertedLems;
+        (void)insertedWarbonds;
+        (void)warbondMaxStack;
+        (void)entity;
+#endif
+        if (actor == nullptr || actor->Class == nullptr)
+        {
+#ifdef _DEBUG
+            self->logger->Warn(self,
+                "Replay: reward crate visual refresh skipped reason=resident actor or actor class unavailable");
+#endif
+            return false;
+        }
+
+        SDK::UFunction* visibilityFunction = actor->Class->GetFunction(
+            "BP_Foundable_Base_C", "UpdateFoundableVisibilityForStorageState");
+        SDK::UFunction* materialsFunction = actor->Class->GetFunction(
+            "BP_Foundable_Base_C", "UpdateMaterialsForStorageState");
+#ifdef _DEBUG
+        SDK::UFunction* occupancyFunction = LogRewardVisualReceiver(
+            self, actor, persistentId, entity, visibilityFunction, materialsFunction);
+#endif
+        if (visibilityFunction == nullptr || materialsFunction == nullptr)
+        {
+#ifdef _DEBUG
+            self->logger->Warn(self,
+                "Replay: reward crate visual refresh skipped reason=one or both reflected refresh functions unresolved; visibility=%s materials=%s",
+                visibilityFunction != nullptr ? "resolved" : "unresolved",
+                materialsFunction != nullptr ? "resolved" : "unresolved");
+#endif
+            return false;
+        }
+
+        DispatchRewardVisualRefresh(self, actor, visibilityFunction,
+            materialsFunction
+#ifdef _DEBUG
+            , occupancyFunction, persistentId, inventoryName, live, participantCount,
+            insertedLems, insertedWarbonds, warbondMaxStack
+#endif
+        );
+#ifdef _DEBUG
+        (void)entity;
+#endif
+        return true;
+    }
+
+#ifdef _DEBUG
+    /** Records whether the resident object is the expected reward crate and its native storage links. */
+    static SDK::UFunction* LogRewardVisualReceiver(IPluginSelf* self,
+        SDK::AActor* actor, std::uint32_t persistentId, const Entity& entity,
+        SDK::UFunction* visibilityFunction, SDK::UFunction* materialsFunction)
+    {
+        auto* classClass = static_cast<SDK::UClass*>(NativeApi::AssetLookup().FindObjectByName(
+            nullptr, nullptr, L"/Script/CoreUObject.Class", false));
+        auto* storageBaseClass = classClass != nullptr ? static_cast<SDK::UClass*>(
+            NativeApi::AssetLookup().FindObjectByName(classClass, nullptr,
+                L"/Script/Chimera.CrStorageAsBuilding", false)) : nullptr;
+        const bool storageActorCompatible = storageBaseClass != nullptr
+            && actor->Class->IsSubclassOf(storageBaseClass);
+        const bool expectedRewardClass = actor->Class->GetName() == "BP_Foundable_RewardLootbox_C";
+        SDK::ACrStorageAsBuilding* storageActor = storageActorCompatible
+            ? static_cast<SDK::ACrStorageAsBuilding*>(actor) : nullptr;
+        SDK::UCrBuildingItemStorageComponent* storageComponent = storageActor != nullptr
+            ? storageActor->Storage : nullptr;
+        SDK::UCrMassActorComponent* actorMassComponent = storageActor != nullptr
+            ? storageActor->MassActorComponent : nullptr;
+        SDK::UCrMassActorComponent* storageMassComponent = storageComponent != nullptr
+            ? storageComponent->MassActorComponent : nullptr;
+        SDK::UFunction* occupancyFunction = storageActorCompatible
+            ? actor->Class->GetFunction("CrStorageAsBuilding", "IsStorageEmpty") : nullptr;
+        const bool actorMassEntityMatches = actorMassComponent != nullptr
+            && actorMassComponent->EntityHandle.Index == entity.Index
+            && actorMassComponent->EntityHandle.SerialNumber == entity.SerialNumber;
+        const bool storageMassEntityMatches = storageMassComponent != nullptr
+            && storageMassComponent->EntityHandle.Index == entity.Index
+            && storageMassComponent->EntityHandle.SerialNumber == entity.SerialNumber;
+        LogRewardVisualReceiverIdentity(self, actor, persistentId, entity,
+            expectedRewardClass, storageActorCompatible, storageComponent,
+            actorMassComponent, actorMassEntityMatches, storageMassComponent,
+            storageMassEntityMatches, visibilityFunction, materialsFunction,
+            occupancyFunction);
+        LogNativeOccupancyQuery(self, actor, occupancyFunction, "before-visibility");
+        return occupancyFunction;
+    }
+
+    /** Emits object identities and function lookup outcomes for the selected actor. */
+    static void LogRewardVisualReceiverIdentity(IPluginSelf* self,
+        SDK::AActor* actor, std::uint32_t persistentId, const Entity& entity,
+        bool expectedRewardClass, bool storageActorCompatible,
+        SDK::UCrBuildingItemStorageComponent* storageComponent,
+        SDK::UCrMassActorComponent* actorMassComponent,
+        bool actorMassEntityMatches, SDK::UCrMassActorComponent* storageMassComponent,
+        bool storageMassEntityMatches,
+        SDK::UFunction* visibilityFunction, SDK::UFunction* materialsFunction,
+        SDK::UFunction* occupancyFunction)
+    {
+        const auto visibilityName = visibilityFunction != nullptr
+            ? visibilityFunction->GetName() : "<unresolved>";
+        const auto materialsName = materialsFunction != nullptr
+            ? materialsFunction->GetName() : "<unresolved>";
+        self->logger->Info(self,
+            "Replay: reward crate actor persistent-id=%u entity=%d/%d actor=%p class=%s expected-reward-class=%s storage-base-compatible=%s",
+            static_cast<unsigned int>(persistentId), entity.Index, entity.SerialNumber, actor,
+            actor->Class->GetName().c_str(), expectedRewardClass ? "yes" : "no",
+            storageActorCompatible ? "yes" : "no");
+        self->logger->Info(self,
+            "Replay: reward crate components Storage=%p/%s/%s actor-MassActorComponent=%p/%s storage-MassActorComponent=%p/%s inventory-type=%u actor-Mass-entity=%d/%d matches=%s storage-Mass-entity=%d/%d matches=%s",
+            storageComponent,
+            storageComponent != nullptr ? storageComponent->GetName().c_str() : "<null>",
+            storageComponent != nullptr && storageComponent->Class != nullptr
+                ? storageComponent->Class->GetName().c_str() : "<null>",
+            actorMassComponent,
+            actorMassComponent != nullptr ? actorMassComponent->GetName().c_str() : "<null>",
+            storageMassComponent,
+            storageMassComponent != nullptr ? storageMassComponent->GetName().c_str() : "<null>",
+            storageComponent != nullptr ? static_cast<unsigned int>(storageComponent->InventoryType) : 0U,
+            actorMassComponent != nullptr ? actorMassComponent->EntityHandle.Index : -1,
+            actorMassComponent != nullptr ? actorMassComponent->EntityHandle.SerialNumber : -1,
+            actorMassEntityMatches ? "yes" : "no",
+            storageMassComponent != nullptr ? storageMassComponent->EntityHandle.Index : -1,
+            storageMassComponent != nullptr ? storageMassComponent->EntityHandle.SerialNumber : -1,
+            storageMassEntityMatches ? "yes" : "no");
+        self->logger->Info(self,
+            "Replay: reward crate refresh lookups visibility=%p/%s materials=%p/%s native-IsStorageEmpty=%p",
+            visibilityFunction, visibilityName.c_str(), materialsFunction,
+            materialsName.c_str(), occupancyFunction);
+        if (occupancyFunction == nullptr)
+        {
+            self->logger->Info(self,
+                "Replay: reward crate native occupancy query unavailable reason=storage actor class/function unresolved");
+        }
+    }
+#endif
+
+    /** Dispatches the two existing Blueprint occupancy refreshes once in their authored order. */
+    static void DispatchRewardVisualRefresh(IPluginSelf* self, SDK::AActor* actor,
+        SDK::UFunction* visibilityFunction, SDK::UFunction* materialsFunction
+#ifdef _DEBUG
+        , SDK::UFunction* occupancyFunction, std::uint32_t persistentId,
+        const char* inventoryName, const Storage& live, std::uint32_t participantCount,
+        std::uint32_t insertedLems, std::uint32_t insertedWarbonds,
+        std::int32_t warbondMaxStack
+#endif
+    )
+    {
+#ifndef _DEBUG
+        (void)self;
+#endif
+        SDK::Params::BP_Foundable_Base_C_UpdateFoundableVisibilityForStorageState visibilityParameters{};
+        visibilityParameters.BeginPlay = false;
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visibility refresh ProcessEvent entering function=%p BeginPlay=false",
+            visibilityFunction);
+#endif
+        actor->ProcessEvent(visibilityFunction, &visibilityParameters);
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visibility refresh ProcessEvent returned function=%p",
+            visibilityFunction);
+        LogNativeOccupancyQuery(self, actor, occupancyFunction, "after-visibility");
+        self->logger->Info(self,
+            "Replay: reward crate material refresh ProcessEvent entering function=%p",
+            materialsFunction);
+#endif
+        actor->ProcessEvent(materialsFunction, nullptr);
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate material refresh ProcessEvent returned function=%p",
+            materialsFunction);
+        LogNativeOccupancyQuery(self, actor, occupancyFunction, "after-materials");
+        LogReplayRewardContainer(self, "after-refresh", persistentId, inventoryName, live,
+            participantCount, insertedLems, insertedWarbonds, warbondMaxStack);
+#endif
+    }
+
+#ifdef _DEBUG
+    /** Logs the exact authoritative inventory contents around the one-shot crate reward merge. */
+    static void LogReplayRewardContainer(IPluginSelf* self, const char* stage,
+        std::uint32_t persistentId, const char* inventoryName, const Storage& storage,
+        std::uint32_t participantCount, std::uint32_t insertedLems,
+        std::uint32_t insertedWarbonds, std::int32_t warbondMaxStack)
+    {
+        if (self == nullptr || self->logger == nullptr)
+        {
+            return;
+        }
+
+        std::uint32_t occupiedStacks = 0;
+        std::uint64_t itemUnits = 0;
+        const std::uint32_t intendedWarbonds = participantCount * 50;
+        const std::int32_t warbondStackSlots = warbondMaxStack > 0
+            ? static_cast<std::int32_t>((intendedWarbonds
+                + static_cast<std::uint32_t>(warbondMaxStack) - 1)
+                / static_cast<std::uint32_t>(warbondMaxStack))
+            : -1;
+        const std::int32_t minimumRewardSlots = warbondStackSlots >= 0
+            ? static_cast<std::int32_t>(participantCount) + warbondStackSlots : -1;
+        for (std::int32_t index = 0; index < storage.Items.Num(); ++index)
+        {
+            const auto& item = storage.Items[index].Item;
+            if (item.ItemDataBase != nullptr && Native::HasItemId(item.ItemId))
+            {
+                ++occupiedStacks;
+                if (item.Count > 0)
+                {
+                    itemUnits += static_cast<std::uint32_t>(item.Count);
+                }
+            }
+        }
+
+        self->logger->Info(self,
+            "Replay: reward crate diagnostic stage=%s persistent-id=%u inventory=%s array-rows=%d occupied-stacks=%u item-units=%llu intended-LEMs=%u actual-LEMs=%u intended-Warbonds=%u actual-Warbonds=%u effective-Warbond-CDO-MaxStack=%d Warbond-stack-slots-required=%d minimum-reward-slots-assuming-one-slot-per-LEM=%d",
+            stage, static_cast<unsigned int>(persistentId), inventoryName, storage.Items.Num(),
+            static_cast<unsigned int>(occupiedStacks),
+            static_cast<unsigned long long>(itemUnits),
+            static_cast<unsigned int>(participantCount), static_cast<unsigned int>(insertedLems),
+            static_cast<unsigned int>(intendedWarbonds),
+            static_cast<unsigned int>(insertedWarbonds), warbondMaxStack,
+            warbondStackSlots, minimumRewardSlots);
+    }
+
+    /** Queries the actor's existing reflected native occupancy function without a new binding. */
+    static bool QueryNativeStorageEmpty(SDK::AActor* actor, SDK::UFunction* function,
+        bool* isEmpty)
+    {
+        if (actor == nullptr || function == nullptr || isEmpty == nullptr)
+        {
+            return false;
+        }
+
+        SDK::Params::CrStorageAsBuilding_IsStorageEmpty parameters{};
+        const auto flags = function->FunctionFlags;
+        function->FunctionFlags |= 0x400;
+        actor->ProcessEvent(function, &parameters);
+        function->FunctionFlags = flags;
+        *isEmpty = parameters.ReturnValue;
+        return true;
+    }
+
+    /** Logs IsStorageEmpty immediately around each existing occupancy refresh dispatch. */
+    static void LogNativeOccupancyQuery(IPluginSelf* self, SDK::AActor* actor,
+        SDK::UFunction* function, const char* stage)
+    {
+        bool isEmpty = false;
+        const bool queried = QueryNativeStorageEmpty(actor, function, &isEmpty);
+        self->logger->Info(self,
+            "Replay: reward crate native occupancy query stage=%s dispatched=%s IsStorageEmpty=%s",
+            stage, queried ? "yes" : "no",
+            queried ? (isEmpty ? "yes" : "no") : "unavailable");
+    }
+#endif
 
     /** Checks whether the saved Mass owner already executed the supplied native spawner GUID. */
     static bool WasExecuted(const ExecutedSet& executed, const std::array<std::uint32_t, 4>& spawnerGuid)
@@ -453,56 +895,87 @@ FoundableRegeneration::CheckResidentRepresentation(SDK::UWorld* world,
         : ResidentRepresentationStatus::Retired;
 }
 
-/** Adds two distinct Tier 3 LEMs to the resident FE1 reward box without clearing prior contents. */
+/** Adds participant-scaled rewards to the shared FE1 inventory and reports complete delivery. */
 bool FoundableRegeneration::AwardReplayCompletionReward(IPluginSelf* self, SDK::UWorld* world,
-    const std::array<std::uint32_t, 4>& spawnerGuid)
+    const std::array<std::uint32_t, 4>& spawnerGuid, const wchar_t* warbondClassPath,
+    std::uint32_t participantCount)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
-        || !NativeApi::BindAssetLookup(*self->hooks->Engine))
+        || warbondClassPath == nullptr)
     {
         return false;
     }
+
+    if (participantCount == 0)
+    {
+        LogFailedReplayRewardDelivery(self, 0, "no confirmed FE1 participants");
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visual refresh skipped reason=no confirmed FE1 participants");
+#endif
+        return false;
+    }
+    if (!NativeApi::BindAssetLookup(*self->hooks->Engine))
+    {
+        LogFailedReplayRewardDelivery(self, participantCount, "asset lookup unavailable");
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visual refresh skipped reason=asset lookup unavailable");
+#endif
+        return false;
+    }
+
+#ifdef _DEBUG
+    self->logger->Info(self,
+        "Replay: reward crate diagnostic placement-guid=%08X-%08X-%08X-%08X participants=%u",
+        static_cast<unsigned int>(spawnerGuid[0]), static_cast<unsigned int>(spawnerGuid[1]),
+        static_cast<unsigned int>(spawnerGuid[2]), static_cast<unsigned int>(spawnerGuid[3]),
+        static_cast<unsigned int>(participantCount));
+#endif
 
     Native::Storage* live = nullptr;
     void* entityManager = nullptr;
     const SDK::UScriptStruct* actorType = nullptr;
     Native::Entity entity{};
-    std::array<SDK::UAuItemDataBase*, 2> items{};
+    std::uint32_t persistentId = 0;
+    bool usesInputContainer = false;
+    std::vector<SDK::UAuItemDataBase*> lemItems;
+    SDK::UAuItemDataBase* warbond = nullptr;
     auto* storageType = NativeApi::Functions().FoundableStorageType();
     if (storageType == nullptr || storageType->Size != sizeof(Native::Storage)
-        || !Native::ResolveReplayRewardStorage(world, spawnerGuid, &live, &entityManager, &actorType, &entity)
-        || !ResolveReplayRewardLems(world, items)
-        || !CanInsertReplayReward(*live, storageType, items))
+        || !Native::ResolveReplayRewardStorage(world, spawnerGuid, &live,
+            &entityManager, &actorType, &entity, &persistentId, &usesInputContainer))
     {
-        self->logger->Warn(self,
-            "Replay: FE1 replay reward was not inserted; preserving existing Control Room box contents");
+        LogFailedReplayRewardDelivery(self, participantCount,
+            "reward crate Mass inventory could not be resolved");
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visual refresh skipped reason=storage layout or authoritative Mass inventory resolution failed");
+#endif
         return false;
     }
 
-    const std::uint32_t inserted = InsertReplayReward(*live, items);
-    if (inserted != items.size())
-    {
-        if (inserted == 0)
-        {
-            self->logger->Warn(self,
-                "Replay: FE1 replay reward live insertion failed; inserted=0/2; no retry this cycle");
-            return false;
-        }
-
-        self->logger->Warn(self,
-            "Replay: FE1 replay reward live insertion was partial; inserted=%u/2; no retry this cycle",
-            static_cast<unsigned int>(inserted));
-        return false;
-    }
-
+#ifdef _DEBUG
     self->logger->Info(self,
-        "Replay: FE1 replay reward inserted two distinct Tier 3 LEMs in Control Room box");
-    return true;
+        "Replay: reward crate diagnostic resolved persistent-id=%u inventory=%s participants=%u",
+        static_cast<unsigned int>(persistentId), usesInputContainer ? "Input" : "Main",
+        static_cast<unsigned int>(participantCount));
+#endif
+
+    ResolveReplayRewardItems(world, warbondClassPath, participantCount, lemItems, &warbond);
+
+    std::uint32_t insertedLems = 0;
+    std::uint32_t insertedWarbonds = 0;
+    InsertAndRefreshReplayReward(self, *live, entityManager, actorType, entity,
+        persistentId, usesInputContainer, lemItems, warbond, participantCount,
+        &insertedLems, &insertedWarbonds);
+    return LogReplayRewardDelivery(self, participantCount, insertedLems, insertedWarbonds);
 }
 
-/** Selects distinct Tier 3 candidates from the shared catalog and registers their native CDOs. */
+/** Selects one Tier 3 candidate per participant, allowing repeated definitions across selections. */
 bool FoundableRegeneration::ResolveReplayRewardLems(
-    SDK::UWorld* world, std::array<SDK::UAuItemDataBase*, 2>& items)
+    SDK::UWorld* world, std::uint32_t participantCount,
+    std::vector<SDK::UAuItemDataBase*>& items)
 {
     auto* database = NativeApi::Functions().FoundableGetItems(world);
     auto* classClass = static_cast<SDK::UClass*>(NativeApi::AssetLookup().FindObjectByName(
@@ -521,85 +994,227 @@ bool FoundableRegeneration::ResolveReplayRewardLems(
         return false;
     }
 
-    constexpr std::array<AuthoredLemRow, 2> rows{{
-        {0, ReplayLemTier::Tier3}, {1, ReplayLemTier::Tier3}}};
-    std::array<bool, 2> selected{};
+    items.clear();
+    items.reserve(participantCount);
     std::mt19937 random(std::random_device{}());
-    LemSelection::SelectTier(ReplayLemTier::Tier3, rows, random,
-        [&](const AuthoredLemRow& row, const ReplayLemDefinition& definition)
-        {
-            auto* itemClass = Native::LoadItemClass(definition.ItemClassPath, classClass);
-            auto* item = LemSelection::GetGemDefault(itemClass, itemBase, gemBase, definition.Category);
-            if (item == nullptr)
+    constexpr std::array<AuthoredLemRow, 1> row{{{0, ReplayLemTier::Tier3}}};
+    for (std::uint32_t participant = 0; participant < participantCount; ++participant)
+    {
+        SDK::UAuItemDataBase* selectedItem = nullptr;
+        LemSelection::SelectTier(ReplayLemTier::Tier3, row, random,
+            [&](const AuthoredLemRow&, const ReplayLemDefinition& definition)
             {
-                return false;
-            }
-            items[row.ItemClassIndex] = item;
-            NativeApi::Functions().FoundableRegister(database, item);
-            selected[row.ItemClassIndex] = true;
-            return true;
-        },
-        [&](const AuthoredLemRow& row, bool found)
+                auto* itemClass = Native::LoadItemClass(definition.ItemClassPath, classClass);
+                selectedItem = LemSelection::GetGemDefault(
+                    itemClass, itemBase, gemBase, definition.Category);
+                if (selectedItem == nullptr)
+                {
+                    return false;
+                }
+                NativeApi::Functions().FoundableRegister(database, selectedItem);
+                return true;
+            },
+            [](const AuthoredLemRow&, bool)
+            {
+            });
+        if (selectedItem != nullptr)
         {
-            selected[row.ItemClassIndex] = found;
-        });
-    return selected[0] && selected[1] && items[0] != items[1];
-}
-
-/** Verifies both reward stacks fit by using the native merge on a disposable container copy. */
-bool FoundableRegeneration::CanInsertReplayReward(const SDK::FCrItemsStorageContainer& live,
-    SDK::UScriptStruct* storageType, const std::array<SDK::UAuItemDataBase*, 2>& items)
-{
-    alignas(Native::Storage) std::byte storageBytes[sizeof(Native::Storage)];
-    auto* staged = reinterpret_cast<Native::Storage*>(storageBytes);
-    NativeApi::Functions().FoundableInitialize(storageType, staged, 1);
-    NativeApi::Functions().FoundableCopy(storageType, staged, &live, 1);
-    Native::CopySlotReplicationState(*staged, live);
-    staged->Owner.ObjectIndex = -1;
-    staged->Owner.ObjectSerialNumber = 0;
-    bool fits = true;
-    for (SDK::UAuItemDataBase* item : items)
-    {
-        SDK::FAuSimpleItem stack{};
-        stack.ReplicationID = -1;
-        stack.ReplicationKey = -1;
-        stack.MostRecentArrayReplicationKey = -1;
-        stack.ItemId = NativeApi::Functions().FoundableGenerate();
-        stack.ItemDataBase = item;
-        stack.Count = 1;
-        if (item == nullptr || item->MaxStack < 1 || !Native::HasItemId(stack.ItemId)
-            || NativeApi::Functions().FoundableMerge(staged, stack, false) != 0)
-        {
-            fits = false;
-            break;
+            items.push_back(selectedItem);
         }
     }
-    NativeApi::Functions().FoundableDestroy(storageType, staged, 1);
-    return fits;
+    return items.size() == participantCount;
 }
 
-/** Inserts both selected LEMs through the resident native merge path and checks uninserted counts. */
-std::uint32_t FoundableRegeneration::InsertReplayReward(SDK::FCrItemsStorageContainer& live,
-    const std::array<SDK::UAuItemDataBase*, 2>& items)
+/** Resolves the Warbond CDO independently so unavailable LEM candidates do not block Warbonds. */
+void FoundableRegeneration::ResolveReplayRewardItems(SDK::UWorld* world,
+    const wchar_t* warbondClassPath, std::uint32_t participantCount,
+    std::vector<SDK::UAuItemDataBase*>& lemItems, SDK::UAuItemDataBase** warbond)
 {
-    std::uint32_t inserted = 0;
-    for (SDK::UAuItemDataBase* item : items)
+    if (warbond == nullptr)
     {
-        SDK::FAuSimpleItem stack{};
-        stack.ReplicationID = -1;
-        stack.ReplicationKey = -1;
-        stack.MostRecentArrayReplicationKey = -1;
-        stack.ItemId = NativeApi::Functions().FoundableGenerate();
-        stack.ItemDataBase = item;
-        stack.Count = 1;
-        if (item == nullptr || item->MaxStack < 1 || !Native::HasItemId(stack.ItemId)
-            || NativeApi::Functions().FoundableMerge(&live, stack, false) != 0)
-        {
-            return inserted;
-        }
-        ++inserted;
+        return;
     }
-    return inserted;
+
+    *warbond = nullptr;
+    ResolveReplayRewardLems(world, participantCount, lemItems);
+    auto* classClass = static_cast<SDK::UClass*>(NativeApi::AssetLookup().FindObjectByName(
+        nullptr, nullptr, L"/Script/CoreUObject.Class", false));
+    auto* itemBase = classClass != nullptr ? static_cast<SDK::UClass*>(
+        NativeApi::AssetLookup().FindObjectByName(classClass, nullptr,
+            L"/Script/AuItems.AuItemDataBase", false)) : nullptr;
+    auto* warbondClass = classClass != nullptr
+        ? Native::LoadItemClass(warbondClassPath, classClass) : nullptr;
+    if (itemBase != nullptr)
+    {
+        *warbond = Native::GetItemDefault(warbondClass, itemBase);
+    }
+    if (*warbond != nullptr && (*warbond)->StackingType != SDK::ENxItemStackType::StackByType)
+    {
+        *warbond = nullptr;
+    }
+    if (*warbond != nullptr)
+    {
+        auto* database = NativeApi::Functions().FoundableGetItems(world);
+        if (database != nullptr)
+        {
+            NativeApi::Functions().FoundableRegister(database, *warbond);
+        }
+        else
+        {
+            *warbond = nullptr;
+        }
+    }
+}
+
+/** Inserts each reward independently so native capacity shortages retain all successful items. */
+void FoundableRegeneration::InsertReplayReward(SDK::FCrItemsStorageContainer& live,
+    const std::vector<SDK::UAuItemDataBase*>& lemItems, SDK::UAuItemDataBase* warbond,
+    std::uint32_t warbondQuantity, std::uint32_t* insertedLems,
+    std::uint32_t* insertedWarbonds)
+{
+    if (insertedLems == nullptr || insertedWarbonds == nullptr)
+    {
+        return;
+    }
+
+    *insertedLems = 0;
+    *insertedWarbonds = 0;
+    for (SDK::UAuItemDataBase* item : lemItems)
+    {
+        if (item != nullptr && item->MaxStack > 0
+            && InsertReplayRewardStack(live, item, 1) == 0)
+        {
+            ++*insertedLems;
+        }
+    }
+
+    if (warbond == nullptr || warbond->MaxStack <= 0)
+    {
+        return;
+    }
+
+    while (warbondQuantity > 0)
+    {
+        const std::uint32_t stackQuantity = (std::min)(warbondQuantity,
+            static_cast<std::uint32_t>(warbond->MaxStack));
+        const std::uint32_t uninserted = InsertReplayRewardStack(live, warbond, stackQuantity);
+        *insertedWarbonds += stackQuantity - uninserted;
+        warbondQuantity -= stackQuantity;
+    }
+}
+
+/** Commits all reward stacks, then refreshes the same Mass entity's current actor once. */
+void FoundableRegeneration::InsertAndRefreshReplayReward(
+    IPluginSelf* self, SDK::FCrItemsStorageContainer& live, void* entityManager,
+    const SDK::UScriptStruct* actorType, const SDK::FMassEntityHandle& entity,
+    std::uint32_t persistentId, bool usesInputContainer,
+    const std::vector<SDK::UAuItemDataBase*>& lemItems, SDK::UAuItemDataBase* warbond,
+    std::uint32_t participantCount, std::uint32_t* insertedLems,
+    std::uint32_t* insertedWarbonds)
+{
+#ifdef _DEBUG
+    const std::int32_t warbondMaxStack = warbond != nullptr ? warbond->MaxStack : 0;
+    const char* inventoryName = usesInputContainer ? "Input" : "Main";
+    Native::LogReplayRewardContainer(self, "before-insertion", persistentId,
+        inventoryName, live,
+        participantCount, 0, 0, warbondMaxStack);
+#endif
+    InsertReplayReward(live, lemItems, warbond, participantCount * 50,
+        insertedLems, insertedWarbonds);
+#ifdef _DEBUG
+    Native::LogReplayRewardContainer(self, "after-insertion", persistentId,
+        inventoryName, live,
+        participantCount, *insertedLems, *insertedWarbonds, warbondMaxStack);
+#endif
+    if (*insertedLems == 0 && *insertedWarbonds == 0)
+    {
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visual refresh skipped reason=no positive item insertion persistent-id=%u",
+            static_cast<unsigned int>(persistentId));
+#endif
+        return;
+    }
+
+    const char* ownerResolutionStatus = nullptr;
+    const char* fragmentResolutionStatus = nullptr;
+    SDK::AActor* actorRepresentation = Native::ResolveResidentActor(
+        entityManager, entity, actorType, live, usesInputContainer,
+        &ownerResolutionStatus, &fragmentResolutionStatus);
+#ifdef _DEBUG
+    self->logger->Info(self,
+        "Replay: reward crate resident actor resolution persistent-id=%u storage-owner=%s mass-actor-fragment=%s actor=%p",
+        static_cast<unsigned int>(persistentId), ownerResolutionStatus,
+        fragmentResolutionStatus, actorRepresentation);
+#endif
+    if (actorRepresentation == nullptr)
+    {
+#ifdef _DEBUG
+        self->logger->Info(self,
+            "Replay: reward crate visual refresh skipped storage-owner=%s mass-actor-fragment=%s persistent-id=%u",
+            ownerResolutionStatus, fragmentResolutionStatus,
+            static_cast<unsigned int>(persistentId));
+#endif
+        return;
+    }
+
+    if (!Native::RefreshRewardVisualState(self, actorRepresentation, persistentId,
+        usesInputContainer ? "Input" : "Main", live, participantCount,
+        *insertedLems, *insertedWarbonds,
+        warbond != nullptr ? warbond->MaxStack : 0, entity))
+    {
+        self->logger->Warn(self,
+            "Replay: reward crate occupancy visual refresh was unavailable; inventory delivery is unchanged");
+    }
+}
+
+/** Uses the native merge return value to count a single intended stack accurately. */
+std::uint32_t FoundableRegeneration::InsertReplayRewardStack(
+    SDK::FCrItemsStorageContainer& live, SDK::UAuItemDataBase* item,
+    std::uint32_t quantity)
+{
+    SDK::FAuSimpleItem stack{};
+    stack.ReplicationID = -1;
+    stack.ReplicationKey = -1;
+    stack.MostRecentArrayReplicationKey = -1;
+    stack.ItemId = NativeApi::Functions().FoundableGenerate();
+    stack.ItemDataBase = item;
+    stack.Count = static_cast<std::int32_t>(quantity);
+    if (item == nullptr || item->MaxStack < static_cast<std::int32_t>(quantity)
+        || !Native::HasItemId(stack.ItemId))
+    {
+        return quantity;
+    }
+
+    return static_cast<std::uint32_t>(NativeApi::Functions().FoundableMerge(&live, stack, false));
+}
+
+/** Logs complete, partial, or failed delivery without affecting accepted FE1 completion. */
+bool FoundableRegeneration::LogReplayRewardDelivery(IPluginSelf* self,
+    std::uint32_t participantCount, std::uint32_t insertedLems,
+    std::uint32_t insertedWarbonds)
+{
+    const std::uint32_t intendedWarbonds = participantCount * 50;
+    const bool complete = insertedLems == participantCount
+        && insertedWarbonds == intendedWarbonds;
+    const char* outcome = complete ? "complete"
+        : (insertedLems > 0 || insertedWarbonds > 0 ? "partial" : "failed");
+    self->logger->Info(self,
+        "Replay: FE1 participant reward delivery=%s participants=%u intended-LEMs=%u inserted-LEMs=%u intended-Warbonds=%u inserted-Warbonds=%u",
+        outcome, static_cast<unsigned int>(participantCount),
+        static_cast<unsigned int>(participantCount), static_cast<unsigned int>(insertedLems),
+        static_cast<unsigned int>(intendedWarbonds), static_cast<unsigned int>(insertedWarbonds));
+    return complete;
+}
+
+/** Logs a failed preflight without mutating the existing reward inventory. */
+void FoundableRegeneration::LogFailedReplayRewardDelivery(IPluginSelf* self,
+    std::uint32_t participantCount, const char* reason)
+{
+    self->logger->Warn(self,
+        "Replay: FE1 participant reward delivery=failed participants=%u intended-LEMs=%u intended-Warbonds=%u inserted-LEMs=0 inserted-Warbonds=0 reason=%s",
+        static_cast<unsigned int>(participantCount), static_cast<unsigned int>(participantCount),
+        static_cast<unsigned int>(participantCount * 50), reason);
 }
 
 /** Copies the exact identity captured at the resident-storage preflight rejection. */

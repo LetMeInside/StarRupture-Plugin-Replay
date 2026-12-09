@@ -48,7 +48,7 @@
 
 ## Subsequent FE1 playthroughs
 
-- Award two randomly selected, distinct Tier 3 LEMs per successful subsequent finale completion in the shared Control Room reward crate, subject to available inventory capacity.
+- Award one randomized Greater (Tier 3) LEM and 50 Warbonds per eligible participant for a successful subsequent finale completion. Rewards go to the shared Control Room crate for players to divide, subject to its available inventory capacity.
 - Shorten the subsequent-playthrough completion sequence while preserving the native popup and close behavior.
 - Continue facility regeneration after subsequent completions, including natural finale handoff and supported incomplete replay save restoration.
 - Reduce idle gameplay work and correct the reported periodic frame stutters.

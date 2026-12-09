@@ -24,6 +24,7 @@ class UCrMassPersistentIDSubsystem;
 class UScriptStruct;
 struct FAuSimpleItem;
 struct FCrMassPersistentEntityID;
+struct FMassEntityHandle;
 struct FCrItemsStorageContainer;
 struct FGuid;
 }
@@ -62,9 +63,10 @@ public:
         const std::array<std::uint32_t, 4>& spawnerGuid, std::uint32_t persistentId,
         bool usesInputContainer);
 
-    /** Awards two distinct Tier 3 LEMs through the resident Control Room box's native storage. */
+    /** Awards participant-scaled Tier 3 LEMs and Warbonds through the shared reward Mass inventory. */
     static bool AwardReplayCompletionReward(IPluginSelf* self, SDK::UWorld* world,
-        const std::array<std::uint32_t, 4>& spawnerGuid);
+        const std::array<std::uint32_t, 4>& spawnerGuid, const wchar_t* warbondClassPath,
+        std::uint32_t participantCount);
 
     /** Returns the exact target identity when preparation stopped on a resident representation. */
     bool GetResidentDeferral(std::array<std::uint32_t, 4>* spawnerGuid,
@@ -137,17 +139,42 @@ private:
     /** Reports a failed preparation step without touching live inventories. */
     bool Fail(const char* reason);
 
-    /** Loads, validates and registers two distinct Tier 3 LEM definitions for the reward. */
+    /** Loads and registers one independently randomized Tier 3 LEM for each participant. */
     static bool ResolveReplayRewardLems(SDK::UWorld* world,
-        std::array<SDK::UAuItemDataBase*, 2>& items);
+        std::uint32_t participantCount, std::vector<SDK::UAuItemDataBase*>& items);
 
-    /** Preflights both reward stacks on a native inventory copy before mutating the live box. */
-    static bool CanInsertReplayReward(const SDK::FCrItemsStorageContainer& live,
-        SDK::UScriptStruct* storageType, const std::array<SDK::UAuItemDataBase*, 2>& items);
+    /** Resolves as many native Tier 3 LEMs and the authored Warbond definition as are available. */
+    static void ResolveReplayRewardItems(SDK::UWorld* world, const wchar_t* warbondClassPath,
+        std::uint32_t participantCount, std::vector<SDK::UAuItemDataBase*>& lemItems,
+        SDK::UAuItemDataBase** warbond);
 
-    /** Inserts both selected LEMs into the live resident container and confirms both native merges. */
-    static std::uint32_t InsertReplayReward(SDK::FCrItemsStorageContainer& live,
-        const std::array<SDK::UAuItemDataBase*, 2>& items);
+    /** Inserts the selected LEMs and split Warbond stacks using native capacity and merge rules. */
+    static void InsertReplayReward(SDK::FCrItemsStorageContainer& live,
+        const std::vector<SDK::UAuItemDataBase*>& lemItems, SDK::UAuItemDataBase* warbond,
+        std::uint32_t warbondQuantity, std::uint32_t* insertedLems,
+        std::uint32_t* insertedWarbonds);
+
+    /** Inserts the complete reward batch and refreshes the current resident representation once. */
+    static void InsertAndRefreshReplayReward(IPluginSelf* self,
+        SDK::FCrItemsStorageContainer& live,
+        void* entityManager, const SDK::UScriptStruct* actorType,
+        const SDK::FMassEntityHandle& entity, std::uint32_t persistentId,
+        bool usesInputContainer,
+        const std::vector<SDK::UAuItemDataBase*>& lemItems, SDK::UAuItemDataBase* warbond,
+        std::uint32_t participantCount, std::uint32_t* insertedLems,
+        std::uint32_t* insertedWarbonds);
+
+    /** Generates one native ID and returns the uninserted amount from the native merge. */
+    static std::uint32_t InsertReplayRewardStack(SDK::FCrItemsStorageContainer& live,
+        SDK::UAuItemDataBase* item, std::uint32_t quantity);
+
+    /** Logs per-kind intended and inserted quantities and returns whether delivery was complete. */
+    static bool LogReplayRewardDelivery(IPluginSelf* self, std::uint32_t participantCount,
+        std::uint32_t insertedLems, std::uint32_t insertedWarbonds);
+
+    /** Reports a pre-insertion failure with all intended quantities and the blocking reason. */
+    static void LogFailedReplayRewardDelivery(IPluginSelf* self,
+        std::uint32_t participantCount, const char* reason);
 
     IPluginSelf* _self;
     FoundableLootDefinition _definition;

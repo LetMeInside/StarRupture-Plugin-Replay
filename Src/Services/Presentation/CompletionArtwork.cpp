@@ -302,11 +302,13 @@ void CompletionArtwork::ReleaseTexture(IPluginSelf* self)
         return;
     }
     const auto releaseObject = Replay::NativeApi::Functions().ReleaseObject;
+    bool releaseCallReturned = false;
     if (releaseObject != nullptr)
     {
         __try
         {
             releaseObject(static_cast<SDK::UObject*>(_texture));
+            releaseCallReturned = true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -317,6 +319,14 @@ void CompletionArtwork::ReleaseTexture(IPluginSelf* self)
             }
         }
     }
+#ifdef _DEBUG
+    if (self != nullptr && self->logger != nullptr)
+    {
+        self->logger->Info(self,
+            "Replay: artwork reference retirement returned=%s; popup or engine references may remain",
+            releaseCallReturned ? "yes" : "no");
+    }
+#endif
     _texture = nullptr;
 }
 }

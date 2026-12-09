@@ -181,19 +181,47 @@ extern "C"
     __declspec(dllexport)
     void PluginShutdown()
     {
+#ifdef _DEBUG
+        LOG_INFO("Replay: PluginShutdown entered enabled=%s",
+            ReplayConfig::IsEnabled() ? "yes" : "no");
+#endif
         if (ReplayConfig::IsEnabled())
         {
 #ifdef MODLOADER_CLIENT_BUILD
             Replay::FE1VacancyOccupancyProvider::Shutdown();
+#ifdef _DEBUG
+            LOG_INFO("Replay: PluginShutdown vacancy occupancy unregister returned");
+#endif
             Replay::GameplayCompletionService::Shutdown();
+#ifdef _DEBUG
+            LOG_INFO("Replay: PluginShutdown gameplay completion shutdown returned");
+#endif
 #endif
             Replay::CompletionPresentation::Shutdown();
+#ifdef _DEBUG
+            LOG_INFO("Replay: PluginShutdown completion presentation shutdown returned");
+#endif
             Replay::FacilityEventBridge::Instance().Shutdown();
+#ifdef _DEBUG
+            LOG_INFO("Replay: PluginShutdown facility event unregistration returned");
+#endif
             Replay::FacilityLifecycle::ShutdownRuntime();
+#ifdef _DEBUG
+            LOG_INFO("Replay: PluginShutdown facility lifecycle shutdown returned");
+#endif
             Replay::GameplayAuthorityService::Shutdown();
+#ifdef _DEBUG
+            LOG_INFO("Replay: PluginShutdown gameplay authority shutdown returned");
+#endif
         }
         Replay::NativeApi::Shutdown();
+#ifdef _DEBUG
+        LOG_INFO("Replay: PluginShutdown native bindings cleared");
+#endif
         s_resolvedAddresses = {};
+#ifdef _DEBUG
+        LOG_INFO("Replay: PluginShutdown cleanup sequence completed");
+#endif
         LOG_INFO("Replay: shutting down");
         g_self = nullptr;
     }

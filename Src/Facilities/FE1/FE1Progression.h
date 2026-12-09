@@ -53,7 +53,7 @@ public:
     /** Submits one expired cooldown to current occupancy, cell and native transaction admission. */
     static void OnRegenerationCooldownAdmission(const RegenerationCooldownTicket& ticket);
 
-    /** Accepts the shared native completion notification for the exact FE1 station only. */
+    /** Accepts the shared native completion and reports whether its replay reward was fully delivered. */
     static bool ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station,
         CompletionMessageClassification classification, bool* replayRewardGranted);
 
