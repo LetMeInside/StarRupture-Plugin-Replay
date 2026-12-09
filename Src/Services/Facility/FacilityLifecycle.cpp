@@ -82,6 +82,10 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
     state.ResetBatchAttempted = false;
     state.ResetBatchApplied = false;
     state.ResetBatchMutationStarted = false;
+    state.FoundableRepresentationRetryPending = false;
+    state.FoundableRepresentationUsesInputContainer = false;
+    state.FoundableRepresentationPersistentId = 0;
+    state.FoundableRepresentationSpawnerGuid = {};
     state.ResetBatchWorld = nullptr;
     state.ResetSpawnerGuids.clear();
     state.FinaleReplayAttempted = false;
@@ -112,7 +116,7 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
     state.FinaleContinuationIdentity = 0;
     state.PendingRearmWorld = currentWorld;
     state.SaveLoadRearmPending = state.PendingRearmWorld != nullptr;
-    state.SaveLoadAdmissionWaitingForCells = false;
+    state.SaveLoadAdmissionDeferred = false;
     state.ResetCellResidencyKnown = false;
     return state.SaveLoadRearmPending ? SaveLoadAdmission::Pending : SaveLoadAdmission::WorldUnavailable;
 }
@@ -120,7 +124,7 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
 void FacilityLifecycle::ConsumeSaveLoad(FacilityRuntimeState& state)
 {
     state.SaveLoadRearmPending = false;
-    state.SaveLoadAdmissionWaitingForCells = false;
+    state.SaveLoadAdmissionDeferred = false;
     state.PendingRearmWorld = nullptr;
     state.QueuedContinuationIdentity = 0;
 }
@@ -131,10 +135,14 @@ void FacilityLifecycle::Cancel(FacilityRuntimeState& state, SDK::UWorld* world)
     if (world == nullptr || world == state.PendingRearmWorld)
     {
         state.SaveLoadRearmPending = false;
-        state.SaveLoadAdmissionWaitingForCells = false;
+        state.SaveLoadAdmissionDeferred = false;
         state.PendingRearmWorld = nullptr;
         state.RuntimeEvaluationQueued = false;
         state.QueuedContinuationIdentity = 0;
+        state.FoundableRepresentationRetryPending = false;
+        state.FoundableRepresentationUsesInputContainer = false;
+        state.FoundableRepresentationPersistentId = 0;
+        state.FoundableRepresentationSpawnerGuid = {};
     }
 
     if (world == nullptr || world == state.EligibleWorld || world == state.ResetBatchWorld)
@@ -144,6 +152,10 @@ void FacilityLifecycle::Cancel(FacilityRuntimeState& state, SDK::UWorld* world)
         state.ResetBatchAttempted = false;
         state.ResetBatchApplied = false;
         state.ResetBatchMutationStarted = false;
+        state.FoundableRepresentationRetryPending = false;
+        state.FoundableRepresentationUsesInputContainer = false;
+        state.FoundableRepresentationPersistentId = 0;
+        state.FoundableRepresentationSpawnerGuid = {};
         state.ResetBatchWorld = nullptr;
         state.ResetSpawnerGuids.clear();
     }

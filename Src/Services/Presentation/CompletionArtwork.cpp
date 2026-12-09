@@ -93,7 +93,8 @@ SDK::UTexture2D* CompletionArtwork::GetTexture(IPluginSelf* self)
     _texture = texture;
     self->logger->Info(self,
         "Replay: %s completion artwork texture ready; source=%dx%d canvas=%dx%d format=PF_B8G8R8A8",
-        _definition.SourceWidth, _definition.SourceHeight, _definition.CanvasWidth, _definition.CanvasHeight);
+        _definition.FacilityName, _definition.SourceWidth, _definition.SourceHeight,
+        _definition.CanvasWidth, _definition.CanvasHeight);
     return _texture;
 }
 

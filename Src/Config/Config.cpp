@@ -34,6 +34,13 @@ namespace
             "false",
             "Skip facility-local door regeneration and replay-only RedKeycard restrictions"
         },
+        {
+            "Debug",
+            ReplayConfig::ShortRegenerationCooldownKey,
+            ConfigValueType::Boolean,
+            "false",
+            "Use a 60-second gameplay cooldown between facility regenerations"
+        },
 #endif
     };
 

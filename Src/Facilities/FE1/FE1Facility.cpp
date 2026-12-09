@@ -12,7 +12,9 @@
 #include "FE1Progression.h"
 #include "plugin_helpers.h"
 #include "Services/Facility/FacilityInspection.h"
+#include "Services/Facility/FacilityLifecycle.h"
 #include "Services/Facility/FacilityRuntimeState.h"
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -24,12 +26,21 @@
 #include "Chimera_structs.hpp"
 #include "CoreUObject_classes.hpp"
 #include "Engine_classes.hpp"
+#ifdef MODLOADER_CLIENT_BUILD
+#include "Engine_parameters.hpp"
+#endif
 #include "GameplayAbilities_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
 namespace Replay
 {
+#ifdef MODLOADER_CLIENT_BUILD
+std::array<std::int32_t, 4> FE1Facility::_resetCellNameIndices{};
+bool FE1Facility::_resetCellNameIdentityResolutionAttempted = false;
+bool FE1Facility::_resetCellNameIdentitiesResolved = false;
+#endif
+
 const FacilityDefinition& FE1Facility::Definition()
 {
     static const FacilityDefinition definition{
@@ -115,11 +126,15 @@ bool FE1Facility::IsReadyPlayerPawn(const SDK::AActor* pawn)
         return false;
     }
 
+    static const SDK::UStruct* playerPawnBaseClass = nullptr;
     const SDK::UStruct* currentClass = pawn->Class;
     for (std::int32_t depth = 0; currentClass != nullptr && depth < 64; ++depth)
     {
-        if (currentClass->GetName() == "CrCharacterPlayerBase")
+        if (currentClass == playerPawnBaseClass
+            || (playerPawnBaseClass == nullptr
+                && currentClass->GetName() == "CrCharacterPlayerBase"))
         {
+            playerPawnBaseClass = currentClass;
             return true;
         }
 
@@ -137,8 +152,12 @@ void FE1Facility::ObserveActor(IPluginSelf* self, SDK::AActor* actor)
 {
     FE1Progression::ObserveFacilitySpawnerBeginPlay(actor);
     FE1Finale::ObserveFacilityTimelineBeginPlay(actor);
+#ifdef _DEBUG
     FE1Diagnostics diagnostics(self);
     diagnostics.ObserveActor(actor);
+#else
+    (void)self;
+#endif
 }
 
 void FE1Facility::OnSaveLoaded()
@@ -165,9 +184,109 @@ bool FE1Facility::ContainsActor(const SDK::AActor* actor)
 }
 
 /** Includes authored ordinary and finale cells affected by the existing reset plan. */
-bool FE1Facility::IsResetRelevantCell(const char* cellName)
+bool FE1Facility::IsResetRelevantCell(const SDK::FName& cellName)
 {
-    return FE1FinaleSpawnerCatalog::IsRelevantCell(cellName)
-        || (cellName != nullptr && FE1SpawnerCatalog::IsRelevantCookedCell(cellName));
+#ifdef MODLOADER_CLIENT_BUILD
+    if (ResolveResetCellNameIdentities())
+    {
+        return cellName.Number == 0
+            && std::find(_resetCellNameIndices.begin(), _resetCellNameIndices.end(),
+                cellName.ComparisonIndex) != _resetCellNameIndices.end();
+    }
+
+    const std::string packageName = cellName.ToString();
+    return FE1FinaleSpawnerCatalog::IsRelevantCell(packageName.c_str())
+        || FE1SpawnerCatalog::IsRelevantCookedCell(packageName);
+#else
+    (void)cellName;
+    return false;
+#endif
 }
+
+#ifdef MODLOADER_CLIENT_BUILD
+/** Converts the four exact FE1 cell names through resident Kismet reflection once. */
+bool FE1Facility::ResolveResetCellNameIdentities()
+{
+    if (_resetCellNameIdentitiesResolved)
+    {
+        return true;
+    }
+
+    if (_resetCellNameIdentityResolutionAttempted)
+    {
+        return false;
+    }
+
+    _resetCellNameIdentityResolutionAttempted = true;
+
+    IPluginSelf* self = FacilityLifecycle::RuntimeSelf();
+    if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
+        || !NativeApi::BindAssetLookup(*self->hooks->Engine))
+    {
+        return false;
+    }
+
+    const auto& lookup = NativeApi::AssetLookup();
+    SDK::UPackage* enginePackage = lookup.FindPackageByName(nullptr, L"/Script/Engine");
+    if (enginePackage == nullptr)
+    {
+        return false;
+    }
+
+    auto* stringLibraryClass = static_cast<SDK::UClass*>(
+        lookup.FindObjectByName(nullptr, enginePackage, L"KismetStringLibrary", false));
+    if (stringLibraryClass == nullptr || stringLibraryClass->ClassDefaultObject == nullptr)
+    {
+        return false;
+    }
+
+    SDK::UFunction* stringToNameFunction = stringLibraryClass->GetFunction(
+        "KismetStringLibrary", "Conv_StringToName");
+    std::array<std::int32_t, 4> candidateIndices{};
+    if (stringToNameFunction == nullptr
+        || !ConvertResetCellNames(stringLibraryClass->ClassDefaultObject,
+            stringToNameFunction, &candidateIndices))
+    {
+        return false;
+    }
+
+    _resetCellNameIndices = candidateIndices;
+    _resetCellNameIdentitiesResolved = true;
+    return true;
+}
+
+/** Converts each fixed FE1 package name to its scalar FName comparison index. */
+bool FE1Facility::ConvertResetCellNames(SDK::UObject* stringLibraryDefaultObject,
+    SDK::UFunction* stringToNameFunction, std::array<std::int32_t, 4>* comparisonIndices)
+{
+    if (stringLibraryDefaultObject == nullptr || stringToNameFunction == nullptr
+        || comparisonIndices == nullptr)
+    {
+        return false;
+    }
+
+    const wchar_t* cellNames[] = {
+        L"03JM1CC1FKTV1XF8LLAK33GZ6",
+        L"AYOFNATHQWXWUMWFVMYXDQWOB",
+        L"3805HNIVPJ4QZD0DISUJO4TOI",
+        L"LI_FE_1_LD2"};
+    for (std::size_t index = 0; index < comparisonIndices->size(); ++index)
+    {
+        SDK::Params::KismetStringLibrary_Conv_StringToName parameters{};
+        parameters.InString = SDK::FString(cellNames[index]);
+        const auto originalFlags = stringToNameFunction->FunctionFlags;
+        stringToNameFunction->FunctionFlags |= 0x400;
+        stringLibraryDefaultObject->ProcessEvent(stringToNameFunction, &parameters);
+        stringToNameFunction->FunctionFlags = originalFlags;
+        if (parameters.ReturnValue.IsNone() || parameters.ReturnValue.Number != 0)
+        {
+            return false;
+        }
+
+        (*comparisonIndices)[index] = parameters.ReturnValue.ComparisonIndex;
+    }
+
+    return true;
+}
+#endif
 }

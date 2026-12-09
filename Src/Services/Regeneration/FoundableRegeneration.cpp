@@ -95,11 +95,154 @@ struct FoundableRegeneration::Native
     }
 
     /** Checks whether a serializer belongs to an actor representation that may still be in use. */
-    static bool HasResidentRepresentation(const void* manager, Entity entity, const SDK::UScriptStruct* actorType,
-        const Storage& storage)
+    static bool HasResidentRepresentation(const void* manager, Entity entity,
+        const SDK::UScriptStruct* actorType, const Storage& storage,
+        bool* storageOwnerValid, bool* actorRepresentationValid)
     {
         const auto* actor = static_cast<const SDK::FMassActorFragment*>(NativeApi::Functions().FoundableFragment(manager, entity, actorType));
-        return NativeApi::Functions().FoundableWeakValid(&storage.Owner) || (actor && NativeApi::Functions().FoundableWeakValid(&actor->Actor));
+        const bool ownerValid = NativeApi::Functions().FoundableWeakValid(&storage.Owner);
+        const bool actorValid = actor != nullptr
+            && NativeApi::Functions().FoundableWeakValid(&actor->Actor);
+        if (storageOwnerValid != nullptr)
+        {
+            *storageOwnerValid = ownerValid;
+        }
+        if (actorRepresentationValid != nullptr)
+        {
+            *actorRepresentationValid = actorValid;
+        }
+
+        return ownerValid || actorValid;
+    }
+
+    /** Resolves the exact blocked inventory and its native weak-reference check inputs. */
+    static bool ResolveResidentStorage(SDK::UWorld* world,
+        const std::array<std::uint32_t, 4>& spawnerGuid, std::uint32_t persistentId,
+        bool usesInputContainer, void** entityManager,
+        const SDK::UScriptStruct** actorType, const Storage** storage, Entity* targetEntity)
+    {
+        if (world == nullptr || persistentId == 0
+            || entityManager == nullptr || actorType == nullptr || storage == nullptr
+            || targetEntity == nullptr
+            || NativeApi::AssetLookup().FindObjectByName == nullptr)
+        {
+            return false;
+        }
+
+        auto* ids = NativeApi::Functions().FoundableGetIds(world);
+        auto* subsystem = NativeApi::Functions().GetMassEntitySubsystem(world);
+        static SDK::UScriptStruct* foundableType = nullptr;
+        static SDK::UScriptStruct* inventoryType = nullptr;
+        static SDK::UScriptStruct* resolvedActorType = nullptr;
+        if (foundableType == nullptr)
+        {
+            foundableType = NativeApi::Functions().FoundableFragmentType();
+        }
+        if (inventoryType == nullptr)
+        {
+            inventoryType = NativeApi::Functions().FoundableInventoryType();
+        }
+        if (resolvedActorType == nullptr)
+        {
+            resolvedActorType = static_cast<SDK::UScriptStruct*>(
+                NativeApi::AssetLookup().FindObjectByName(nullptr, nullptr,
+                    L"/Script/MassActors.MassActorFragment", false));
+        }
+        if (ids == nullptr || subsystem == nullptr || foundableType == nullptr
+            || inventoryType == nullptr || resolvedActorType == nullptr)
+        {
+            return false;
+        }
+
+        const auto* managerField = reinterpret_cast<const void*>(
+            reinterpret_cast<const std::uint8_t*>(subsystem)
+            + NativeApi::Functions().MassEntityManager.Offset);
+        *entityManager = *static_cast<void* const*>(managerField);
+        if (*entityManager == nullptr)
+        {
+            return false;
+        }
+
+        SDK::FCrMassPersistentEntityID persistentKey{};
+        persistentKey.ID = persistentId;
+        auto persistentEntry = ids->IDHandleMap.Find(persistentKey, SamePersistentId);
+        if (persistentEntry == end(ids->IDHandleMap))
+        {
+            return false;
+        }
+
+        if (!ResolveHandle(*ids, (*persistentEntry).Key(), *entityManager, *targetEntity))
+        {
+            return false;
+        }
+
+        const auto* foundable = static_cast<const SDK::FCrMassFoundableFragment*>(
+            NativeApi::Functions().FoundableFragment(*entityManager, *targetEntity, foundableType));
+        auto* inventory = static_cast<SDK::FCrInventoryFragment*>(
+            NativeApi::Functions().FoundableFragment(*entityManager, *targetEntity, inventoryType));
+        if (foundable == nullptr || inventory == nullptr
+            || !Matches(foundable->OwningSpawnerGuid, spawnerGuid))
+        {
+            return false;
+        }
+
+        *actorType = resolvedActorType;
+        *storage = usesInputContainer
+            ? &inventory->InputInventoryContainer : &inventory->MainInventoryContainer;
+        return true;
+    }
+
+    /** Resolves the exact resident FE1 reward box by its authored GUID and persistent Mass identity. */
+    static bool ResolveReplayRewardStorage(SDK::UWorld* world,
+        const std::array<std::uint32_t, 4>& rewardGuid, Storage** storage,
+        void** entityManager, const SDK::UScriptStruct** actorType, Entity* entity)
+    {
+        auto* save = world != nullptr ? NativeApi::Functions().GetMassSaveSubsystem(world) : nullptr;
+        if (save == nullptr || storage == nullptr || entityManager == nullptr
+            || actorType == nullptr || entity == nullptr)
+        {
+            return false;
+        }
+
+        const auto* saveBytes = reinterpret_cast<const std::byte*>(save);
+        const auto& owners = *reinterpret_cast<const OwnershipMap*>(
+            saveBytes + NativeApi::Functions().FoundableOwnership.Offset);
+        std::uint32_t persistentId = 0;
+        for (const auto& entry : owners)
+        {
+            if (!Matches(entry.Value().OwningSpawnerGuid, rewardGuid))
+            {
+                continue;
+            }
+            if (persistentId != 0)
+            {
+                return false;
+            }
+            persistentId = entry.Key().ID;
+        }
+        if (persistentId == 0)
+        {
+            return false;
+        }
+
+        const Storage* inputStorage = nullptr;
+        if (ResolveResidentStorage(world, rewardGuid, persistentId, true,
+            entityManager, actorType, &inputStorage, entity) && inputStorage->Items.Num() > 0)
+        {
+            *storage = const_cast<Storage*>(inputStorage);
+            return HasResidentRepresentation(*entityManager, *entity, *actorType, **storage,
+                nullptr, nullptr);
+        }
+
+        const Storage* resolvedStorage = nullptr;
+        if (!ResolveResidentStorage(world, rewardGuid, persistentId, false,
+            entityManager, actorType, &resolvedStorage, entity))
+        {
+            return false;
+        }
+        *storage = const_cast<Storage*>(resolvedStorage);
+        return HasResidentRepresentation(*entityManager, *entity, *actorType, **storage,
+            nullptr, nullptr);
     }
 
     /** Checks whether the saved Mass owner already executed the supplied native spawner GUID. */
@@ -115,28 +258,17 @@ struct FoundableRegeneration::Native
         return false;
     }
 
-    /** Maps an observed owning GUID to its source catalog without merging save-derived rows with authored loot. */
+    /** Maps an owning GUID to its single placement record. */
     static bool FindTargetIndex(const FoundableLootDefinition& definition,
-        const SDK::FGuid& spawnerGuid, std::size_t& targetIndex,
-        bool& isAmmunitionBox)
+        const SDK::FGuid& spawnerGuid, std::size_t& targetIndex)
     {
         const auto placement = std::ranges::find_if(definition.Placements,
             [&spawnerGuid](const auto& candidate) { return Matches(spawnerGuid, candidate.SpawnerGuid); });
-        if (placement != definition.Placements.end())
-        {
-            targetIndex = static_cast<std::size_t>(placement - definition.Placements.begin());
-            isAmmunitionBox = false;
-            return true;
-        }
-        const auto ammunitionBox = std::ranges::find_if(definition.ObservedTemplates,
-            [&spawnerGuid](const auto& candidate) { return Matches(spawnerGuid, candidate.SpawnerGuid); });
-        if (ammunitionBox == definition.ObservedTemplates.end())
+        if (placement == definition.Placements.end())
         {
             return false;
         }
-        targetIndex = definition.Placements.size()
-            + static_cast<std::size_t>(ammunitionBox - definition.ObservedTemplates.begin());
-        isAmmunitionBox = true;
+        targetIndex = static_cast<std::size_t>(placement - definition.Placements.begin());
         return true;
     }
 
@@ -228,7 +360,7 @@ struct FoundableRegeneration::Native
 FoundableRegeneration::FoundableRegeneration(IPluginSelf* self, FoundableLootDefinition definition)
     : _self(self), _definition(definition), _items(definition.ItemClassPaths.size()),
       _selectedItems(definition.ItemClassPaths.size()),
-      _targets(definition.Placements.size() + definition.ObservedTemplates.size()),
+      _targets(definition.Placements.size()),
 #ifdef _DEBUG
       _selectedLemPaths(definition.ItemClassPaths.size()), _gemFallbackRows(definition.ItemClassPaths.size()),
 #endif
@@ -250,13 +382,13 @@ FoundableRegeneration::~FoundableRegeneration()
     const auto elapsed = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - _started).count();
     _self->logger->Info(_self,
-        "Replay: foundables catalog=%zu targets=%zu resolved=%zu previously-empty=%zu "
+        "Replay: foundables catalog=%zu targets=%zu presets=%zu resolved=%zu previously-empty=%zu "
         "previously-nonempty=%zu confirmed-partial=%zu regenerated=%zu empty-row-exclusions=%zu "
-        "item-classes=%zu lem-rows-selected=%zu ammo-boxes-restored=%zu generated-stacks=%zu failures=%zu elapsed-ms=%.2f",
-        _definition.ConsideredCount, _targets.size(), _resolved, _empty,
+        "item-classes=%zu lem-rows-selected=%zu preset-placements-applied=%zu generated-stacks=%zu failures=%zu elapsed-ms=%.2f",
+        _definition.ConsideredCount, _targets.size(), _definition.Presets.size(), _resolved, _empty,
         _withRemainingLoot, _partiallyLooted, _committed,
         _definition.EmptyRowExclusionCount,
-        _classesResolved, _lemRowsSelected, _ammunitionBoxesRestored, _generatedStacks, _failures, elapsed);
+        _classesResolved, _lemRowsSelected, _presetPlacementsApplied, _generatedStacks, _failures, elapsed);
 }
 
 /** Records the validation failure and returns false to the reset coordinator. */
@@ -284,7 +416,7 @@ bool FoundableRegeneration::Prepare(SDK::UWorld* world, void* entityManager)
     {
         return Fail("native storage layout differs from the Client SDK");
     }
-    if (!ResolveItems(world) || !ResolveTargets(world, entityManager))
+    if (!ResolveTargets(world, entityManager) || !ResolveItems(world))
     {
         return false;
     }
@@ -295,16 +427,195 @@ bool FoundableRegeneration::Prepare(SDK::UWorld* world, void* entityManager)
             return false;
         }
     }
-    for (std::size_t index = 0; index < _definition.ObservedTemplates.size(); ++index)
+    _prepared = true;
+    return true;
+}
+
+/** Rechecks one previously blocked persistent inventory using only native residency evidence. */
+FoundableRegeneration::ResidentRepresentationStatus
+FoundableRegeneration::CheckResidentRepresentation(SDK::UWorld* world,
+    const std::array<std::uint32_t, 4>& spawnerGuid, std::uint32_t persistentId,
+    bool usesInputContainer)
+{
+    void* entityManager = nullptr;
+    const SDK::UScriptStruct* actorType = nullptr;
+    const Native::Storage* storage = nullptr;
+    SDK::FMassEntityHandle handle{};
+    if (!Native::ResolveResidentStorage(world, spawnerGuid, persistentId,
+        usesInputContainer, &entityManager, &actorType, &storage, &handle))
     {
-        const auto targetIndex = _definition.Placements.size() + index;
-        if (!PrepareAmmunitionTarget(_targets[targetIndex],
-            _definition.ObservedTemplates[index]))
+        return ResidentRepresentationStatus::Unavailable;
+    }
+
+    return Native::HasResidentRepresentation(entityManager, handle, actorType, *storage,
+        nullptr, nullptr)
+        ? ResidentRepresentationStatus::Resident
+        : ResidentRepresentationStatus::Retired;
+}
+
+/** Adds two distinct Tier 3 LEMs to the resident FE1 reward box without clearing prior contents. */
+bool FoundableRegeneration::AwardReplayCompletionReward(IPluginSelf* self, SDK::UWorld* world,
+    const std::array<std::uint32_t, 4>& spawnerGuid)
+{
+    if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
+        || !NativeApi::BindAssetLookup(*self->hooks->Engine))
+    {
+        return false;
+    }
+
+    Native::Storage* live = nullptr;
+    void* entityManager = nullptr;
+    const SDK::UScriptStruct* actorType = nullptr;
+    Native::Entity entity{};
+    std::array<SDK::UAuItemDataBase*, 2> items{};
+    auto* storageType = NativeApi::Functions().FoundableStorageType();
+    if (storageType == nullptr || storageType->Size != sizeof(Native::Storage)
+        || !Native::ResolveReplayRewardStorage(world, spawnerGuid, &live, &entityManager, &actorType, &entity)
+        || !ResolveReplayRewardLems(world, items)
+        || !CanInsertReplayReward(*live, storageType, items))
+    {
+        self->logger->Warn(self,
+            "Replay: FE1 replay reward was not inserted; preserving existing Control Room box contents");
+        return false;
+    }
+
+    const std::uint32_t inserted = InsertReplayReward(*live, items);
+    if (inserted != items.size())
+    {
+        if (inserted == 0)
         {
+            self->logger->Warn(self,
+                "Replay: FE1 replay reward live insertion failed; inserted=0/2; no retry this cycle");
             return false;
         }
+
+        self->logger->Warn(self,
+            "Replay: FE1 replay reward live insertion was partial; inserted=%u/2; no retry this cycle",
+            static_cast<unsigned int>(inserted));
+        return false;
     }
-    _prepared = true;
+
+    self->logger->Info(self,
+        "Replay: FE1 replay reward inserted two distinct Tier 3 LEMs in Control Room box");
+    return true;
+}
+
+/** Selects distinct Tier 3 candidates from the shared catalog and registers their native CDOs. */
+bool FoundableRegeneration::ResolveReplayRewardLems(
+    SDK::UWorld* world, std::array<SDK::UAuItemDataBase*, 2>& items)
+{
+    auto* database = NativeApi::Functions().FoundableGetItems(world);
+    auto* classClass = static_cast<SDK::UClass*>(NativeApi::AssetLookup().FindObjectByName(
+        nullptr, nullptr, L"/Script/CoreUObject.Class", false));
+    if (database == nullptr || classClass == nullptr)
+    {
+        return false;
+    }
+
+    auto* itemBase = static_cast<SDK::UClass*>(NativeApi::AssetLookup().FindObjectByName(
+        classClass, nullptr, L"/Script/AuItems.AuItemDataBase", false));
+    auto* gemBase = static_cast<SDK::UClass*>(NativeApi::AssetLookup().FindObjectByName(
+        classClass, nullptr, L"/Script/Chimera.CrGemItemData", false));
+    if (itemBase == nullptr || gemBase == nullptr)
+    {
+        return false;
+    }
+
+    constexpr std::array<AuthoredLemRow, 2> rows{{
+        {0, ReplayLemTier::Tier3}, {1, ReplayLemTier::Tier3}}};
+    std::array<bool, 2> selected{};
+    std::mt19937 random(std::random_device{}());
+    LemSelection::SelectTier(ReplayLemTier::Tier3, rows, random,
+        [&](const AuthoredLemRow& row, const ReplayLemDefinition& definition)
+        {
+            auto* itemClass = Native::LoadItemClass(definition.ItemClassPath, classClass);
+            auto* item = LemSelection::GetGemDefault(itemClass, itemBase, gemBase, definition.Category);
+            if (item == nullptr)
+            {
+                return false;
+            }
+            items[row.ItemClassIndex] = item;
+            NativeApi::Functions().FoundableRegister(database, item);
+            selected[row.ItemClassIndex] = true;
+            return true;
+        },
+        [&](const AuthoredLemRow& row, bool found)
+        {
+            selected[row.ItemClassIndex] = found;
+        });
+    return selected[0] && selected[1] && items[0] != items[1];
+}
+
+/** Verifies both reward stacks fit by using the native merge on a disposable container copy. */
+bool FoundableRegeneration::CanInsertReplayReward(const SDK::FCrItemsStorageContainer& live,
+    SDK::UScriptStruct* storageType, const std::array<SDK::UAuItemDataBase*, 2>& items)
+{
+    alignas(Native::Storage) std::byte storageBytes[sizeof(Native::Storage)];
+    auto* staged = reinterpret_cast<Native::Storage*>(storageBytes);
+    NativeApi::Functions().FoundableInitialize(storageType, staged, 1);
+    NativeApi::Functions().FoundableCopy(storageType, staged, &live, 1);
+    Native::CopySlotReplicationState(*staged, live);
+    staged->Owner.ObjectIndex = -1;
+    staged->Owner.ObjectSerialNumber = 0;
+    bool fits = true;
+    for (SDK::UAuItemDataBase* item : items)
+    {
+        SDK::FAuSimpleItem stack{};
+        stack.ReplicationID = -1;
+        stack.ReplicationKey = -1;
+        stack.MostRecentArrayReplicationKey = -1;
+        stack.ItemId = NativeApi::Functions().FoundableGenerate();
+        stack.ItemDataBase = item;
+        stack.Count = 1;
+        if (item == nullptr || item->MaxStack < 1 || !Native::HasItemId(stack.ItemId)
+            || NativeApi::Functions().FoundableMerge(staged, stack, false) != 0)
+        {
+            fits = false;
+            break;
+        }
+    }
+    NativeApi::Functions().FoundableDestroy(storageType, staged, 1);
+    return fits;
+}
+
+/** Inserts both selected LEMs through the resident native merge path and checks uninserted counts. */
+std::uint32_t FoundableRegeneration::InsertReplayReward(SDK::FCrItemsStorageContainer& live,
+    const std::array<SDK::UAuItemDataBase*, 2>& items)
+{
+    std::uint32_t inserted = 0;
+    for (SDK::UAuItemDataBase* item : items)
+    {
+        SDK::FAuSimpleItem stack{};
+        stack.ReplicationID = -1;
+        stack.ReplicationKey = -1;
+        stack.MostRecentArrayReplicationKey = -1;
+        stack.ItemId = NativeApi::Functions().FoundableGenerate();
+        stack.ItemDataBase = item;
+        stack.Count = 1;
+        if (item == nullptr || item->MaxStack < 1 || !Native::HasItemId(stack.ItemId)
+            || NativeApi::Functions().FoundableMerge(&live, stack, false) != 0)
+        {
+            return inserted;
+        }
+        ++inserted;
+    }
+    return inserted;
+}
+
+/** Copies the exact identity captured at the resident-storage preflight rejection. */
+bool FoundableRegeneration::GetResidentDeferral(
+    std::array<std::uint32_t, 4>* spawnerGuid, std::uint32_t* persistentId,
+    bool* usesInputContainer) const
+{
+    if (!_residentDeferral || spawnerGuid == nullptr || persistentId == nullptr
+        || usesInputContainer == nullptr)
+    {
+        return false;
+    }
+
+    *spawnerGuid = _residentDeferralSpawnerGuid;
+    *persistentId = _residentDeferralPersistentId;
+    *usesInputContainer = _residentDeferralUsesInputContainer;
     return true;
 }
 
@@ -450,15 +761,12 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     SDK::UScriptStruct* actorType, const void* executedSet)
 {
     std::size_t targetIndex = 0;
-    bool isAmmunitionBox = false;
-    if (!Native::FindTargetIndex(_definition, spawnerGuid, targetIndex, isAmmunitionBox))
+    if (!Native::FindTargetIndex(_definition, spawnerGuid, targetIndex))
     {
         return true;
     }
-    const auto& expectedGuid = isAmmunitionBox
-        ? _definition.ObservedTemplates[
-            targetIndex - _definition.Placements.size()].SpawnerGuid
-        : _definition.Placements[targetIndex].SpawnerGuid;
+    const auto& placement = _definition.Placements[targetIndex];
+    const auto& expectedGuid = placement.SpawnerGuid;
     auto& target = _targets[targetIndex];
     SDK::FMassEntityHandle handle{};
     if (target.Live || !Native::ResolveHandle(ids, persistentId, entityManager, handle))
@@ -475,21 +783,28 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     {
         return Fail("foundable template ownership, executed marker or inventory validation failed");
     }
-    const auto selection = isAmmunitionBox
-        ? _definition.ObservedTemplates[targetIndex - _definition.Placements.size()].Inventory
-        : _definition.Placements[targetIndex].Inventory;
-    target.UsesInputContainer = selection == FoundableInventorySelection::PreferPopulatedInput
+    target.UsesInputContainer = placement.Inventory == FoundableInventorySelection::PreferPopulatedInput
         && inventory->InputInventoryContainer.Items.Num() > 0;
     auto& storage = target.UsesInputContainer
         ? inventory->InputInventoryContainer : inventory->MainInventoryContainer;
-    if (Native::HasResidentRepresentation(entityManager, handle, actorType, storage))
+    bool storageOwnerValid = false;
+    bool actorRepresentationValid = false;
+    if (Native::HasResidentRepresentation(entityManager, handle, actorType, storage,
+        &storageOwnerValid, &actorRepresentationValid))
     {
+        _residentDeferral = true;
+        _residentDeferralPersistentId = persistentId.ID;
+        _residentDeferralSpawnerGuid = expectedGuid;
+        _residentDeferralUsesInputContainer = target.UsesInputContainer;
+        _self->logger->Warn(_self,
+            "Replay: foundable resident representation details persistent-id=%u storage-owner-valid=%s mass-actor-valid=%s",
+            persistentId.ID, storageOwnerValid ? "yes" : "no",
+            actorRepresentationValid ? "yes" : "no");
         return Fail("foundable still has a resident storage representation");
     }
     target.Live = &storage;
     target.PersistentId = persistentId.ID;
     target.SpawnerGuid = expectedGuid;
-    target.IsAmmunitionBox = isAmmunitionBox;
     ++_resolved;
     return true;
 }
@@ -518,28 +833,15 @@ bool FoundableRegeneration::PrepareTarget(Target& target, const FoundablePlaceme
             return false;
         }
     }
-    for (const auto& slot : target.Staged->Items)
+    const auto presetRows = _definition.GetPresetRows(placement);
+    for (const auto& row : presetRows)
     {
-        _generatedStacks += slot.Item.Count > 0;
-    }
-    return true;
-}
-
-/** Stages one observed two-stack ammunition inventory from its fixed save-derived template. */
-bool FoundableRegeneration::PrepareAmmunitionTarget(Target& target,
-    const ObservedLootTemplate& ammunitionBox)
-{
-    if (!StageTargetInventory(target))
-    {
-        return false;
-    }
-    for (const auto& observedStack : ammunitionBox.Stacks)
-    {
-        if (!InsertObservedStack(target, observedStack))
+        if (!InsertLootRow(target, placement, row))
         {
             return false;
         }
     }
+    _presetPlacementsApplied += !presetRows.empty();
     for (const auto& slot : target.Staged->Items)
     {
         _generatedStacks += slot.Item.Count > 0;
@@ -566,43 +868,6 @@ bool FoundableRegeneration::StageTargetInventory(Target& target)
     return RemoveStoredItems(*target.Staged) || Fail("native removal did not clear the staged inventory");
 }
 
-/** Inserts one observed ammunition stack only when its item and capacity contracts validate. */
-bool FoundableRegeneration::InsertObservedStack(Target& target,
-    const ObservedLootStack& observedStack)
-{
-    if (observedStack.ItemClassIndex >= _items.size())
-    {
-        return Fail("observed ammunition template references an invalid native item index");
-    }
-    auto* item = _items[observedStack.ItemClassIndex];
-    if (!item || item->MaxStack <= 0 || observedStack.Quantity <= 0)
-    {
-        return Fail("observed ammunition item or effective native MaxStack is invalid");
-    }
-    int remaining = observedStack.Quantity;
-    while (remaining > 0)
-    {
-        const int stackQuantity = remaining < item->MaxStack ? remaining : item->MaxStack;
-        std::int32_t uninserted = 0;
-        if (!InsertNativeStack(target, item, stackQuantity, uninserted))
-        {
-            return Fail("native ammunition item ID generator returned an empty identity");
-        }
-        if (uninserted != 0)
-        {
-            _self->logger->Warn(_self,
-                "Replay: ammunition insertion failed guid=%08X-%08X-%08X-%08X persistent-id=%u "
-                "item=%ls requested=%d uninserted=%d max-stack=%d slots=%d",
-                target.SpawnerGuid[0], target.SpawnerGuid[1], target.SpawnerGuid[2], target.SpawnerGuid[3],
-                target.PersistentId, _definition.ItemClassPaths[observedStack.ItemClassIndex],
-                stackQuantity, uninserted, item->MaxStack, target.Staged->Items.Num());
-            return Fail("native inventory capacity rejected an observed ammunition stack");
-        }
-        remaining -= stackQuantity;
-    }
-    return true;
-}
-
 /** Gives each bounded native stack a fresh item identity and uses native slot/filter handling. */
 bool FoundableRegeneration::InsertNativeStack(Target& target, SDK::UAuItemDataBase* item,
     int quantity, std::int32_t& uninserted)
@@ -626,12 +891,19 @@ bool FoundableRegeneration::InsertNativeStack(Target& target, SDK::UAuItemDataBa
     return true;
 }
 
-/** Detects a guaranteed loot shortfall without assuming a previous variable roll's value. */
+/** Detects a guaranteed authored or preset-row shortfall without assuming variable roll values. */
 bool FoundableRegeneration::HasAuthoredLootShortfall(const SDK::FCrItemsStorageContainer& storage,
     const FoundablePlacement& placement) const
 {
     std::vector<std::int64_t> required(_definition.ItemClassPaths.size());
     for (const auto& row : _definition.GetLootRows(placement))
+    {
+        if (row.ProbabilityOfSpawn >= 100.0f)
+        {
+            required[row.ItemClassIndex] += row.MinimumQuantity;
+        }
+    }
+    for (const auto& row : _definition.GetPresetRows(placement))
     {
         if (row.ProbabilityOfSpawn >= 100.0f)
         {
@@ -688,7 +960,7 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
     const int quantity = std::uniform_int_distribution<int>(row.MinimumQuantity, row.MaximumQuantity)(_random);
     if (!item || item->MaxStack <= 0 || quantity <= 0)
     {
-        return Fail("authored loot item or effective native MaxStack is invalid");
+        return Fail("loot row item or effective native MaxStack is invalid");
     }
     int remaining = quantity;
     while (remaining > 0)
@@ -705,7 +977,7 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
             rejectedStack.ItemDataBase = item;
             rejectedStack.Count = stackQuantity;
             ReportInsertionFailure(target, placement, row, rejectedStack, uninserted);
-            return Fail("staged inventory could not accept an entire authored stack");
+            return Fail("staged inventory could not accept an entire loot row stack");
         }
         remaining -= stackQuantity;
     }
@@ -722,7 +994,7 @@ void FoundableRegeneration::ReportInsertionFailure(const Target& target,
     const auto& slots = target.Staged->Items;
     _self->logger->Warn(_self,
         "Replay: insertion failed placement=%zu guid=%08X-%08X-%08X-%08X persistent-id=%u "
-        "container=%s authored-source-item=%ls requested=%d uninserted=%d max-stack=%d live-slots=%d staged-slots=%d",
+        "container=%s loot-row-item=%ls requested=%d uninserted=%d max-stack=%d live-slots=%d staged-slots=%d",
         placementNumber, guid[0], guid[1], guid[2], guid[3], target.PersistentId,
         target.UsesInputContainer ? "input" : "main", _definition.ItemClassPaths[row.ItemClassIndex],
         stack.Count, uninserted, stack.ItemDataBase->MaxStack, target.Live->Items.Num(), slots.Num());
@@ -752,7 +1024,6 @@ void FoundableRegeneration::Commit()
     for (auto& target : _targets)
     {
         Native::Publish(*target.Live, *target.Staged, _storageType);
-        _ammunitionBoxesRestored += target.IsAmmunitionBox;
 #ifdef _DEBUG
         _self->logger->Debug(_self, "Replay: restored foundable %08X-%08X-%08X-%08X persistent-id=%u",
             target.SpawnerGuid[0], target.SpawnerGuid[1], target.SpawnerGuid[2], target.SpawnerGuid[3],

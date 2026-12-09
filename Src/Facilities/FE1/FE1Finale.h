@@ -22,6 +22,7 @@ namespace SDK
     class ACrMegamachineMainEngine;
     class ACrTimelineEvent;
     class ULevel;
+    class UClass;
     class UWorld;
     struct FGuid;
     struct FMegamachineTimelineDeviceSaveData;
@@ -36,10 +37,18 @@ class FE1Finale final
 public:
     /** Prepares only the existing station record after the full unloaded-case gate passes. */
     static bool PrepareFinaleReplayForWorld(SDK::UWorld* world);
+    /** Checks completed finale retirement eligibility before ordinary reset writes begin. */
+    static bool PreflightFinaleReplayForWorld(SDK::UWorld* world);
 
     /** Restores only an exact saved pre-finale stage after native actor initialization. */
     static bool PrepareIncompleteReplayRestoration(SDK::UWorld* world,
         std::uint8_t targetState, bool targetActivated);
+
+    /** Re-arms the committed handoff for a native-saved station marker.
+     * @param world Current authoritative world containing the saved station record.
+     * @return True when transient handoff ownership is armed; false when its exact native state is unavailable.
+     */
+    static bool ResumePendingFinaleHandoff(SDK::UWorld* world);
 
     /** Arms the approved finale-only restart for an exact started replay save. */
     static bool PrepareInterruptedFinaleRecovery(SDK::UWorld* world);
@@ -60,6 +69,12 @@ public:
     static void ObserveFacilityTimelineBeginPlay(SDK::AActor* actor);
 
 private:
+    /** Stores handoff identity and radiation baseline after validating the native save marker.
+     * @param world Current world that owns natural station and child callbacks.
+     * @param radiation Current radiation value to preserve through the handoff.
+     */
+    static void ArmPendingFinaleHandoff(SDK::UWorld* world, int32_t radiation);
+
     /** Receives a prepared actor request after the native engine tick returns. */
     static void RunPendingFinaleActorInitialization(void* context);
 
@@ -71,8 +86,10 @@ private:
     static bool InspectFinaleReplayOwnerState(SDK::UWorld* world,
         SDK::FMegamachineTimelineDeviceSaveData** record, int32_t* radiation);
 
-    /** Requires the verified finale GUIDs to have no saved finish, live entity, or request. */
+    /** Requires pristine final-spawner state for incomplete-save restoration only. */
     static bool ConfirmNoFinaleSpawnerWork(SDK::UWorld* world);
+    /** Retires inactive finale Mass owners and verifies handles, observers, and requests. */
+    static bool RetireInactiveFinaleSpawnerWork(SDK::UWorld* world);
 
     /** Counts resident finale actors from the direct, SDK-validated ULevel::Actors array. */
     static bool InspectFinaleCellResidency(SDK::UWorld* world,
@@ -108,6 +125,9 @@ private:
 
     /** Resolves the exact placed wave index from its existing sequence actor relationship. */
     static int32_t GetFinaleChildTimelineIndex(const SDK::AActor* actor);
+
+    /** Filters unrelated actor callbacks through one cached native timeline base class. */
+    static bool IsNativeTimelineEventActor(const SDK::AActor* actor);
 
     /** Validates the complete resident actor set before rewinding any sequence. */
     static bool ValidateResidentFinaleActors(
@@ -164,6 +184,9 @@ private:
     /** Requires authoritative Outside occupancy and all authored reset cells unloaded. */
     static bool IsInterruptedFinaleRecoveryAdmissionReady(SDK::UWorld* world);
 
+    /** Uses the latest bounded occupancy sample before polling finale-cell residency. */
+    static bool IsInterruptedFinaleRecoveryObservationReady(SDK::UWorld* world);
+
     /** Revalidates both captured request evidence and temporary admission before mutation. */
     static bool IsInterruptedFinaleRecoveryMutationAdmitted(SDK::UWorld* world);
 
@@ -189,9 +212,6 @@ private:
 
     /** Matches only the authored FE1 finale cells used by the 42-GUID selection. */
     static bool IsFinaleSpawnerResetCell(std::string_view cellName);
-
-    /** Adapts the authored-cell predicate to bounded residency inspection. */
-    static bool IsRelevantFinaleCell(const char* cellName);
 
     /** Reads permanent global FE completion for shared spawner batch verification. */
     static bool ReadGlobalCompletion(SDK::ACrGameStateBase* gameState, bool* active);
@@ -256,8 +276,14 @@ private:
     static bool VerifyPreparedFinaleState(SDK::UWorld* world,
         int32_t radiationBefore, bool localCoreRequirementRestored);
 
-    /** Records one exact finale callback role and its shared callback-supplied level. */
-    static bool RecordFinaleActorBeginPlay(SDK::AActor* actor,
+    /** Records one identified station or child-timeline role in the native finale cell.
+     * @param actor Actor supplied by the BeginPlay callback.
+     * @param actorBit Previously classified role bit for the exact station or child timeline.
+     * @param levelForContinuation Receives the native level retained by the existing continuation.
+     * @param packageName Receives the validated generated-cell package name.
+     * @return True when all four native actor roles have been observed.
+     */
+    static bool RecordFinaleActorBeginPlay(SDK::AActor* actor, std::uint8_t actorBit,
         SDK::ULevel** levelForContinuation, std::string* packageName);
 
     /** Guards the one pending restoration mode independently from completed-save reset handoff. */
@@ -278,6 +304,8 @@ private:
 #ifdef MODLOADER_CLIENT_BUILD
     /** Returns the existing station or child bit for a validated callback actor. */
     static std::uint8_t BeginPlayActorBit(const SDK::AActor* actor);
+
+    static SDK::UClass* _timelineEventClass;
 #endif
 };
 }

@@ -16,6 +16,7 @@ Return to Forgotten Engine 1, restore its systems, recover loot, discover random
 - **Bring the facility back online.** Find and use the native keycards, unlock doors along the original route, and restart the backup generator.
 - **Search the facility again.** Containers and dead bodies yield their authored loot again. Eight LEM rewards are randomized within their original tiers, and the four Control Center ammunition boxes are restocked.
 - **Reactivate the Engine.** Fabricate the Central Core with the original recipe, submit it at the restored device, and survive the original three-wave finale.
+- **Earn a repeatable reward.** Successfully reactivating Forgotten Engine 1 on a subsequent playthrough awards two randomly selected, distinct Tier 3 LEMs in the Control Room reward crate, subject to available inventory capacity. The reward is shared once per facility completion, not instanced per player.
 - **See the results.** Replay adds its artwork to the FE1 completion popup and shows a message for your first clear or a successful replay when it can identify the run.
 
 ## When the Vermin return

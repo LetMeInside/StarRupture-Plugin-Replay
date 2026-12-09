@@ -1,6 +1,7 @@
 /** Routes the existing loader callbacks without retaining actor references. */
 #include "FacilityEventBridge.h"
 
+#include <cmath>
 #include <cstdio>
 
 #include "Facilities/FacilityDefinition.h"
@@ -43,6 +44,7 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
     }
 
     _self = self;
+    _observationElapsedSeconds = 1.0;
     if (_self->hooks->Actors != nullptr)
     {
         _self->hooks->Actors->RegisterOnActorBeginPlay(HandleActorBeginPlay);
@@ -100,6 +102,7 @@ void FacilityEventBridge::Shutdown()
     }
 
     _self = nullptr;
+    _observationElapsedSeconds = 0.0;
 }
 
 /** Observes the actor at ModLoader's AActor::BeginPlay callback boundary. */
@@ -126,6 +129,7 @@ void FacilityEventBridge::HandleActorBeginPlay(void* actor)
 /** Records the world entry boundary without enumerating actors. */
 void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 {
+    Instance().RequestImmediateObservation();
     GameplayAuthorityService::BeginWorldLoad(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
@@ -137,6 +141,7 @@ void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 /** Records world teardown before its pointer can outlive the callback. */
 void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* worldName)
 {
+    Instance().RequestImmediateObservation();
 #ifdef MODLOADER_CLIENT_BUILD
 #endif
     GameplayAuthorityService::EndWorldLoad(world);
@@ -159,6 +164,7 @@ void FacilityEventBridge::LogWorldBoundary(const char* format, const char* world
 /** Marks the save-loaded world for completed-save admission after experience initialization. */
 void FacilityEventBridge::HandleSaveLoaded()
 {
+    Instance().RequestImmediateObservation();
     CompletionPresentation::ClearForSaveLoad();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::BeginWorldLoad(world);
@@ -169,13 +175,18 @@ void FacilityEventBridge::HandleSaveLoaded()
     }
 }
 
-/** Dispatches bounded observations before cooldown advancement and admission. */
+/** Samples facility observations once per interval, then advances the unchanged gameplay-clock cooldown. */
 void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
 {
-    (void)deltaSeconds;
-    IPluginSelf* self = Instance()._self;
+    FacilityEventBridge& bridge = Instance();
+    IPluginSelf* self = bridge._self;
     if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
         || self->hooks->Engine->IsGameThread == nullptr || !self->hooks->Engine->IsGameThread())
+    {
+        return;
+    }
+
+    if (!bridge.ShouldRunBoundedObservations(deltaSeconds))
     {
         return;
     }
@@ -234,9 +245,33 @@ void FacilityEventBridge::ProcessRegenerationCooldowns(SDK::UWorld* world)
     }
 }
 
+/** Runs bounded observations at one-second engine-time intervals without changing cooldown time. */
+bool FacilityEventBridge::ShouldRunBoundedObservations(float deltaSeconds)
+{
+    if (std::isfinite(deltaSeconds) && deltaSeconds > 0.0f)
+    {
+        _observationElapsedSeconds += deltaSeconds;
+    }
+
+    if (_observationElapsedSeconds < 1.0)
+    {
+        return false;
+    }
+
+    _observationElapsedSeconds = std::fmod(_observationElapsedSeconds, 1.0);
+    return true;
+}
+
+/** Makes the next engine tick sample lifecycle changes immediately. */
+void FacilityEventBridge::RequestImmediateObservation()
+{
+    _observationElapsedSeconds = 1.0;
+}
+
 /** Consumes the matching save-load request after experience initialization. */
 void FacilityEventBridge::HandleExperienceLoadComplete()
 {
+    Instance().RequestImmediateObservation();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::MarkWorldExperienceReady(world);
 #ifdef MODLOADER_CLIENT_BUILD

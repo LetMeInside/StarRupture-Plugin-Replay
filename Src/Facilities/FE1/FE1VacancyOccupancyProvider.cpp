@@ -3,6 +3,7 @@
 
 #ifdef MODLOADER_CLIENT_BUILD
 #include "FE1Facility.h"
+#include "FE1Progression.h"
 #include "Native/NativeApi.h"
 #include "Services/Facility/FacilityInspection.h"
 #include "Services/Facility/FacilityOccupancy.h"
@@ -218,12 +219,10 @@ void FE1VacancyOccupancyProvider::PublishSnapshot(FacilityRuntimeState& state,
     FacilityVacancyLifecycle::ObserveAggregateOccupancy(state, world, evidence, gameplaySeconds);
 }
 
-/** Samples authoritative aggregate occupancy once per ready game-thread tick. */
+/** Samples aggregate occupancy and wakes a deferred save when Outside becomes authoritative. */
 void FE1VacancyOccupancyProvider::ObserveTick(SDK::UWorld* world)
 {
-    if (world == nullptr || _self == nullptr || _self->hooks == nullptr
-        || _self->hooks->Engine == nullptr || _self->hooks->Engine->IsGameThread == nullptr
-        || !_self->hooks->Engine->IsGameThread())
+    if (world == nullptr || _self == nullptr)
     {
         return;
     }
@@ -250,6 +249,15 @@ void FE1VacancyOccupancyProvider::ObserveTick(SDK::UWorld* world)
     {
         PublishSnapshot(state, world, snapshot, 0.0);
         return;
+    }
+
+    const bool occupancyWasOutside = state.VacancyOccupancyKnown && !state.VacancyOccupied;
+    const bool occupancyIsOutside = snapshot.Classification == OccupancyResult::Outside;
+    if (!occupancyWasOutside && occupancyIsOutside && state.SaveLoadRearmPending
+        && state.SaveLoadAdmissionDeferred)
+    {
+        LOG_INFO("Replay: deferred completed-save admission resumed after aggregate occupancy became Outside");
+        FE1Progression::StartPendingSaveLoadRearm();
     }
 
     double gameplaySeconds = 0.0;

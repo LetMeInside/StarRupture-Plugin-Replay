@@ -2,6 +2,7 @@
 #include "SpawnerRegeneration.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #include "Native/NativeApi.h"
@@ -27,6 +28,7 @@ namespace Replay
 #ifdef MODLOADER_CLIENT_BUILD
 namespace
 {
+    static_assert(sizeof(SDK::FMassEntityHandle) == 8);
     using CrAISpawnRequestSet = SDK::TSet<UC::TPair<SDK::FCrAISpawnRequestHandle,
         SDK::FCrAISpawnRequestData>>;
 }
@@ -36,6 +38,9 @@ SpawnerRegeneration::SpawnerRegeneration(IPluginSelf* self, SpawnerResetSelectio
     : _self(self), _selection(selection)
 {
 }
+
+/** Drops staged handles without affecting the native Mass owner. */
+SpawnerRegeneration::~SpawnerRegeneration() = default;
 
 /** Captures the authoritative subsystem and all target/preservation values for this batch. */
 bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
@@ -86,26 +91,28 @@ bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
 #endif
 }
 
-/** Admits only a resident-free selected batch with no native spawner work. */
+/** Stages a nonresident selected batch with no outstanding requests or active encounters. */
 bool SpawnerRegeneration::PreflightSpawnerBatch(SDK::UWorld* world,
     std::size_t matchingFinishedRecords,
-    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+    bool retireCompletedSpawners)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (!CanInspectSpawnerBatch(world, matchingFinishedRecords, selectedGuids)
         || !ConfirmNoResidentCatalogActors(world, selectedGuids)
-        || !ConfirmNoNativeSpawnerWork(world, selectedGuids))
+        || !PrepareNativeSpawnerWork(world, selectedGuids, retireCompletedSpawners))
     {
         return false;
     }
 
-    LOG_INFO("Replay: clean unloaded selected-spawner reset preflight passed; finished records=%llu",
+    LOG_INFO("Replay: unloaded selected-spawner reset preflight passed; finished records=%llu",
         static_cast<unsigned long long>(matchingFinishedRecords));
     return true;
 #else
     (void)world;
     (void)matchingFinishedRecords;
     (void)selectedGuids;
+    (void)retireCompletedSpawners;
     return false;
 #endif
 }
@@ -121,6 +128,11 @@ bool SpawnerRegeneration::ApplyFinishedSpawnerReset(SDK::UWorld* world,
     if (world == nullptr || world != FacilityInspection::CurrentWorld(_self) || subsystem == nullptr)
     {
         LOG_WARN("Replay: reset preflight denied; world or native subsystem owner changed");
+        return false;
+    }
+
+    if (!RetirePreparedSpawners(world, selectedGuids))
+    {
         return false;
     }
 
@@ -373,29 +385,13 @@ bool SpawnerRegeneration::ConfirmNoResidentCatalogActors(SDK::UWorld* world,
 #endif
 }
 
-/** Requires no selected handler registration or queued spawn request in the live world. */
-bool SpawnerRegeneration::ConfirmNoNativeSpawnerWork(SDK::UWorld* world,
-    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
+/** Inspects pending requests independently of the selected handler disposition. */
+bool SpawnerRegeneration::PrepareNativeSpawnerWork(SDK::UWorld* world,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+    bool retireCompletedSpawners)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    std::size_t validSpawnerEntities = 0;
-    std::size_t invalidSpawnerHandles = 0;
-    if (!InspectRegisteredSpawnerEntities(world, selectedGuids,
-        &validSpawnerEntities, &invalidSpawnerHandles))
-    {
-        LOG_WARN("Replay: reset preflight denied; authoritative Mass handler map or entity-manager inspection failed");
-        return false;
-    }
-
-    if (validSpawnerEntities != 0 || invalidSpawnerHandles != 0)
-    {
-        LOG_WARN("Replay: reset preflight denied; selected GUIDs retain Mass spawner registrations valid=%llu invalid=%llu",
-            static_cast<unsigned long long>(validSpawnerEntities),
-            static_cast<unsigned long long>(invalidSpawnerHandles));
-        return false;
-    }
-
-    LOG_INFO("Replay: selected Mass spawner map entries=0; matching handles verified through the authoritative entity manager");
+    _retainedSpawnerHandles.clear();
     std::size_t pendingSelectedRequests = 0;
     if (!InspectPendingSpawnRequests(world, selectedGuids, &pendingSelectedRequests))
     {
@@ -403,14 +399,114 @@ bool SpawnerRegeneration::ConfirmNoNativeSpawnerWork(SDK::UWorld* world,
         return false;
     }
 
+    LOG_INFO("Replay: selected pending spawn requests=%llu",
+        static_cast<unsigned long long>(pendingSelectedRequests));
     if (pendingSelectedRequests != 0)
     {
-        LOG_WARN("Replay: reset preflight denied; selected GUIDs retain pending spawn requests=%llu",
+        LOG_WARN("Replay: reset preflight denied; selected native spawn requests remain");
+        return false;
+    }
+
+    if (retireCompletedSpawners)
+    {
+        return PrepareCompletedSpawnerRetirement(world, selectedGuids);
+    }
+
+    std::size_t valid = 0;
+    std::size_t stale = 0;
+    return InspectRegisteredSpawnerEntities(world, selectedGuids, &valid, &stale)
+        && valid == 0 && stale == 0;
+#else
+    (void)world;
+    (void)selectedGuids;
+    (void)retireCompletedSpawners;
+    return false;
+#endif
+}
+
+#ifdef MODLOADER_CLIENT_BUILD
+/** Joins each selected handler GUID to its finished fragment and native active-AI count. */
+bool SpawnerRegeneration::PrepareCompletedSpawnerRetirement(SDK::UWorld* world,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
+{
+    return PrepareSpawnerRetirement(world, selectedGuids, true);
+}
+
+/** Stages exact spawner fragments with no active AI, optionally requiring completion. */
+bool SpawnerRegeneration::PrepareSpawnerRetirement(SDK::UWorld* world,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+    bool requireFinishedFlag)
+{
+    const auto& api = NativeApi::Functions();
+    auto* handler = api.GetMassEnemyAiHandlerSubsystem(world);
+    void* manager = nullptr;
+    const auto* fragmentType = api.EnemySpawnerFragmentType();
+    if (handler == nullptr || fragmentType == nullptr || !ReadWorldMassEntityManager(world, &manager))
+    {
+        return false;
+    }
+
+    using SpawnerMap = SDK::TMap<SDK::FGuid, SDK::FMassEntityHandle>;
+    const auto& spawners = *reinterpret_cast<const SpawnerMap*>(
+        reinterpret_cast<const std::uint8_t*>(handler) + api.HandlerSpawners.Offset);
+    // The native finished StateTree task sets this byte after publishing the fragment's GUID.
+    constexpr std::size_t SavedFinishedFlagOffset = 0x15;
+    std::size_t activeAiOwners = 0;
+    for (const auto& entry : spawners)
+    {
+        const auto& guid = entry.Key();
+        const std::array<std::uint32_t, 4> words{static_cast<std::uint32_t>(guid.A),
+            static_cast<std::uint32_t>(guid.B), static_cast<std::uint32_t>(guid.C),
+            static_cast<std::uint32_t>(guid.D)};
+        if (std::find(selectedGuids.begin(), selectedGuids.end(), words) == selectedGuids.end())
+        {
+            continue;
+        }
+
+        const auto handle = entry.Value();
+        const auto* fragment = api.IsMassEntityValid(manager, handle)
+            ? static_cast<const std::uint8_t*>(api.FoundableFragment(manager, handle, fragmentType))
+            : nullptr;
+        const int32_t activeAiCount = fragment == nullptr
+            ? -1 : api.GetSpawnerActiveAiCount(handler, guid);
+        if (fragment == nullptr || std::memcmp(fragment, &guid, sizeof(guid)) != 0
+            || (requireFinishedFlag && fragment[SavedFinishedFlagOffset] == 0)
+            || activeAiCount < 0 || activeAiCount != 0)
+        {
+            LOG_WARN("Replay: selected retained spawner is stale, mismatched, unfinished where required, or active-AI count is nonzero/unknown=%d",
+                activeAiCount);
+            return false;
+        }
+        activeAiOwners += static_cast<std::size_t>(activeAiCount);
+        _retainedSpawnerHandles.push_back(handle);
+    }
+
+    LOG_INFO("Replay: selected Mass spawners staged for retirement=%zu active-AI=%llu finished-required=%s",
+        _retainedSpawnerHandles.size(), static_cast<unsigned long long>(activeAiOwners),
+        requireFinishedFlag ? "yes" : "no");
+    return true;
+}
+
+/** Checks pending work and stages inactive selected owners without changing native state. */
+bool SpawnerRegeneration::PreflightInactiveSpawnerRetirement(SDK::UWorld* world,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    std::size_t pendingSelectedRequests = 0;
+    if (!InspectPendingSpawnRequests(world, selectedGuids, &pendingSelectedRequests)
+        || pendingSelectedRequests != 0)
+    {
+        LOG_WARN("Replay: timeline-owned spawner retirement preflight denied; selected pending requests=%llu",
             static_cast<unsigned long long>(pendingSelectedRequests));
         return false;
     }
 
-    LOG_INFO("Replay: selected pending spawn requests=0; native completed-Burst ownership invariant accepted");
+    if (!PrepareSpawnerRetirement(world, selectedGuids, false))
+    {
+        return false;
+    }
+
+    LOG_INFO("Replay: timeline-owned spawner retirement preflight admitted selected-pending-requests=0");
     return true;
 #else
     (void)world;
@@ -418,6 +514,60 @@ bool SpawnerRegeneration::ConfirmNoNativeSpawnerWork(SDK::UWorld* world,
     return false;
 #endif
 }
+
+/** Retires inactive selected owners through Mass and verifies handle and observer cleanup. */
+bool SpawnerRegeneration::RetireInactiveSpawnerBatch(SDK::UWorld* world,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
+{
+#ifdef MODLOADER_CLIENT_BUILD
+    if (!PreflightInactiveSpawnerRetirement(world, selectedGuids))
+    {
+        return false;
+    }
+
+    return RetirePreparedSpawners(world, selectedGuids);
+#else
+    (void)world;
+    (void)selectedGuids;
+    return false;
+#endif
+}
+
+/** Performs synchronous post-tick destruction and checks native handle and observer retirement. */
+bool SpawnerRegeneration::RetirePreparedSpawners(SDK::UWorld* world,
+    const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
+{
+    if (_retainedSpawnerHandles.empty())
+    {
+        return true;
+    }
+
+    void* manager = nullptr;
+    if (!ReadWorldMassEntityManager(world, &manager))
+    {
+        return false;
+    }
+
+    const auto& api = NativeApi::Functions();
+    api.BatchDestroyMassEntities(manager,
+        {_retainedSpawnerHandles.data(), static_cast<std::int32_t>(_retainedSpawnerHandles.size())});
+    const bool anyHandleSurvives = std::ranges::any_of(_retainedSpawnerHandles,
+        [&](const SDK::FMassEntityHandle& handle) { return api.IsMassEntityValid(manager, handle); });
+    std::size_t valid = 0;
+    std::size_t stale = 0;
+    const bool observerRetired = InspectRegisteredSpawnerEntities(world, selectedGuids, &valid, &stale)
+        && valid == 0 && stale == 0;
+    if (anyHandleSurvives || !observerRetired)
+    {
+        LOG_ERROR("Replay: native Mass retirement did not release all selected handles and registrations");
+        return false;
+    }
+
+    LOG_INFO("Replay: native Mass retirement verified handles=%zu", _retainedSpawnerHandles.size());
+    _retainedSpawnerHandles.clear();
+    return true;
+}
+#endif
 
 /** Validates the current authoritative game-thread and finished-set snapshot gates. */
 bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
@@ -435,7 +585,7 @@ bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
 
     if (selectedGuids.size() != matchingFinishedRecords)
     {
-        LOG_WARN("Replay: reset preflight denied; live finished-record target snapshot is empty or inconsistent");
+        LOG_WARN("Replay: reset preflight denied; live finished-record target count is inconsistent");
         return false;
     }
 

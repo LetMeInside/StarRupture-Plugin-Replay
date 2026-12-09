@@ -1,6 +1,6 @@
 /**
- * Supplies immutable FE1 authored foundable rows and separate save-derived ammunition templates.
- * The research catalog records cooked placement provenance and reference-save correlations.
+ * Supplies immutable FE1 authored foundable rows and seven reusable cooked loot presets.
+ * Placement records keep individually authored rows separate from shared preset rows.
  */
 #pragma once
 
@@ -12,16 +12,22 @@
 
 namespace Replay
 {
-/** Stores cooked loot rows and separately identified observed templates keyed by native spawner GUID. */
+/** Stores cooked FE1 placement rows and shared presets keyed by native spawner GUID assignments. */
 class FE1FoundableCatalog final
 {
 public:
+    /** Authored FE1 blue Control Room reward box used for subsequent-completion rewards. */
+    static constexpr std::array<std::uint32_t, 4> ReplayCompletionRewardPlacementGuid{
+        0xBD56A1BD, 0x46E3023F, 0xA4B4629C, 0x5A8040B1};
+
     static constexpr std::size_t ConsideredCount = 99;
     static constexpr std::size_t EmptyRowCount = 32;
-    static constexpr std::size_t ObservedAmmunitionRowCount = 8;
+    static constexpr std::size_t PresetDefinitionCount = 7;
+    static constexpr std::size_t PresetAssignmentCount = 9;
+    static constexpr std::size_t PresetOnlyPlacementCount = 8;
 
     /** Targeted generated-class paths, indexed by FoundableLootRow::ItemClassIndex. */
-    static constexpr std::array<const wchar_t*, 30> ItemClassPaths{{
+    static constexpr std::array<const wchar_t*, 31> ItemClassPaths{{
         L"/Game/Chimera/Items/I_DataItemB3.I_DataItemB3_C",
         L"/Game/Chimera/Weapons/AmmoTypes/I_HeavyAmmoItem.I_HeavyAmmoItem_C",
         L"/Game/Chimera/Items/I_HealthShards.I_HealthShards_C",
@@ -52,25 +58,62 @@ public:
         L"/Game/Chimera/PlayerProgression/Gems/I_ConsumableStatsGem.I_ConsumableStatsGem_C",
         L"/Game/Chimera/PlayerProgression/Gems/I_WeaponReloadSpeedGem.I_WeaponReloadSpeedGem_C",
         L"/Game/Chimera/PlayerProgression/Gems/I_ShieldCooldownGemT2.I_ShieldCooldownGemT2_C",
+        L"/Game/Chimera/Items/I_SerpentSticks.I_SerpentSticks_C",
+    }};
+
+    /** Shares heavy, standard, and optional Serpent Stick rows across two placements. */
+    static constexpr std::array<FoundableLootRow, 3> TrupSoldier1PresetRows{{
+        {1, 100.0f, 200, 300},
+        {3, 100.0f, 200, 300},
+        {30, 50.0f, 1, 1},
+    }};
+    /** Shares shotgun and standard ammunition rows across two placements. */
+    static constexpr std::array<FoundableLootRow, 2> TrupSoldier2PresetRows{{
+        {23, 100.0f, 200, 300},
+        {3, 100.0f, 200, 300},
+    }};
+    /** Supplies the single deterministic Health Shard for the headless soldier. */
+    static constexpr std::array<FoundableLootRow, 1> Trup4PresetRows{{
+        {2, 100.0f, 1, 1},
+    }};
+    /** Supplies the authored ammunition ranges for the shotgun and heavy box. */
+    static constexpr std::array<FoundableLootRow, 2> ShotgunHeavyPresetRows{{
+        {23, 100.0f, 100, 200},
+        {1, 100.0f, 90, 200},
+    }};
+    /** Supplies the authored ammunition ranges for the pistol and standard box. */
+    static constexpr std::array<FoundableLootRow, 2> PistolStandardPresetRows{{
+        {5, 100.0f, 100, 200},
+        {3, 100.0f, 100, 200},
+    }};
+    /** Supplies the authored ammunition ranges for the standard and heavy box. */
+    static constexpr std::array<FoundableLootRow, 2> StandardHeavyPresetRows{{
+        {1, 100.0f, 90, 200},
+        {3, 100.0f, 90, 200},
+    }};
+    /** Supplies the authored ammunition ranges for the standard and shotgun box. */
+    static constexpr std::array<FoundableLootRow, 2> StandardShotgunPresetRows{{
+        {23, 100.0f, 100, 200},
+        {3, 100.0f, 100, 200},
+    }};
+    static constexpr std::array<FoundableLootPreset, PresetDefinitionCount> Presets{{
+        {"FE1_Trup_soldier1", TrupSoldier1PresetRows},
+        {"FE1_Trup_soldier2", TrupSoldier2PresetRows},
+        {"FE1_Trup_4", Trup4PresetRows},
+        {"FE1_M_Lootbox_Ammo_Shotgun_Heavy", ShotgunHeavyPresetRows},
+        {"FE1_M_Lootbox_Ammo_Pistol_Standard", PistolStandardPresetRows},
+        {"FE1_M_Lootbox_Ammo_Standard_Heavy", StandardHeavyPresetRows},
+        {"FE1_M_Lootbox_Ammo_Standard_Shotgun", StandardShotgunPresetRows},
     }};
 
     /** The native entrance body refreshed only with the admitted FE1 batch. */
     static constexpr FoundablePlacement ExteriorCompanionPlacement{
         {0x51BA6A4Cu, 0x4933525Fu, 0x858311A6u, 0xCC39A174u}, 107, 1, false};
 
-    /** Observed FE_Init ammo contents; these are save-derived templates, not authored cooked loot rows. */
-    static constexpr std::array<ObservedLootTemplate, 4> ObservedAmmunitionBoxes{{
-        {{0xF5F7D725u, 0x4B8DAB9Au, 0xF71B2E83u, 0xA7251AE4u}, {{{23, 125}, {1, 121}}}, FoundableInventorySelection::MainInventoryContainer},
-        {{0xB07C7456u, 0x4D3633C9u, 0x8E84A8A1u, 0x47A3671Au}, {{{5, 177}, {3, 161}}}, FoundableInventorySelection::MainInventoryContainer},
-        {{0xFFBAE80Fu, 0x42694799u, 0x26C96BA5u, 0xBFD00DF5u}, {{{1, 145}, {3, 108}}}, FoundableInventorySelection::MainInventoryContainer},
-        {{0x0303749Eu, 0x4B55AFF7u, 0x608E8F90u, 0x9CC3B72Au}, {{{23, 176}, {3, 121}}}, FoundableInventorySelection::MainInventoryContainer},
-    }};
+    static constexpr std::size_t EmptyRowExclusionCount = EmptyRowCount - PresetOnlyPlacementCount;
 
-    static constexpr std::size_t CurrentEmptyRowExclusionCount =
-        EmptyRowCount - ObservedAmmunitionBoxes.size();
-
-    /** Existing 67 interior/entrance placements with authored item rows and the entrance companion. */
-    static constexpr std::array<FoundablePlacement, 67> Placements{{
+    /** Interior and entrance targets backed by authored rows, presets, or both. */
+    static constexpr std::array<FoundablePlacement, 75> Placements{{
         {{0xDBB2C106u, 0x4E677451u, 0x8B85669Bu, 0x080DFDE2u}, 0, 1},
         {{0x2CED0B2Bu, 0x414F05B8u, 0x06093A9Eu, 0xF47B4E82u}, 1, 2},
         {{0x9BC4D1A5u, 0x416EA47Du, 0xF2971E9Au, 0x7C3F6290u}, 3, 2},
@@ -127,7 +170,10 @@ public:
         {{0xA43F28E5u, 0x43147337u, 0x5D2A6586u, 0x6785DCC4u}, 88, 1},
         {{0x21DB11BEu, 0x429EFBADu, 0x7C5B8EA9u, 0x95C94728u}, 89, 1},
         {{0x8FAC7425u, 0x4558325Fu, 0xF9614FB3u, 0xBD343A35u}, 90, 1},
-        {{0x7D47A564u, 0x46BC48DCu, 0x557FD686u, 0xDC9958F8u}, 91, 1},
+        {{0x7D47A564u, 0x46BC48DCu, 0x557FD686u, 0xDC9958F8u}, 91, 1, false,
+            FoundableInventorySelection::MainInventoryContainer, 1},
+        {{0x119B627Fu, 0x48887C22u, 0x97D79382u, 0xBC151CB5u}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 2},
         {{0x8A655A39u, 0x46F608C9u, 0xAC7AFDB1u, 0x970E6B3Au}, 92, 1},
         {{0x21624131u, 0x403064F6u, 0x103927ADu, 0xEA6EF6CFu}, 93, 1},
         {{0x55BC741Bu, 0x43D17A4Eu, 0xA96AD989u, 0xD0819E25u}, 94, 3},
@@ -138,6 +184,20 @@ public:
         {{0xBA70CD0Au, 0x48779BA5u, 0xE0C1F4ADu, 0x9099A3BCu}, 102, 1},
         {{0x9C033251u, 0x4E5FE27Eu, 0xC72AB9A4u, 0xE40E9097u}, 103, 2},
         {{0x0784F2FCu, 0x4F9C18C7u, 0xC382AFA1u, 0xA858D5E1u}, 105, 2},
+        {{0xDD9C36D3u, 0x40CA93ACu, 0xA6E0B998u, 0xAA7E090Au}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 0},
+        {{0x028348ADu, 0x46174788u, 0x0160B5A6u, 0x472FCCC0u}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 0},
+        {{0x542F2102u, 0x476F16B5u, 0xF6210EAFu, 0xAA429E2Cu}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 1},
+        {{0xF5F7D725u, 0x4B8DAB9Au, 0xF71B2E83u, 0xA7251AE4u}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 3},
+        {{0xB07C7456u, 0x4D3633C9u, 0x8E84A8A1u, 0x47A3671Au}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 4},
+        {{0xFFBAE80Fu, 0x42694799u, 0x26C96BA5u, 0xBFD00DF5u}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 5},
+        {{0x0303749Eu, 0x4B55AFF7u, 0x608E8F90u, 0x9CC3B72Au}, 0, 0, false,
+            FoundableInventorySelection::MainInventoryContainer, 6},
         ExteriorCompanionPlacement,
     }};
 
@@ -264,11 +324,11 @@ private:
     }};
 
 public:
-    /** Provides the complete FE1 authored/observed dataset in its original ordering. */
+    /** Provides the complete FE1 authored and shared-preset dataset in deterministic order. */
     static constexpr FoundableLootDefinition Definition()
     {
-        return {"FE1", Placements, LootRows, ItemClassPaths, ObservedAmmunitionBoxes,
-            AuthoredGemRows, ConsideredCount, CurrentEmptyRowExclusionCount};
+        return {"FE1", Placements, LootRows, Presets, ItemClassPaths,
+            AuthoredGemRows, ConsideredCount, EmptyRowExclusionCount};
     }
 };
 }

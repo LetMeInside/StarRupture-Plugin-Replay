@@ -39,6 +39,7 @@ namespace SDK
     class UCrMassPersistentIDSubsystem;
     class UCrMassSaveSubsystem;
     class UCrPopupWindowFlowEvent;
+    class UCrWaitFlowEvent;
     class UMassEnemyAiHandlerSubsystem;
     class UMassEnemySpawnSubsystem;
     class UMassEntitySubsystem;
@@ -92,6 +93,17 @@ public:
     using GetCrAISpawnRequestSubsystemFunction = SDK::UCrAISpawnRequestSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEntitySubsystemFunction = SDK::UMassEntitySubsystem*(__fastcall*)(SDK::UWorld*);
     using IsMassEntityValidFunction = bool(__fastcall*)(const void*, SDK::FMassEntityHandle);
+    /** Matches the native by-value TArrayView with a 32-bit count. */
+    struct NativeEntityHandleView
+    {
+        const SDK::FMassEntityHandle* Data;
+        std::int32_t Num;
+        std::int32_t Padding = 0;
+    };
+    using BatchDestroyMassEntitiesFunction = void(__fastcall*)(void*, NativeEntityHandleView);
+    using GetSpawnerActiveAiCountFunction = std::int32_t(__fastcall*)(
+        SDK::UMassEnemyAiHandlerSubsystem*, const SDK::FGuid&);
+    using EnemySpawnerFragmentTypeFunction = SDK::UScriptStruct*(__fastcall*)();
     using UnregisterExecutedSpawnerGuidFunction = bool(__fastcall*)(SDK::UMassEnemySpawnSubsystem*, SDK::FGuid);
     using HasRequiredCardFunction = bool(__fastcall*)(SDK::ACrMegamachineDoor*);
     using GetMassSaveSubsystemFunction = SDK::UCrMassSaveSubsystem*(__fastcall*)(const SDK::UWorld*);
@@ -120,10 +132,10 @@ public:
     using MainEngineCompletedFunction = void(__fastcall*)(SDK::ACrMegamachineMainEngine*);
     using FlowExecuteFunction = void(__fastcall*)(SDK::UCrFlowSubsystem*, const UC::FString&);
     using FlowDeactivateFunction = void(__fastcall*)(SDK::UCrFlowSubsystem*);
-    using PopupExecuteFunction = void(__fastcall*)(SDK::UCrPopupWindowFlowEvent*, SDK::UWorld*);
+    using PopupExecuteFunction = void(__fastcall*)(SDK::UCrPopupWindowFlowEvent*, SDK::UWorld*, bool);
+    using WaitFlowEventExecuteFunction = void(__fastcall*)(SDK::UCrWaitFlowEvent*, SDK::UWorld*, bool);
     using ShowInfoPopupWindowFunction = void(__fastcall*)(SDK::ACrPlayerControllerBase*,
         SDK::UTexture2D*, SDK::FText*, SDK::FText*, void*);
-    using FTextFromWideStringFunction = SDK::FText*(__fastcall*)(SDK::FText*, const wchar_t*);
     using CreateTransientTextureFunction = SDK::UTexture2D*(__fastcall*)(std::int32_t, std::int32_t,
         SDK::EPixelFormat, SDK::FName, NativeByteView64);
     using RetainObjectFunction = void(__fastcall*)(SDK::UObject*);
@@ -146,6 +158,9 @@ public:
         GetCrAISpawnRequestSubsystemFunction GetCrAISpawnRequestSubsystem = nullptr;
         GetMassEntitySubsystemFunction GetMassEntitySubsystem = nullptr;
         IsMassEntityValidFunction IsMassEntityValid = nullptr;
+        BatchDestroyMassEntitiesFunction BatchDestroyMassEntities = nullptr;
+        GetSpawnerActiveAiCountFunction GetSpawnerActiveAiCount = nullptr;
+        EnemySpawnerFragmentTypeFunction EnemySpawnerFragmentType = nullptr;
         UnregisterExecutedSpawnerGuidFunction UnregisterExecutedSpawnerGuid = nullptr;
         HasRequiredCardFunction HasRequiredCard = nullptr;
         GetMassSaveSubsystemFunction GetMassSaveSubsystem = nullptr;
@@ -175,8 +190,8 @@ public:
         FlowExecuteFunction FlowExecute = nullptr;
         FlowDeactivateFunction FlowDeactivate = nullptr;
         PopupExecuteFunction PopupExecute = nullptr;
+        WaitFlowEventExecuteFunction WaitFlowEventExecute = nullptr;
         ShowInfoPopupWindowFunction ShowInfoPopupWindow = nullptr;
-        FTextFromWideStringFunction FTextFromWideString = nullptr;
         CreateTransientTextureFunction CreateTransientTexture = nullptr;
         RetainObjectFunction RetainObject = nullptr;
         ReleaseObjectFunction ReleaseObject = nullptr;

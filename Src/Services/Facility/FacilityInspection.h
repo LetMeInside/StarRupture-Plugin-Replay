@@ -11,6 +11,7 @@ namespace SDK
     class ACrAISpawner;
     class ULevel;
     class UWorld;
+    class FName;
     struct FGuid;
 }
 
@@ -29,9 +30,13 @@ public:
     /** Checks loaded membership before dereferencing the candidate level. */
     static bool IsLevelResidentInWorld(SDK::UWorld* world, SDK::ULevel* level);
 
-    /** Fails closed while any authored reset cell is loaded or streaming visibility changes. */
+    /** Checks resident and transition arrays against a caller's native package-name predicate.
+     * @param world Current world whose bounded level arrays are inspected.
+     * @param isRelevantCell Predicate receiving the outermost package FName by reference.
+     * @return True only when no relevant cell is loaded or changing visibility.
+     */
     static bool AreAuthoredCellsUnloaded(SDK::UWorld* world,
-        bool (*isRelevantCell)(const char* cellName));
+        bool (*isRelevantCell)(const SDK::FName& cellName));
 
     /** Matches one class name against the supplied actor's superclass chain. */
     static bool IsActorClass(const SDK::AActor* actor, const char* className);

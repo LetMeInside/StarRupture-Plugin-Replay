@@ -23,6 +23,8 @@ static_assert(sizeof(SDK::FName) == 8);
 static_assert(sizeof(SDK::EPixelFormat) == 1);
 static_assert(sizeof(NativeApi::NativeByteView64) == 16);
 static_assert(offsetof(NativeApi::NativeByteView64, Num) == 8);
+static_assert(sizeof(NativeApi::NativeEntityHandleView) == 16);
+static_assert(offsetof(NativeApi::NativeEntityHandleView, Num) == 8);
 static_assert(sizeof(NativeApi::WorldPlayerControllerIterator) == 16);
 static_assert(offsetof(NativeApi::WorldPlayerControllerIterator, Index) == 8);
 
@@ -121,6 +123,9 @@ void NativeApi::BindGameplay(ClientFunctions& candidate, const ResolvedAddresses
     candidate.GetCrAISpawnRequestSubsystem = reinterpret_cast<GetCrAISpawnRequestSubsystemFunction>(addresses.GetCrAISpawnRequestSubsystem);
     candidate.GetMassEntitySubsystem = reinterpret_cast<GetMassEntitySubsystemFunction>(addresses.GetMassEntitySubsystem);
     candidate.IsMassEntityValid = reinterpret_cast<IsMassEntityValidFunction>(addresses.IsMassEntityValid);
+    candidate.BatchDestroyMassEntities = reinterpret_cast<BatchDestroyMassEntitiesFunction>(addresses.BatchDestroyMassEntities);
+    candidate.GetSpawnerActiveAiCount = reinterpret_cast<GetSpawnerActiveAiCountFunction>(addresses.GetSpawnerActiveAiCount);
+    candidate.EnemySpawnerFragmentType = reinterpret_cast<EnemySpawnerFragmentTypeFunction>(addresses.EnemySpawnerFragmentType);
     candidate.UnregisterExecutedSpawnerGuid = reinterpret_cast<UnregisterExecutedSpawnerGuidFunction>(addresses.UnregisterExecutedSpawnerGuid);
     candidate.HasRequiredCard = reinterpret_cast<HasRequiredCardFunction>(addresses.HasRequiredCard);
     candidate.GetMassSaveSubsystem = reinterpret_cast<GetMassSaveSubsystemFunction>(addresses.GetMassSaveSubsystem);
@@ -170,8 +175,8 @@ void NativeApi::BindPresentation(ClientFunctions& candidate, const ResolvedAddre
     candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
     candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
     candidate.PopupExecute = reinterpret_cast<PopupExecuteFunction>(addresses.PopupExecute);
+    candidate.WaitFlowEventExecute = reinterpret_cast<WaitFlowEventExecuteFunction>(addresses.WaitFlowEventExecute);
     candidate.ShowInfoPopupWindow = reinterpret_cast<ShowInfoPopupWindowFunction>(addresses.ShowInfoPopupWindow);
-    candidate.FTextFromWideString = reinterpret_cast<FTextFromWideStringFunction>(addresses.FTextFromWideString);
     candidate.CreateTransientTexture = reinterpret_cast<CreateTransientTextureFunction>(addresses.CreateTransientTexture);
     candidate.RetainObject = reinterpret_cast<RetainObjectFunction>(addresses.RetainObject);
     candidate.ReleaseObject = reinterpret_cast<ReleaseObjectFunction>(addresses.ReleaseObject);
@@ -185,6 +190,7 @@ bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
         && functions.GetMassEnemySpawnSubsystem && functions.GetMassEnemyAiHandlerSubsystem
         && functions.GetCrAISpawnRequestSubsystem && functions.GetMassEntitySubsystem
         && functions.IsMassEntityValid && functions.UnregisterExecutedSpawnerGuid
+        && functions.BatchDestroyMassEntities && functions.GetSpawnerActiveAiCount && functions.EnemySpawnerFragmentType
         && functions.HasRequiredCard && functions.GetMassSaveSubsystem
         && functions.FoundableGetIds && functions.FoundableGetItems
         && functions.FoundableBuilt && functions.FoundableFragment && functions.FoundableInventoryType
@@ -196,7 +202,8 @@ bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
         && functions.SaveInfectionActorRawData && functions.ConstructMapHelper
         && functions.RemoveMapEntry && functions.RemoveExecutedGuid && functions.MainEngineCompleted
         && functions.FlowExecute && functions.FlowDeactivate && functions.PopupExecute
-        && functions.ShowInfoPopupWindow && functions.FTextFromWideString
+        && functions.WaitFlowEventExecute
+        && functions.ShowInfoPopupWindow
         && functions.CreateTransientTexture && functions.RetainObject && functions.ReleaseObject
         && IsResolvedField(functions.LiveDoorWasOpened)
         && IsResolvedField(functions.LiveFinishedSpawnerGuids)

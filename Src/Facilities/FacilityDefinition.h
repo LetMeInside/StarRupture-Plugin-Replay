@@ -47,7 +47,8 @@ struct FacilityDefinition
 #ifdef MODLOADER_CLIENT_BUILD
     CompletionMessageClassification (*OnLocalCompletionBeginning)(
         SDK::ACrMegamachineMainEngine* station);
-    void (*OnLocalCompletion)(SDK::ACrMegamachineMainEngine* station);
+    bool (*OnLocalCompletion)(SDK::ACrMegamachineMainEngine* station,
+        CompletionMessageClassification classification, bool* replayRewardGranted);
     const FacilityResetPlan& (*ResetPlan)();
     bool (*RestrictKeycard)(const SDK::ACrMegamachineDoor* door);
 #ifdef _DEBUG

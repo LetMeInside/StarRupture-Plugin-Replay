@@ -19,7 +19,7 @@ namespace Replay
 struct FacilityRuntimeState
 {
     bool SaveLoadRearmPending = false;
-    bool SaveLoadAdmissionWaitingForCells = false;
+    bool SaveLoadAdmissionDeferred = false;
     bool RegenerationCooldownAdmissionWaiting = false;
     bool RegenerationCooldownAdmissionAttempted = false;
     bool ResetCellResidencyKnown = false;
@@ -27,6 +27,8 @@ struct FacilityRuntimeState
     bool ResetBatchAttempted = false;
     bool ResetBatchApplied = false;
     bool ResetBatchMutationStarted = false;
+    bool FoundableRepresentationRetryPending = false;
+    bool FoundableRepresentationUsesInputContainer = false;
     bool RuntimeEvaluationQueued = false;
     bool FinaleReplayAttempted = false;
     bool FinaleReplayPrepared = false;
@@ -45,6 +47,8 @@ struct FacilityRuntimeState
     SDK::UWorld* PendingRearmWorld = nullptr;
     SDK::UWorld* EligibleWorld = nullptr;
     SDK::UWorld* ResetBatchWorld = nullptr;
+    std::uint32_t FoundableRepresentationPersistentId = 0;
+    std::array<std::uint32_t, 4> FoundableRepresentationSpawnerGuid{};
     SDK::UWorld* FinaleReplayWorld = nullptr;
     SDK::ULevel* FinaleReplayLevel = nullptr;
     std::uint8_t FinaleActorBeginPlayMask = 0;

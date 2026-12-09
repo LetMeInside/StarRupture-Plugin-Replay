@@ -5,6 +5,9 @@
 #include "FacilityRuntimeState.h"
 #include <cmath>
 
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#include "Config/Config.h"
+#endif
 #include "plugin_helpers.h"
 
 namespace Replay
@@ -45,6 +48,10 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.RegenerationAttemptIdentity = 0;
     state.IncompleteReplayRestorationFailed = false;
     state.ResetBatchMutationStarted = false;
+    state.FoundableRepresentationRetryPending = false;
+    state.FoundableRepresentationUsesInputContainer = false;
+    state.FoundableRepresentationPersistentId = 0;
+    state.FoundableRepresentationSpawnerGuid = {};
     state.PreparedFinaleHandoffIdentity = 0;
     state.FinaleReplayHandoffRetired = false;
     state.QueuedContinuationIdentity = 0;
@@ -284,7 +291,15 @@ void FacilityVacancyLifecycle::AdvanceRegenerationCooldown(FacilityRuntimeState&
         InvalidateClock(state);
         return;
     }
-    if (gameplaySeconds - state.RegenerationCooldownStartGameplaySeconds < 3600.0)
+    double cooldownDurationSeconds = 3600.0;
+#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+    IPluginSelf* self = GetSelf();
+    if (self->config->ReadBool(self, "Debug", ReplayConfig::ShortRegenerationCooldownKey, false))
+    {
+        cooldownDurationSeconds = 60.0;
+    }
+#endif
+    if (gameplaySeconds - state.RegenerationCooldownStartGameplaySeconds < cooldownDurationSeconds)
     {
         return;
     }
@@ -371,6 +386,10 @@ void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld
     state.RegenerationCooldownExpired = false;
     state.RegenerationCooldownAdmissionWaiting = false;
     state.RegenerationCooldownAdmissionAttempted = false;
+    state.FoundableRepresentationRetryPending = false;
+    state.FoundableRepresentationUsesInputContainer = false;
+    state.FoundableRepresentationPersistentId = 0;
+    state.FoundableRepresentationSpawnerGuid = {};
     state.VacancyOccupancyKnown = false;
     state.VacancyObservationActive = false;
     state.VacancyOccupied = false;
@@ -401,7 +420,7 @@ bool FacilityVacancyLifecycle::IsCurrentTicket(const FacilityRuntimeState& state
         && state.RegenerationCooldownExpired;
 }
 
-/** Starts one full 3,600-second cooldown after qualified completion and departure. */
+/** Starts the gameplay cooldown after qualified completion and departure. */
 void FacilityVacancyLifecycle::StartRegenerationCooldown(FacilityRuntimeState& state,
     double gameplaySeconds)
 {
@@ -417,7 +436,7 @@ void FacilityVacancyLifecycle::StartRegenerationCooldown(FacilityRuntimeState& s
     state.RegenerationCooldownExpired = false;
     state.RegenerationCooldownAdmissionWaiting = false;
     state.RegenerationCooldownAdmissionAttempted = false;
-    LOG_INFO("Replay: one-hour regeneration cooldown started after qualified departure world-load=%llu cooldown=%llu",
+    LOG_INFO("Replay: regeneration cooldown started after qualified departure world-load=%llu cooldown=%llu",
         static_cast<unsigned long long>(state.WorldLoadIdentity),
         static_cast<unsigned long long>(state.RegenerationCooldownIdentity));
 }

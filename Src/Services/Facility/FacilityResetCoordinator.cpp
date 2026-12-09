@@ -69,7 +69,7 @@ bool FacilityResetCoordinator::ResetOrdinarySpawnerBatch(SDK::UWorld* world,
         return false;
     }
 
-    if (!_spawners.PreflightSpawnerBatch(world, matchingBefore, selectedGuids))
+    if (!_spawners.PreflightSpawnerBatch(world, matchingBefore, selectedGuids, true))
     {
         return false;
     }
@@ -573,6 +573,24 @@ bool FacilityResetCoordinator::PrepareEncounterRegenerationBatches(SDK::UWorld* 
         static_cast<unsigned long long>(selectedEnemyTargets));
     if (!foundables.Prepare(world, entityManager))
     {
+        std::array<std::uint32_t, 4> spawnerGuid{};
+        std::uint32_t persistentId = 0;
+        bool usesInputContainer = false;
+        if (foundables.GetResidentDeferral(&spawnerGuid, &persistentId, &usesInputContainer))
+        {
+            _state.FoundableRepresentationRetryPending = true;
+            _state.FoundableRepresentationSpawnerGuid = spawnerGuid;
+            _state.FoundableRepresentationPersistentId = persistentId;
+            _state.FoundableRepresentationUsesInputContainer = usesInputContainer;
+            _state.ResetBatchAttempted = false;
+            _state.ResetBatchApplied = false;
+            _state.ResetBatchMutationStarted = false;
+            _state.ResetBatchWorld = nullptr;
+            _state.EligibleWorld = nullptr;
+            _state.ResetSpawnerGuids.clear();
+            LOG_INFO("Replay: foundable preflight deferred for retiring Mass representation placement=%08X-%08X-%08X-%08X persistent-id=%u; no live reset mutation occurred",
+                spawnerGuid[0], spawnerGuid[1], spawnerGuid[2], spawnerGuid[3], persistentId);
+        }
         cancelFinalePreparation = true;
         LOG_WARN("Replay: %s reset denied before live mutation; complete foundable preparation failed", _plan.FacilityName);
         return false;

@@ -33,6 +33,7 @@ struct CompletionPresentationPolicy
     bool (*MatchesPopup)(const SDK::UCrFlowEventBase* event);
     const wchar_t* ReplayTitle;
     const wchar_t* ReplayBody;
+    const wchar_t* ReplayRewardAppend;
     const wchar_t* FirstCompletionAppend;
     CompletionArtwork& Artwork;
 };

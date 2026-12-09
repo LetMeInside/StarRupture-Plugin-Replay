@@ -94,7 +94,10 @@ void __fastcall GameplayCompletionService::OnCompletedDetour(
             && facility->Completion->MatchesStation(station)
             && facility->OnLocalCompletion != nullptr)
         {
-            facility->OnLocalCompletion(station);
+            bool rewardGranted = false;
+            const bool accepted = facility->OnLocalCompletion(
+                station, candidate.Classification, &rewardGranted);
+            CompletionPresentation::ConfirmLocalCompletion(world, facility, accepted, rewardGranted);
         }
     }
 }

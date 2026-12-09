@@ -71,7 +71,7 @@ bool FacilityInspection::IsLevelResidentInWorld(SDK::UWorld* world,
 
 /** Checks only the world's bounded resident and visibility-transition level arrays. */
 bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
-    bool (*isRelevantCell)(const char* cellName))
+    bool (*isRelevantCell)(const SDK::FName& cellName))
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || isRelevantCell == nullptr)
@@ -88,13 +88,13 @@ bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
                 return true;
             }
 
-            std::string packageName;
-            if (!FacilityInspection::GetLevelCellPackageName(level, &packageName))
+            SDK::UObject* outermost = level;
+            while (outermost->Outer != nullptr)
             {
-                return true;
+                outermost = outermost->Outer;
             }
 
-            if (isRelevantCell(packageName.c_str()))
+            if (isRelevantCell(outermost->Name))
             {
                 return true;
             }

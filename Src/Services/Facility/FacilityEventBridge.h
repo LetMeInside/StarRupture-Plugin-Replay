@@ -49,9 +49,19 @@ private:
     /** Advances armed cooldowns and dispatches one attempt at a current safe opportunity. */
     static void ProcessRegenerationCooldowns(SDK::UWorld* world);
 
+    /** Accumulates deltaSeconds and opens observations after one second; invalid deltas do not advance it.
+     * @param deltaSeconds Engine-provided elapsed time for this rendered callback.
+     * @return True when the shared observation interval is due.
+     */
+    bool ShouldRunBoundedObservations(float deltaSeconds);
+
+    /** Schedules one early observation after a world, save or experience boundary. */
+    void RequestImmediateObservation();
+
     /** Reports a supplied world name using the existing bounded observation buffer. */
     static void LogWorldBoundary(const char* format, const char* worldName);
 
     IPluginSelf* _self = nullptr;
+    double _observationElapsedSeconds = 1.0;
 };
 }

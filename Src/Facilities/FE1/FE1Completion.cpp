@@ -13,6 +13,7 @@
 #undef max
 #include "Chimera_classes.hpp"
 #include "CoreUObject_classes.hpp"
+#include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
@@ -29,6 +30,8 @@ namespace
         L"<size size=\"larger\">Remember to return regularly to keep the facility free of Vermin. Continued operational efficiency is expected, not optional.</>";
     constexpr wchar_t FirstCompletionAppend[] =
         L"\r\n\r\n<size size=\"larger\">The Claywood Corporation recommends regular inspections of the facility to prevent Vermin recolonization and ensure continued operational efficiency.</>";
+    constexpr wchar_t ReplayRewardAppend[] =
+        L"\r\n\r\n<size size=\"larger\">The Claywood Corporation has authorized a special reward. Collect it from the Control Room supply crate.</>";
 }
 
 const CompletionPresentationPolicy& FE1Completion::Policy()
@@ -42,35 +45,39 @@ const CompletionPresentationPolicy& FE1Completion::Policy()
         MatchesPopup,
         ReplayTitle,
         ReplayBody,
+        ReplayRewardAppend,
         FirstCompletionAppend,
         artwork
     };
     return policy;
 }
 
-/** Confirms exact popup class, object name and authored FE1 flow outer. */
+/** Matches only the authored FE1 popup by event type, cooked image and context.
+ * @param event Native flow event from the current flow array or Execute callback.
+ * @return True when its exact image package and authored popup context match FE1.
+ */
 bool FE1Completion::MatchesPopup(
     const SDK::UCrFlowEventBase* event)
 {
-    if (event == nullptr || event->Class == nullptr || event->Outer == nullptr)
+    if (event == nullptr || event->Class == nullptr)
     {
         return false;
     }
 
-    if (event->Class != SDK::UCrPopupWindowFlowEvent::StaticClass())
-    {
-        return false;
-    }
-
-    if (event->Class->GetName() != "CrPopupWindowFlowEvent"
-        || event->GetName() != "CrPopupWindowFlowEvent_0"
-        || event->Outer->GetName() != "After_ForgottenEngine_Activation_Flow")
+    if (event->Class->GetName() != "CrPopupWindowFlowEvent")
     {
         return false;
     }
 
     const auto* popupEvent = static_cast<const SDK::UCrPopupWindowFlowEvent*>(event);
-    return popupEvent->Context.ToString() == "OnClientPopup"
+    const SDK::UObject* image = popupEvent->Image;
+    const bool exactImage = image != nullptr && image->Class != nullptr
+        && image->Class->GetName() == "Texture2D" && image->Outer != nullptr
+        && image->Outer->Name.GetRawString()
+            == "/Game/Chimera/UI/ForgottenEngine/T_Popup_AfterFe"
+        && image->Name.GetRawString() == "T_Popup_AfterFe";
+    return exactImage
+        && popupEvent->Context.ToString() == "OnClientPopup"
         && popupEvent->ContextValue.ToString() == "FECompleted";
 }
 }

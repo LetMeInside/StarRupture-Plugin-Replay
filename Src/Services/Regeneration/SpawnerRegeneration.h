@@ -19,6 +19,7 @@ namespace SDK
     class ACrGameStateBase;
     class UMassEnemySpawnSubsystem;
     class UWorld;
+    struct FMassEntityHandle;
 }
 
 namespace Replay
@@ -39,6 +40,8 @@ class SpawnerRegeneration final
 public:
     /** Borrows loader interfaces and stores the supplied selection policy by value. */
     SpawnerRegeneration(IPluginSelf* self, SpawnerResetSelection selection);
+    /** Releases the temporary batch of borrowed native handles. */
+    ~SpawnerRegeneration();
 
     /** Captures the live subsystem and selected and unrelated finished GUIDs. */
     bool PrepareSpawnerBatch(SDK::UWorld* world,
@@ -50,6 +53,13 @@ public:
     /** Checks current-world and game-thread authority, residency and pending work. */
     bool PreflightSpawnerBatch(SDK::UWorld* world,
         std::size_t matchingFinishedRecords,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+        bool retireCompletedSpawners = false);
+    /** Checks inactive timeline-owned spawners without requiring ordinary finished markers. */
+    bool PreflightInactiveSpawnerRetirement(SDK::UWorld* world,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
+    /** Retires inactive timeline-owned spawners and verifies native observer cleanup. */
+    bool RetireInactiveSpawnerBatch(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
     /** Unregisters selected native GUIDs and verifies live records and progression. */
     bool ApplyFinishedSpawnerReset(SDK::UWorld* world,
@@ -88,9 +98,22 @@ private:
     /** Rejects a batch with a resident target actor or unreadable residency evidence. */
     bool ConfirmNoResidentCatalogActors(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
-    /** Rejects selected GUIDs with outstanding Mass registrations or requests. */
-    bool ConfirmNoNativeSpawnerWork(SDK::UWorld* world,
+    /** Checks requests separately from registrations and stages permitted native retirement. */
+    bool PrepareNativeSpawnerWork(SDK::UWorld* world,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+        bool retireCompletedSpawners);
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Stages only valid, matching finished native owners with zero active AI. */
+    bool PrepareCompletedSpawnerRetirement(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
+    /** Stages exact spawner fragments with no active AI, optionally requiring completion. */
+    bool PrepareSpawnerRetirement(SDK::UWorld* world,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
+        bool requireFinishedFlag);
+    /** Destroys selected handles through Mass and verifies observer cleanup before rearming GUIDs. */
+    bool RetirePreparedSpawners(SDK::UWorld* world,
+        const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
+#endif
     /** Verifies the current-world, game-thread and finished GUID count gates. */
     bool CanInspectSpawnerBatch(SDK::UWorld* world,
         std::size_t matchingFinishedRecords,
@@ -126,5 +149,8 @@ private:
 
     IPluginSelf* _self;
     SpawnerResetSelection _selection;
+#ifdef MODLOADER_CLIENT_BUILD
+    std::vector<SDK::FMassEntityHandle> _retainedSpawnerHandles;
+#endif
 };
 }

@@ -1,4 +1,4 @@
-/** Describes authored loot, observed templates and supplied inventory selection. */
+/** Describes individually authored loot rows, reusable preset rows, and inventory selection. */
 #pragma once
 
 #ifdef MODLOADER_CLIENT_BUILD
@@ -27,7 +27,14 @@ enum class FoundableInventorySelection
         int MaximumQuantity;
     };
 
-    /** Associates a placed spawner with its consecutive rows in the catalog. */
+    /** Stores one immutable shared native loot preset with its authored row order. */
+    struct FoundableLootPreset
+    {
+        const char* Name;
+        std::span<const FoundableLootRow> Rows;
+    };
+
+    /** Associates a placed spawner with its authored rows and an optional shared preset. */
     struct FoundablePlacement
     {
         std::array<std::uint32_t, 4> SpawnerGuid;
@@ -35,21 +42,7 @@ enum class FoundableInventorySelection
         std::size_t LootRowCount;
         bool RequiresSecondColumn = false;
         FoundableInventorySelection Inventory = FoundableInventorySelection::PreferPopulatedInput;
-    };
-
-    /** Stores one fixed native item stack copied from the retained FE_Init save evidence. */
-    struct ObservedLootStack
-    {
-        std::size_t ItemClassIndex;
-        int Quantity;
-    };
-
-    /** Associates a persistent spawner with its observed two-stack template. */
-    struct ObservedLootTemplate
-    {
-        std::array<std::uint32_t, 4> SpawnerGuid;
-        std::array<ObservedLootStack, 2> Stacks;
-        FoundableInventorySelection Inventory;
+        std::size_t PresetIndex = static_cast<std::size_t>(-1);
     };
 
     /** Maps each authored Gem row to the tier that replacement selection must preserve. */
@@ -59,14 +52,14 @@ enum class FoundableInventorySelection
         ReplayLemTier Tier;
     };
 
-    /** Borrows ordered authored data and separate observed templates for one reset. */
+    /** Borrows placement rows and shared preset definitions for one reset. */
     struct FoundableLootDefinition
     {
         const char* FacilityName;
         std::span<const FoundablePlacement> Placements;
         std::span<const FoundableLootRow> LootRows;
+        std::span<const FoundableLootPreset> Presets;
         std::span<const wchar_t* const> ItemClassPaths;
-        std::span<const ObservedLootTemplate> ObservedTemplates;
         std::span<const AuthoredLemRow> AuthoredLemRows;
         std::size_t ConsideredCount;
         std::size_t EmptyRowExclusionCount;
@@ -75,6 +68,16 @@ enum class FoundableInventorySelection
         std::span<const FoundableLootRow> GetLootRows(const FoundablePlacement& placement) const
         {
             return LootRows.subspan(placement.FirstLootRow, placement.LootRowCount);
+        }
+
+        /** Returns the shared preset rows assigned to a placement, or an empty span. */
+        std::span<const FoundableLootRow> GetPresetRows(const FoundablePlacement& placement) const
+        {
+            if (placement.PresetIndex == static_cast<std::size_t>(-1))
+            {
+                return {};
+            }
+            return Presets[placement.PresetIndex].Rows;
         }
     };
 }

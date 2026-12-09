@@ -50,10 +50,10 @@ namespace
         "48 8B C4 48 89 58 08 48 89 70 10 57 48 83 EC 60 33 F6 48 8D 99 80 00 00 00";
     constexpr char PopupExecutePattern[] =
         "40 56 57 48 81 EC 98 00 00 00 48 83 79 40 00 48 8B F2 48 8B F9";
+    constexpr char WaitFlowEventExecutePattern[] =
+        "48 89 5C 24 18 55 56 57 48 8D 6C 24 B9 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 37 80 3D ?? ?? ?? ?? 00 48 8B FA 48 8B D9 74 ?? 48 85 D2 74 ?? 48 8B CA E8 ?? ?? ?? ?? 48 89 7B 50";
     constexpr char ShowInfoPopupWindowPattern[] =
         "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E9 48 81 EC D8 00 00 00 48 8B 75 7F";
-    constexpr char FTextFromWideStringPattern[] =
-        "40 53 48 83 EC 30 48 8B D9 48 8D 4C 24 20 E8 1D 42 F3 FF 48 8B D0 48 8B CB E8 12 FD FF FF";
     constexpr char TextureCreateTransientPattern[] =
         "48 89 5C 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 A0 48 81 EC 60 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 50 4C 8B AD C0 00 00 00 44 8B E1 41 0F B6 C0 44 8B FA 88 44 24 50 49 8B D9";
     constexpr char UObjectAddRefPattern[] =
@@ -171,6 +171,15 @@ bool Fingerprints::BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
 bool Fingerprints::ResolveMassAdmission(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
+    const bool retirementBindingsResolved = BindAddress(scanner, self,
+        addresses.BatchDestroyMassEntities, "FMassEntityManager::BatchDestroyEntities",
+        "48 89 54 24 10 53 56 57 41 54 41 55 41 56 41 57 48 83 EC 70 8B 41 68 48 8D")
+        && BindAddress(scanner, self, addresses.GetSpawnerActiveAiCount,
+            "UMassEnemyAiHandlerSubsystem::GetActiveAiCount",
+            "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 1E BD 56 F8 4C 8B C3 48 8D 4E 30 8B D0 E8 B0 D1 67 F8 83")
+        && BindAddress(scanner, self, addresses.EnemySpawnerFragmentType,
+            "FMassEnemySpawnerFragment::StaticStruct",
+            "48 83 EC 28 48 8B 05 BD 26 A1 05 48 85 C0 75 22 E8 4B 03 FE FF 48 8B D0 4C 8D 05 11 B7 03 04 48 8D 0D 0A 3F 00 00 E8 D5 42 AE F8 48 89 05 96 26 A1 05 48 83 C4 28 C3");
     addresses.GetMassEnemyAiHandlerSubsystem = ResolveNativeCallTarget(scanner, self,
             "UWorld::GetSubsystem<UMassEnemyAiHandlerSubsystem>",
             "48 89 5C 24 10 56 48 83 EC 20 0F B6 F2 48 8B D9 E8 ?? ?? ?? ?? 83 F8 03 74 ?? 80 BB 38 04 00 00 0A 75 ?? 48 8B CB 48 89 7C 24 30 E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8B F8 48 85 C0 74 ?? 48 8B CB E8 ?? ?? ?? ?? 48 8B D0 44 0F B6 C6 48 8B CF E8",
@@ -189,7 +198,7 @@ bool Fingerprints::ResolveMassAdmission(IPluginSelf* self, IPluginHookScanner* s
         "UMassEntitySubsystem::EntityManager", "UMassEntitySubsystem", "EntityManager",
         PLUGIN_FIELD_NATIVE, 0x10, 0x38, g_massEntityManagerRows, 1,
         &addresses.MassEntityManager.Offset, &addresses.MassEntityManager.Size);
-    return addresses.GetMassEnemyAiHandlerSubsystem != 0
+    return retirementBindingsResolved && addresses.GetMassEnemyAiHandlerSubsystem != 0
         && addresses.GetMassEntitySubsystem != 0 && addresses.IsMassEntityValid != 0
         && handlerMapResolved && addresses.HandlerSpawners.Offset >= 0
         && addresses.HandlerSpawners.Size == sizeof(SDK::TMap<SDK::FGuid, SDK::FMassEntityHandle>)
@@ -281,11 +290,11 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
     addresses.GetWorldNumPlayerControllers = ResolveNativeAddress(scanner, self,
         "UWorld::GetNumPlayerControllers",
         "8B 81 78 02 00 00 C3 CC CC CC CC CC CC CC CC CC 48 83 C1 58 E9 ?? ?? ?? ??",
-        PLUGIN_SCAN_FUNCTION_START);
+        PLUGIN_SCAN_CODE);
     addresses.GetWorldPlayerControllerIterator = ResolveNativeAddress(scanner, self,
         "UWorld::GetPlayerControllerIterator",
         "48 8D 81 70 02 00 00 C7 42 08 00 00 00 00 48 89 02 48 8B C2 C3",
-        PLUGIN_SCAN_FUNCTION_START);
+        PLUGIN_SCAN_CODE);
     addresses.HasRequiredCard = ResolveNativeAddress(scanner, self,
         "ACrMegamachineDoor::HasRequiredCard",
         "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",
@@ -457,10 +466,10 @@ bool Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* sc
             "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern)
         && BindAddress(scanner, self, addresses.PopupExecute,
             "UCrPopupWindowFlowEvent::Execute", PopupExecutePattern)
+        && BindAddress(scanner, self, addresses.WaitFlowEventExecute,
+            "UCrWaitFlowEvent::Execute", WaitFlowEventExecutePattern)
         && BindAddress(scanner, self, addresses.ShowInfoPopupWindow,
             "ACrPlayerControllerBase::ShowInfoPopupWindow", ShowInfoPopupWindowPattern)
-        && BindAddress(scanner, self, addresses.FTextFromWideString,
-            "FText::FromString(const WIDECHAR*)", FTextFromWideStringPattern)
         && ResolveArtwork(self, scanner, addresses);
 }
 

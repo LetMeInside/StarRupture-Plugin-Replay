@@ -1,5 +1,5 @@
 /**
- * Prepares and commits the complete authored foundable inventory reset.
+ * Prepares and commits each selected foundable's authored and shared-preset inventory rows.
  * One game-thread operation owns its temporary Unreal inventories until scope exit.
  */
 #pragma once
@@ -10,6 +10,7 @@
 #include "Services/Loot/LemCatalog.h"
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <random>
 
 struct IPluginSelf;
@@ -33,6 +34,13 @@ namespace Replay
 class FoundableRegeneration final
 {
 public:
+    /** Describes whether the exact saved Mass inventory can be safely prepared. */
+    enum class ResidentRepresentationStatus : std::uint8_t
+    {
+        Unavailable,
+        Resident,
+        Retired
+    };
 
     /** Starts accounting for a synchronous reset using the plugin's native interfaces and logger. */
     FoundableRegeneration(IPluginSelf* self, FoundableLootDefinition definition);
@@ -49,6 +57,19 @@ public:
     /** Publishes prepared contents after the caller applies the admitted ordinary-spawner reset. */
     void Commit();
 
+    /** Checks only the previously blocked persistent inventory without preparing a reset batch. */
+    static ResidentRepresentationStatus CheckResidentRepresentation(SDK::UWorld* world,
+        const std::array<std::uint32_t, 4>& spawnerGuid, std::uint32_t persistentId,
+        bool usesInputContainer);
+
+    /** Awards two distinct Tier 3 LEMs through the resident Control Room box's native storage. */
+    static bool AwardReplayCompletionReward(IPluginSelf* self, SDK::UWorld* world,
+        const std::array<std::uint32_t, 4>& spawnerGuid);
+
+    /** Returns the exact target identity when preparation stopped on a resident representation. */
+    bool GetResidentDeferral(std::array<std::uint32_t, 4>* spawnerGuid,
+        std::uint32_t* persistentId, bool* usesInputContainer) const;
+
 private:
     /** Native implementation details and resolved bindings, defined in the implementation file. */
     struct Native;
@@ -61,7 +82,6 @@ private:
         std::uint32_t PersistentId = 0;
         std::array<std::uint32_t, 4> SpawnerGuid{};
         bool UsesInputContainer = false;
-        bool IsAmmunitionBox = false;
     };
 
     /** Loads the catalog-authored item CDOs and registers them with the authoritative item database. */
@@ -92,28 +112,21 @@ private:
     /** Validates one live inventory and stages removal and replacement using its native slot layout. */
     bool PrepareTarget(Target& target, const FoundablePlacement& placement);
 
-    /** Replaces one observed ammo-box inventory from the retained fixed two-stack template. */
-    bool PrepareAmmunitionTarget(Target& target,
-        const ObservedLootTemplate& ammunitionBox);
-
     /** Creates independent native storage, copies its slot rules, and clears only the staged contents. */
     bool StageTargetInventory(Target& target);
-
-    /** Reconstructs one observed quantity as effective-MaxStack-bounded native item stacks. */
-    bool InsertObservedStack(Target& target, const ObservedLootStack& observedStack);
 
     /** Creates one bounded native stack with a fresh item identity and inserts it through the native container. */
     bool InsertNativeStack(Target& target, SDK::UAuItemDataBase* item, int quantity,
         std::int32_t& uninserted);
 
-    /** Reports nonempty inventories with a provable shortfall against guaranteed authored quantities. */
+    /** Reports nonempty inventories with a shortfall against guaranteed authored or preset rows. */
     bool HasAuthoredLootShortfall(const SDK::FCrItemsStorageContainer& storage,
         const FoundablePlacement& placement) const;
 
     /** Clears all occupied slots of a stage using the original inventory item removal operation. */
     bool RemoveStoredItems(SDK::FCrItemsStorageContainer& storage);
 
-    /** Rolls one authored row once and inserts its full quantity as valid native stacks. */
+    /** Rolls one catalog row once and inserts its full quantity as valid native stacks. */
     bool InsertLootRow(Target& target, const FoundablePlacement& placement,
         const FoundableLootRow& row);
 
@@ -123,6 +136,18 @@ private:
 
     /** Reports a failed preparation step without touching live inventories. */
     bool Fail(const char* reason);
+
+    /** Loads, validates and registers two distinct Tier 3 LEM definitions for the reward. */
+    static bool ResolveReplayRewardLems(SDK::UWorld* world,
+        std::array<SDK::UAuItemDataBase*, 2>& items);
+
+    /** Preflights both reward stacks on a native inventory copy before mutating the live box. */
+    static bool CanInsertReplayReward(const SDK::FCrItemsStorageContainer& live,
+        SDK::UScriptStruct* storageType, const std::array<SDK::UAuItemDataBase*, 2>& items);
+
+    /** Inserts both selected LEMs into the live resident container and confirms both native merges. */
+    static std::uint32_t InsertReplayReward(SDK::FCrItemsStorageContainer& live,
+        const std::array<SDK::UAuItemDataBase*, 2>& items);
 
     IPluginSelf* _self;
     FoundableLootDefinition _definition;
@@ -142,11 +167,15 @@ private:
     std::size_t _partiallyLooted = 0;
     std::size_t _classesResolved = 0;
     std::size_t _lemRowsSelected = 0;
-    std::size_t _ammunitionBoxesRestored = 0;
+    std::size_t _presetPlacementsApplied = 0;
     std::size_t _generatedStacks = 0;
     std::size_t _committed = 0;
     std::size_t _failures = 0;
     bool _prepared = false;
+    bool _residentDeferral = false;
+    bool _residentDeferralUsesInputContainer = false;
+    std::uint32_t _residentDeferralPersistentId = 0;
+    std::array<std::uint32_t, 4> _residentDeferralSpawnerGuid{};
 };
 }
 #endif

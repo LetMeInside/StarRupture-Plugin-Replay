@@ -20,6 +20,7 @@ namespace SDK
     class ACrMegamachineDoor;
     class ACrMegamachineMainEngine;
     class ACrTimelineEvent;
+    class UClass;
     class ULevel;
     class UWorld;
     struct FGuid;
@@ -53,7 +54,8 @@ public:
     static void OnRegenerationCooldownAdmission(const RegenerationCooldownTicket& ticket);
 
     /** Accepts the shared native completion notification for the exact FE1 station only. */
-    static void ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station);
+    static bool ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station,
+        CompletionMessageClassification classification, bool* replayRewardGranted);
 
     /** Captures scalar FE1 station state before shared native OnCompleted forwarding. */
     static CompletionMessageClassification CaptureLocalCompletionRecord(
@@ -72,12 +74,17 @@ public:
     /** Confirms shared authority, occupancy and authored-cell regeneration admission. */
     static bool HasSharedRegenerationAdmission(SDK::UWorld* world);
 
-    /** Reconsiders only held admissions at a bounded game-thread cell-residency edge. */
+    /** Reconsiders deferred save and vacancy admissions at the existing cell-residency edge. */
     static void ObserveResetCellResidency(SDK::UWorld* world);
 
     /** Finds the selected timeline record without adding or recreating a save entry. */
     static bool ReadStationRecord(SDK::ACrGameStateBase* gameState,
         SDK::FMegamachineTimelineDeviceSaveData** record);
+
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Reports whether the station record matches a completed local or legacy vanilla playthrough. */
+    static bool IsCompletedStationRecord(const SDK::FMegamachineTimelineDeviceSaveData& record);
+#endif
 
     /** Limits replay card denial to the three FE1 card doors before powered entrance access. */
     static bool ShouldRestrictRedKeycardShortcut(
@@ -103,19 +110,31 @@ public:
 
 private:
 #ifdef MODLOADER_CLIENT_BUILD
+    /** Reports captured native record and lifecycle evidence for one rejected completion. */
+    static void LogRejectedLocalCompletion(const FacilityRuntimeState& state,
+        const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive);
+
+    /** Publishes one accepted native completion and awards its replay reward at most once per cycle. */
+    static void CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
+        SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world,
+        CompletionMessageClassification classification, bool* replayRewardGranted);
+
     /** Represents FE1 local progress only when existing native save records are unambiguous. */
     enum class SavedProgressionClassification : std::uint8_t
     {
         OriginalProgression,
         CompletedLocalPlaythrough,
         LegacyCompletedVanillaPlaythrough,
+        PendingFinaleHandoff,
         RegeneratedReplay,
         IncompleteReplay,
         Unknown
     };
 
+    /** Separates a harmless deferral, rejected preflight, success and uncertain mutation. */
     enum class VacancyResetOutcome : std::uint8_t
     {
+        RetryablePreflightDeferral,
         PreflightRejected,
         MutationUncertain,
         Succeeded
@@ -136,8 +155,26 @@ private:
     static bool HasNewTerminalStationRecord(SDK::UWorld* world,
         const FacilityRuntimeState& state);
 
-    /** Requires a natively distinguishable completed local playthrough and known vacancy. */
+    /** Requires an authoritative world and natively distinguishable completed progression. */
     static bool IsCompletedSaveEligible(SDK::UWorld* world);
+
+    /** Defers a completed save until aggregate occupancy is Outside and reset cells are unloaded. */
+    static bool IsCompletedSaveAdmissionReady(SDK::UWorld* world);
+
+    /** Rechecks only a saved Mass representation that blocked an earlier harmless preflight. */
+    static bool IsDeferredFoundableRepresentationReady(SDK::UWorld* world);
+
+    /** Queues the pending completed-save request after foundable native cleanup. */
+    static void QueueDeferredFoundableSaveLoad(FacilityRuntimeState& facilityState);
+
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Checks one blocked inventory and scans cells only after its weak references retire.
+     * @param world Current authoritative FE1 world.
+     * @param facilityState FE1 lifecycle state holding the existing retry identity.
+     */
+    static void ObserveDeferredFoundableRepresentation(
+        SDK::UWorld* world, FacilityRuntimeState& facilityState);
+#endif
 
     /** Classifies only local progression states that native save records distinguish reliably. */
     static SavedProgressionClassification ClassifySavedProgression(SDK::UWorld* world);
@@ -146,9 +183,12 @@ private:
     static SavedProgressionClassification ClassifyOriginalProgression(
         SDK::ACrGameStateBase* gameState);
 
-    /** Classifies only exact endpoint, legacy, and known replay states under global Active. */
-    static SavedProgressionClassification ClassifyActiveProgression(
-        SDK::ACrGameStateBase* gameState);
+    /** Classifies exact local station progress after global Active is established.
+     * @param record Existing native FE1 station record read by its authored GUID.
+     * @return One terminal, pending-handoff, replay, or unknown progression classification.
+     */
+    static SavedProgressionClassification ClassifyActiveStationRecord(
+        const SDK::FMegamachineTimelineDeviceSaveData& record);
 
     /** Recognizes the authored parent-timeline endpoint checkpoint on a completed station record. */
     static bool IsTerminalStationCheckpoint(
@@ -165,6 +205,32 @@ private:
     /** Recognizes exact local replay reset/start records that cannot occur after vanilla completion. */
     static bool HasUnambiguousIncompleteReplayRecord(
         std::uint8_t recordState, float checkpointSeconds, bool activated);
+
+    /** Recognizes one active replay record while excluding both known completed endpoints.
+     * @param recordState Native saved station-device stage captured before completion forwarding.
+     * @param checkpointSeconds Native station checkpoint captured before completion forwarding.
+     * @param activated Whether the native record says the station was activated.
+     * @return True only for an activated, finite, nonterminal replay stage.
+     */
+    static bool IsActiveReplayCompletionRecord(
+        std::uint8_t recordState, float checkpointSeconds, bool activated);
+
+    /** Matches one captured terminal callback to the current native completion cycle.
+     * @param state Current FE1 lifecycle identities and pre-forward station snapshot.
+     * @param station Exact native station whose OnCompleted callback is being processed.
+     * @param currentGlobalActive Whether permanent FE progression is currently Active.
+     * @return True only for an original, current replay, or recognized resumed completion.
+     */
+    static bool MatchesCapturedLocalCompletion(const FacilityRuntimeState& state,
+        const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive);
+
+    /** Stores accepted completion evidence and publishes the native terminal checkpoint.
+     * @param state FE1 lifecycle state receiving the pending local-completion identity.
+     * @param station Exact native station that reached its completed timeline state.
+     * @param world Current authoritative FE1 world.
+     */
+    static void StagePendingLocalCompletion(FacilityRuntimeState& state,
+        SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world);
 #endif
 
     /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
@@ -225,6 +291,11 @@ private:
     /** Reports original native spawner initialization state only for successfully reset GUIDs. */
     static void ObserveResetSpawnerBeginPlay(SDK::AActor* actor,
         const SDK::FGuid& spawnerGuid);
+
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Matches the native spawner base through one cached resident class identity. */
+    static bool IsNativeSpawnerActor(const SDK::AActor* actor);
+#endif
 
     /** Adds copied GUID words once without retaining the actor or a native container iterator. */
     static void RecordObservedSpawnerGuid(const SDK::FGuid& spawnerGuid);
@@ -297,6 +368,10 @@ private:
     static void SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UWorld* world,
         const SDK::FGuid& spawnerGuid);
 
+#endif
+
+#ifdef MODLOADER_CLIENT_BUILD
+    static SDK::UClass* _aiSpawnerClass;
 #endif
 };
 }

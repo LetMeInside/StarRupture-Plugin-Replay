@@ -30,6 +30,9 @@ struct ResolvedAddresses
     std::uintptr_t GetCrAISpawnRequestSubsystem = 0;
     std::uintptr_t GetMassEntitySubsystem = 0;
     std::uintptr_t IsMassEntityValid = 0;
+    std::uintptr_t BatchDestroyMassEntities = 0;
+    std::uintptr_t GetSpawnerActiveAiCount = 0;
+    std::uintptr_t EnemySpawnerFragmentType = 0;
     std::uintptr_t UnregisterExecutedSpawnerGuid = 0;
     std::uintptr_t HasRequiredCard = 0;
     std::uintptr_t GetMassSaveSubsystem = 0;
@@ -59,8 +62,8 @@ struct ResolvedAddresses
     std::uintptr_t FlowExecute = 0;
     std::uintptr_t FlowDeactivate = 0;
     std::uintptr_t PopupExecute = 0;
+    std::uintptr_t WaitFlowEventExecute = 0;
     std::uintptr_t ShowInfoPopupWindow = 0;
-    std::uintptr_t FTextFromWideString = 0;
     std::uintptr_t CreateTransientTexture = 0;
     std::uintptr_t RetainObject = 0;
     std::uintptr_t ReleaseObject = 0;
