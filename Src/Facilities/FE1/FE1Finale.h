@@ -23,6 +23,7 @@ namespace SDK
     class ACrTimelineEvent;
     class ULevel;
     class UClass;
+    class UFunction;
     class UWorld;
     struct FGuid;
     struct FMegamachineTimelineDeviceSaveData;
@@ -240,7 +241,10 @@ private:
 
     /** Applies the authored station setter without changing Core submission ownership. */
     static bool SetIncompleteReplayStationState(
-        SDK::ACrMegamachineMainEngine* station);
+        SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter);
+
+    /** Borrows and validates SetState from the exact resident station class before timeline mutation. */
+    static SDK::UFunction* FindVerifiedStationStateSetter(SDK::ACrMegamachineMainEngine* station);
 
     /** Finishes one prepared restoration after verifying the published native station record. */
     static bool VerifyIncompleteReplayRestoration(SDK::UWorld* world,
@@ -270,7 +274,7 @@ private:
 
     /** Calls the exact placed Blueprint setter through its supplied class metadata. */
     static bool SetFinaleStationMissingParts(
-        SDK::ACrMegamachineMainEngine* station);
+        SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter);
 
     /** Confirms local station phase and unchanged Active/radiation after each preparation stage. */
     static bool VerifyPreparedFinaleState(SDK::UWorld* world,

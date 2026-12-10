@@ -1142,6 +1142,13 @@ bool FE1Finale::ResetIncompleteReplayTimelines(SDK::UWorld* world,
     const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
 {
 #ifdef MODLOADER_CLIENT_BUILD
+    SDK::UFunction* stateSetter = FindVerifiedStationStateSetter(station);
+    if (!stateSetter)
+    {
+        LOG_WARN("Replay: incomplete replay restoration deferred; authored station setter layout unavailable");
+        return false;
+    }
+
     auto& facilityState = FE1Facility::RuntimeState();
     for (std::size_t index = 0; index < childTimelines.size(); ++index)
     {
@@ -1152,7 +1159,7 @@ bool FE1Finale::ResetIncompleteReplayTimelines(SDK::UWorld* world,
     }
 
     if (!TimelineOperations::ResetInactiveTimeline(station)
-        || !SetIncompleteReplayStationState(station))
+        || !SetIncompleteReplayStationState(station, stateSetter))
     {
         return FailIncompleteReplayRestoration(world, "parent timeline or authored station setter failed");
     }
@@ -1182,27 +1189,16 @@ bool FE1Finale::ResetIncompleteReplayTimelines(SDK::UWorld* world,
 
 /** Calls the exact authored station setter while retaining native activation and Core state. */
 bool FE1Finale::SetIncompleteReplayStationState(
-    SDK::ACrMegamachineMainEngine* station)
+    SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter)
 {
 #ifdef MODLOADER_CLIENT_BUILD
-    if (station == nullptr || !IsExactFinaleStation(station) || station->Class == nullptr)
-    {
-        return false;
-    }
-
-    SDK::UFunction* stateSetter = station->Class->GetFunction(
-        "BP_EngineControlStation_Sequencer_C", "SetState");
-    if (stateSetter == nullptr)
-    {
-        return false;
-    }
-
     std::uint64_t stateParameter = _incompleteReplayTargetState;
     station->ProcessEvent(stateSetter, &stateParameter);
     return static_cast<std::uint8_t>(station->State) == _incompleteReplayTargetState
         && station->bWasActivated == _incompleteReplayTargetActivated;
 #else
     (void)station;
+    (void)stateSetter;
     return false;
 #endif
 }
@@ -2066,8 +2062,10 @@ bool FE1Finale::RearmResidentFinaleStation(SDK::UWorld* world,
 {
 #ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
-    if (world == nullptr || station == nullptr || facilityState.FinaleChildTimelineMask != 0x07
-        || !TimelineOperations::ResetStoppedTimeline(station) || !SetFinaleStationMissingParts(station))
+    SDK::UFunction* stateSetter = FindVerifiedStationStateSetter(station);
+    if (world == nullptr || !stateSetter || facilityState.FinaleChildTimelineMask != 0x07
+        || !TimelineOperations::ResetStoppedTimeline(station)
+        || !SetFinaleStationMissingParts(station, stateSetter))
     {
         return false;
     }
@@ -2087,24 +2085,30 @@ bool FE1Finale::RearmResidentFinaleStation(SDK::UWorld* world,
 #endif
 }
 
-/** Calls the exact placed Blueprint setter through its supplied class metadata. */
-bool FE1Finale::SetFinaleStationMissingParts(
-    SDK::ACrMegamachineMainEngine* station)
+/** Resolves the exact placed Blueprint setter using only the supplied station's class metadata. */
+SDK::UFunction* FE1Finale::FindVerifiedStationStateSetter(SDK::ACrMegamachineMainEngine* station)
 {
 #ifdef MODLOADER_CLIENT_BUILD
     if (station == nullptr || !IsExactFinaleStation(station) || station->Class == nullptr)
     {
-        return false;
+        return nullptr;
     }
 
     SDK::UFunction* stateSetter = station->Class->GetFunction(
         "BP_EngineControlStation_Sequencer_C", "SetState");
-    if (stateSetter == nullptr)
-    {
-        LOG_WARN("Replay: finale reset denied; exact station Blueprint SetState function is unavailable on its class");
-        return false;
-    }
+    return NativeApi::VerifyBlueprintInput(stateSetter, NativeApi::BlueprintInputLayout::DeviceState)
+        ? stateSetter : nullptr;
+#else
+    (void)station;
+    return nullptr;
+#endif
+}
 
+/** Dispatches the verified station setter with the native missing-parts enum value. */
+bool FE1Finale::SetFinaleStationMissingParts(
+    SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter)
+{
+#ifdef MODLOADER_CLIENT_BUILD
     std::uint64_t stateParameter = static_cast<std::uint8_t>(
         SDK::ECrMegamachineDeviceState::MissingParts);
     station->ProcessEvent(stateSetter, &stateParameter);
@@ -2113,6 +2117,7 @@ bool FE1Finale::SetFinaleStationMissingParts(
         && !station->bWasActivated;
 #else
     (void)station;
+    (void)stateSetter;
     return false;
 #endif
 }

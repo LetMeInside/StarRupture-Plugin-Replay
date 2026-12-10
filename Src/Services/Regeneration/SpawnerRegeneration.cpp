@@ -29,8 +29,7 @@ namespace Replay
 namespace
 {
     static_assert(sizeof(SDK::FMassEntityHandle) == 8);
-    using CrAISpawnRequestSet = SDK::TSet<UC::TPair<SDK::FCrAISpawnRequestHandle,
-        SDK::FCrAISpawnRequestData>>;
+    using CrAISpawnRequestMap = SDK::TMap<SDK::FCrAISpawnRequestHandle, SDK::FCrAISpawnRequestData>;
 }
 #endif
 
@@ -632,7 +631,7 @@ std::size_t SpawnerRegeneration::CountPendingSelectedRequests(const void* reques
         return 0;
     }
 
-    const auto* requests = static_cast<const CrAISpawnRequestSet*>(requestSet);
+    const auto* requests = static_cast<const CrAISpawnRequestMap*>(requestSet);
     std::size_t count = 0;
     for (const auto& request : *requests)
     {

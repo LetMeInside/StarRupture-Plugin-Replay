@@ -14,6 +14,7 @@ namespace UC
 namespace SDK
 {
     enum class EPixelFormat : std::uint8_t;
+    class AActor;
     class ACrCharacterPlayerBase;
     class ACrGameStateBase;
     class ACrMegamachineDoor;
@@ -34,6 +35,7 @@ namespace SDK
     class UAuItemDataBase;
     class UAuItemDataBaseSubsystem;
     class UClass;
+    class UFunction;
     class UCrAISpawnRequestSubsystem;
     class UCrFlowSubsystem;
     class UCrMassPersistentIDSubsystem;
@@ -67,6 +69,17 @@ public:
     static void Shutdown() noexcept;
 
 #ifdef MODLOADER_CLIENT_BUILD
+    /** Describes the three authored Blueprint parameter shapes that Replay invokes. */
+    enum class BlueprintInputLayout
+    {
+        NoParameters,
+        NativeBoolean,
+        DeviceState
+    };
+
+    /** Verifies an already resolved resident function without searching for objects or classes. */
+    static bool VerifyBlueprintInput(const SDK::UFunction* function, BlueprintInputLayout layout);
+
     /** Matches the native by-value TConstArrayView64 passed to texture creation. */
     struct NativeByteView64
     {
@@ -75,6 +88,7 @@ public:
     };
 
     using IsPlayerInForgottenEngineFunction = bool(__fastcall*)(const SDK::ACrCharacterPlayerBase*);
+    using ReadActorNetModeFunction = std::int32_t(__fastcall*)(const SDK::AActor*);
     using GetGameplayTimeSecondsFunction = double(__fastcall*)(const SDK::UObject*);
     using GetWorldNumPlayerControllersFunction = std::int32_t(__fastcall*)(const SDK::UWorld*);
 
@@ -150,6 +164,7 @@ public:
     struct ClientFunctions
     {
         IsPlayerInForgottenEngineFunction IsPlayerInForgottenEngine = nullptr;
+        ReadActorNetModeFunction ReadActorNetMode = nullptr;
         GetGameplayTimeSecondsFunction GetGameplayTimeSeconds = nullptr;
         GetWorldNumPlayerControllersFunction GetWorldNumPlayerControllers = nullptr;
         GetWorldPlayerControllerIteratorFunction GetWorldPlayerControllerIterator = nullptr;

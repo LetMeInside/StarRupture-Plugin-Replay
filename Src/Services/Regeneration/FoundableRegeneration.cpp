@@ -456,11 +456,12 @@ struct FoundableRegeneration::Native
         SDK::UFunction* occupancyFunction = LogRewardVisualReceiver(
             self, actor, persistentId, entity, visibilityFunction, materialsFunction);
 #endif
-        if (visibilityFunction == nullptr || materialsFunction == nullptr)
+        if (!NativeApi::VerifyBlueprintInput(visibilityFunction, NativeApi::BlueprintInputLayout::NativeBoolean)
+            || !NativeApi::VerifyBlueprintInput(materialsFunction, NativeApi::BlueprintInputLayout::NoParameters))
         {
 #ifdef _DEBUG
             self->logger->Warn(self,
-                "Replay: reward crate visual refresh skipped reason=one or both reflected refresh functions unresolved; visibility=%s materials=%s",
+                "Replay: reward crate visual refresh skipped reason=reflected refresh layout unavailable; visibility=%s materials=%s",
                 visibilityFunction != nullptr ? "resolved" : "unresolved",
                 materialsFunction != nullptr ? "resolved" : "unresolved");
 #endif

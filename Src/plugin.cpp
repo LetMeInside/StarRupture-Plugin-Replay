@@ -12,6 +12,15 @@
 #include "Services/GameplayAuthorityService.h"
 #ifdef MODLOADER_CLIENT_BUILD
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include "Engine_classes.hpp"
+#include "MassSignals_classes.hpp"
+#include "plugin_map.h"
+#pragma pop_macro("max")
+#pragma pop_macro("min")
 #endif
 
 IPluginSelf* g_self = nullptr;
@@ -36,7 +45,11 @@ static PluginInfo s_pluginInfo = {
     PLUGIN_DECLARED_INTERFACE,
     REPLAY_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,
-    PluginLoadSetting(PluginReload::MENU) | PluginUnloadSetting(PluginReload::MENU)
+#ifdef MODLOADER_CLIENT_BUILD
+    PLUGIN_MAP_MIGRATED |
+#endif
+    PluginLoadSetting(PluginReload::MENU) |
+    PluginUnloadSetting(PluginReload::MENU)
 };
 
 extern "C" __declspec(dllexport)
@@ -60,6 +73,17 @@ extern "C"
     __declspec(dllexport)
     bool PluginInit(IPluginSelf* self)
     {
+#ifdef MODLOADER_CLIENT_BUILD
+        if (!PluginSdkRuntime::Init(self ? self->hooks : nullptr))
+        {
+            if (self && self->logger)
+            {
+                self->logger->Error(self, "Replay: initialization failed at stage: SDK globals");
+            }
+            s_resolvedAddresses = {};
+            return false;
+        }
+#endif
         g_self = self;
         if (g_self == nullptr || g_self->hooks == nullptr)
         {

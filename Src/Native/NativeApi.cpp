@@ -7,12 +7,14 @@
 #pragma push_macro("max")
 #undef min
 #undef max
+#include "CoreUObject_classes.hpp"
 #include "CoreUObject_structs.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 #endif
 
 #include <cstddef>
+#include <cstring>
 
 namespace Replay
 {
@@ -73,6 +75,58 @@ void NativeApi::Shutdown() noexcept
 }
 
 #ifdef MODLOADER_CLIENT_BUILD
+bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintInputLayout layout)
+{
+    if (function == nullptr || !(function->FunctionFlags & SDK::EFunctionFlags::BlueprintEvent))
+    {
+        return false;
+    }
+
+    constexpr std::size_t parameterSizeOffset = 0xB6;
+    std::uint16_t parameterSize = 0;
+    std::memcpy(&parameterSize, reinterpret_cast<const std::uint8_t*>(function) + parameterSizeOffset,
+        sizeof(parameterSize));
+    const SDK::FProperty* input = nullptr;
+    for (const SDK::FField* field = function->ChildProperties; field; field = field->Next)
+    {
+        const auto* property = static_cast<const SDK::FProperty*>(field);
+        if ((property->PropertyFlags & static_cast<std::uint64_t>(SDK::EPropertyFlags::Parm)) == 0)
+        {
+            continue;
+        }
+        constexpr auto forbidden = static_cast<std::uint64_t>(SDK::EPropertyFlags::OutParm)
+            | static_cast<std::uint64_t>(SDK::EPropertyFlags::ReturnParm)
+            | static_cast<std::uint64_t>(SDK::EPropertyFlags::ReferenceParm);
+        if (input || (property->PropertyFlags & forbidden) != 0
+            || property->ArrayDim != 1 || property->ElementSize != 1 || property->Offset != 0)
+        {
+            return false;
+        }
+        input = property;
+    }
+    if (layout == BlueprintInputLayout::NoParameters)
+    {
+        return input == nullptr && parameterSize == 0;
+    }
+    if (!input || !input->ClassPrivate || parameterSize != 1)
+    {
+        return false;
+    }
+    const auto propertyClass = input->ClassPrivate->Name.GetRawString();
+    if (layout == BlueprintInputLayout::NativeBoolean)
+    {
+        return propertyClass == "BoolProperty" && input->Name.GetRawString() == "BeginPlay"
+            && static_cast<const SDK::FBoolProperty*>(input)->FieldMask == 0xFF
+            && static_cast<const SDK::FBoolProperty*>(input)->ByteOffset == 0;
+    }
+    if (propertyClass != "EnumProperty" || input->Name.GetRawString() != "NewDeviceState")
+    {
+        return false;
+    }
+    const auto* enumType = static_cast<const SDK::FEnumProperty*>(input)->Enum;
+    return enumType && enumType->GetName() == "ECrMegamachineDeviceState";
+}
+
 const NativeApi::ClientFunctions& NativeApi::Functions()
 {
     return _functions;
@@ -113,6 +167,7 @@ void NativeApi::BindGameplay(ClientFunctions& candidate, const ResolvedAddresses
 {
     candidate.MainEngineCompleted = reinterpret_cast<MainEngineCompletedFunction>(addresses.MainEngineCompleted);
     candidate.IsPlayerInForgottenEngine = reinterpret_cast<IsPlayerInForgottenEngineFunction>(addresses.IsPlayerInForgottenEngine);
+    candidate.ReadActorNetMode = reinterpret_cast<ReadActorNetModeFunction>(addresses.ReadActorNetMode);
     candidate.GetGameplayTimeSeconds = reinterpret_cast<GetGameplayTimeSecondsFunction>(addresses.GetGameplayTimeSeconds);
     candidate.GetWorldNumPlayerControllers = reinterpret_cast<GetWorldNumPlayerControllersFunction>(
         addresses.GetWorldNumPlayerControllers);
@@ -185,7 +240,7 @@ void NativeApi::BindPresentation(ClientFunctions& candidate, const ResolvedAddre
 /** Confirms every Client gameplay, completion, presentation and layout binding is present. */
 bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
 {
-    return functions.IsPlayerInForgottenEngine && functions.GetGameplayTimeSeconds
+    return functions.IsPlayerInForgottenEngine && functions.ReadActorNetMode && functions.GetGameplayTimeSeconds
         && functions.GetWorldNumPlayerControllers && functions.GetWorldPlayerControllerIterator
         && functions.GetMassEnemySpawnSubsystem && functions.GetMassEnemyAiHandlerSubsystem
         && functions.GetCrAISpawnRequestSubsystem && functions.GetMassEntitySubsystem

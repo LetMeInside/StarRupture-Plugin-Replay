@@ -5,6 +5,7 @@
  * The implementation never searches or iterates the global UObject array.
  */
 #include "FE1Diagnostics.h"
+#include "Services/Facility/FacilityInspection.h"
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -196,15 +197,8 @@ void FE1Diagnostics::ReportCurrentWorldMatch(SDK::AActor* actor, const char* lab
         return;
     }
 
-    const PluginSdkGlobals* globals = _self->hooks->Engine->GetSdkGlobals();
-    if (globals == nullptr || globals->gworld == 0)
-    {
-        Logf("%s current-world-match unavailable: GWorld binding missing", label);
-        return;
-    }
-
     SDK::UWorld* actorWorld = ResolveActorWorld(actor);
-    SDK::UWorld* currentWorld = *reinterpret_cast<SDK::UWorld**>(globals->gworld);
+    SDK::UWorld* currentWorld = FacilityInspection::CurrentWorld(_self);
     if (actorWorld == nullptr || currentWorld == nullptr)
     {
         Logf("%s current-world-match unavailable: actor world or GWorld is null", label);

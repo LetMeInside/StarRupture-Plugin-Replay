@@ -163,12 +163,12 @@ SDK::UWorld* FacilityInspection::CurrentWorld(const IPluginSelf* self)
     }
 
     const PluginSdkGlobals* globals = self->hooks->Engine->GetSdkGlobals();
-    if (globals == nullptr || globals->gworld == 0)
+    if (globals == nullptr || globals->structSize < sizeof(PluginSdkGlobals) || globals->gworld == 0)
     {
         return nullptr;
     }
 
-    return *reinterpret_cast<SDK::UWorld**>(globals->gworld);
+    return *reinterpret_cast<SDK::UWorld* const*>(globals->gworld);
 }
 
 /** Reads a caller-selected actor GUID through ModLoader object properties. */

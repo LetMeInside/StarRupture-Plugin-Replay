@@ -1,6 +1,8 @@
 /** Implements current-world network mode classification and fail-closed mutation admission. */
 #include "GameplayAuthorityService.h"
 
+#include "Facility/FacilityInspection.h"
+#include "Native/NativeApi.h"
 #include "plugin_interface.h"
 
 #pragma push_macro("min")
@@ -22,8 +24,15 @@ bool GameplayAuthorityService::_experienceReady = false;
 bool GameplayAuthorityService::Initialize(IPluginSelf* self)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
-        || self->hooks->Engine->GetSdkGlobals == nullptr || self->hooks->Engine->IsGameThread == nullptr
-        || self->hooks->NetMode == nullptr || self->hooks->NetMode->GetNetMode == nullptr)
+        || self->hooks->Engine->GetSdkGlobals == nullptr || self->hooks->Engine->IsGameThread == nullptr)
+    {
+        return false;
+    }
+#ifdef MODLOADER_CLIENT_BUILD
+    if (!NativeApi::Functions().ReadActorNetMode)
+#else
+    if (self->hooks->NetMode == nullptr || self->hooks->NetMode->GetNetMode == nullptr)
+#endif
     {
         return false;
     }
@@ -99,9 +108,7 @@ bool GameplayAuthorityService::IsCurrentGameThreadWorld(SDK::UWorld* world)
         return false;
     }
 
-    const PluginSdkGlobals* globals = _self->hooks->Engine->GetSdkGlobals();
-    if (globals == nullptr || globals->gworld == 0
-        || *reinterpret_cast<SDK::UWorld**>(globals->gworld) != world)
+    if (FacilityInspection::CurrentWorld(_self) != world)
     {
         return false;
     }
@@ -147,23 +154,27 @@ GameplayAuthorityMode GameplayAuthorityService::ReadMode(SDK::UWorld* world)
         return GameplayAuthorityMode::Unknown;
     }
 
-    const EPluginNetMode nativeMode = _self->hooks->NetMode->GetNetMode();
-    if (nativeMode == EPluginNetMode::Client)
+#ifdef MODLOADER_CLIENT_BUILD
+    const int nativeMode = NativeApi::Functions().ReadActorNetMode(world->GameState);
+#else
+    const int nativeMode = static_cast<int>(_self->hooks->NetMode->GetNetMode());
+#endif
+    if (nativeMode == static_cast<int>(EPluginNetMode::Client))
     {
         return GameplayAuthorityMode::Client;
     }
 
-    if (nativeMode == EPluginNetMode::Standalone && HasAuthoritativeGameModePair(world))
+    if (nativeMode == static_cast<int>(EPluginNetMode::Standalone) && HasAuthoritativeGameModePair(world))
     {
         return GameplayAuthorityMode::Standalone;
     }
 
-    if (nativeMode == EPluginNetMode::ListenServer && HasAuthoritativeGameModePair(world))
+    if (nativeMode == static_cast<int>(EPluginNetMode::ListenServer) && HasAuthoritativeGameModePair(world))
     {
         return GameplayAuthorityMode::ListenServer;
     }
 
-    if (nativeMode == EPluginNetMode::DedicatedServer && HasAuthoritativeGameModePair(world))
+    if (nativeMode == static_cast<int>(EPluginNetMode::DedicatedServer) && HasAuthoritativeGameModePair(world))
     {
         return GameplayAuthorityMode::DedicatedServer;
     }

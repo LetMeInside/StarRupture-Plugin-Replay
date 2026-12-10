@@ -1,6 +1,7 @@
 /** Declares Replay's callback-scoped native scanner and the value-only scan handoff. */
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 struct IPluginSelf;
@@ -22,6 +23,7 @@ struct ResolvedAddresses
     bool RequiredReady = false;
 #ifdef MODLOADER_CLIENT_BUILD
     std::uintptr_t IsPlayerInForgottenEngine = 0;
+    std::uintptr_t ReadActorNetMode = 0;
     std::uintptr_t GetGameplayTimeSeconds = 0;
     std::uintptr_t GetWorldNumPlayerControllers = 0;
     std::uintptr_t GetWorldPlayerControllerIterator = 0;
@@ -92,14 +94,37 @@ public:
 
 private:
 #ifdef MODLOADER_CLIENT_BUILD
-    /** Looks up a version-map key, then uses its existing fallback pattern. */
-    static std::uintptr_t ResolveNativeAddress(IPluginHookScanner* scanner,
-        const IPluginSelf* self, const char* key, const char* pattern, int kind);
+    /** Describes one compiled field or parameter layout that startup must verify. */
+    struct CompiledFieldContract
+    {
+        const char* Key;
+        const char* Type;
+        const char* Member;
+        std::int32_t Offset;
+        std::uint32_t Size;
+        bool Native;
+    };
 
-    /** Follows the verified relative call instruction from the matched caller. */
-    static std::uintptr_t ResolveNativeCallTarget(IPluginHookScanner* scanner,
-        const IPluginSelf* self, const char* key, const char* callerPattern,
-        int kind, std::int32_t callInstructionOffset);
+    /** Submits the required contracts without retaining scanner state or member addresses. */
+    static bool VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        const CompiledFieldContract* contracts, std::size_t count);
+
+    /** Checks the compiled world, level, player and authority members used by Client gameplay. */
+    static bool VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+
+    /** Checks the saved progression and live timeline and Flow members used by Client Replay. */
+    static bool VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+
+    /** Checks the Mass storage, item and persistent registry members read by Client Replay. */
+    static bool VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+
+    /** Checks native reflected invocation blocks used by Replay and generated SDK wrappers. */
+    static bool VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+
+    /** Resolves a map key or a verified Client fallback, following the caller when an offset is supplied. */
+    static std::uintptr_t ResolveNativeAddress(IPluginHookScanner* scanner,
+        const IPluginSelf* self, const char* key, const char* pattern, int kind,
+        std::int32_t followRel32At = -1);
 
     /** Resolves one field using its exact build, candidates and layout request. */
     static bool ResolveNativeField(IPluginHookScanner* scanner,
@@ -110,7 +135,11 @@ private:
 
     /** Validates the required offset and size for a private field. */
     static bool BindExactField(IPluginHookScanner* scanner, IPluginSelf* self, const char* key, const char* type,
-        const char* member, std::int32_t expectedOffset, std::uint32_t size, ResolvedNativeField& field);
+        const char* member, std::int32_t expectedOffset, std::uint32_t size,
+        const PluginFieldCandidate* candidates, std::uint32_t candidateCount, ResolvedNativeField& field);
+
+    /** Requires loader size checks for the native aggregates that Replay passes, stores or indexes. */
+    static bool VerifyNativeAggregateLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
 
     /** Resolves a required function-start address into the foundable group. */
     static bool BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,

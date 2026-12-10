@@ -478,7 +478,8 @@ bool CompletionPresentation::GetLocalizedDisplayString(
     }
 
     if (_self == nullptr || _self->hooks == nullptr || _self->hooks->Memory == nullptr
-        || _self->hooks->Memory->Free == nullptr)
+        || _self->hooks->Memory->Free == nullptr || _self->hooks->Memory->IsAllocatorAvailable == nullptr
+        || !_self->hooks->Memory->IsAllocatorAvailable())
     {
         return false;
     }
