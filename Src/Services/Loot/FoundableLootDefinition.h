@@ -40,7 +40,6 @@ enum class FoundableInventorySelection
         std::array<std::uint32_t, 4> SpawnerGuid;
         std::size_t FirstLootRow;
         std::size_t LootRowCount;
-        bool RequiresSecondColumn = false;
         FoundableInventorySelection Inventory = FoundableInventorySelection::PreferPopulatedInput;
         std::size_t PresetIndex = static_cast<std::size_t>(-1);
     };

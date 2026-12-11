@@ -747,43 +747,34 @@ struct FoundableRegeneration::Native
         }
     }
 
-    /** Checks the enabled, unrestricted native slot shape for the two undersized loot boxes. */
-    static bool IsLootBoxSlot(const SDK::FCrStorageItem& slot, int32_t column)
+    /** Identifies only the two cooked placements whose second authored row exceeds native capacity. */
+    static bool IsKnownCapacityLimitedPlacement(const FoundablePlacement& placement)
     {
-        return slot.Column == column && slot.Row == 0 && slot.OwnerSlot.ID == -1
-            && !slot.bIsDisabled && slot.ItemTypeFilter.Num() == 0;
+        static constexpr std::array<std::uint32_t, 4> clearCapsuleBox{
+            0x21ACED5Du, 0x4D6F9C48u, 0xAFE84CBFu, 0x401DD951u};
+        static constexpr std::array<std::uint32_t, 4> antidoteBox{
+            0xB6BE630Au, 0x4F9B1D92u, 0xD16083B4u, 0x7C966A69u};
+        return placement.SpawnerGuid == clearCapsuleBox || placement.SpawnerGuid == antidoteBox;
     }
 
-    /** Appends column one from a native scratch grid while keeping the original staged slot. */
-    static bool EnsureSecondLootBoxColumn(Storage& staged, const SDK::UScriptStruct* type)
+    /** Validates the existing authored or previously expanded layout without changing any slot. */
+    static bool HasPreservedCapacityLayout(const Storage& storage)
     {
-        const auto count = staged.Items.Num();
-        if ((count != 1 && count != 2) || !IsLootBoxSlot(staged.Items[0], 0))
+        const auto count = storage.Items.Num();
+        if (count != 1 && count != 2)
         {
             return false;
         }
-        if (count == 2)
+        for (int32_t index = 0; index < count; ++index)
         {
-            return IsLootBoxSlot(staged.Items[1], 1)
-                && staged.Items[0].SlotID.ID != staged.Items[1].SlotID.ID;
+            const auto& slot = storage.Items[index];
+            if (slot.Column != index || slot.Row != 0 || slot.OwnerSlot.ID != -1
+                || slot.bIsDisabled || slot.ItemTypeFilter.Num() != 0)
+            {
+                return false;
+            }
         }
-
-        alignas(Storage) std::byte scratchBytes[sizeof(Storage)];
-        auto* scratch = reinterpret_cast<Storage*>(scratchBytes);
-        NativeApi::Functions().FoundableInitialize(type, scratch, 1);
-        // The matched observer lambda has no captured state and only uses its storage and dimensions.
-        NativeApi::Functions().FoundableInitializeSlots(nullptr, scratch, 1, 2);
-        const bool validSlot = scratch->Items.Num() == 2 && IsLootBoxSlot(scratch->Items[1], 1)
-            && scratch->Items[1].SlotID.ID != staged.Items[0].SlotID.ID;
-        if (validSlot)
-        {
-            auto& secondSlot = scratch->Items[1];
-            secondSlot.ReplicationID = -1;
-            secondSlot.ReplicationKey = -1;
-            NativeApi::Functions().FoundableAddSlot(&staged, static_cast<SDK::FCrStorageItem&&>(secondSlot));
-        }
-        NativeApi::Functions().FoundableDestroy(type, scratch, 1);
-        return validSlot && staged.Items.Num() == 2 && IsLootBoxSlot(staged.Items[1], 1);
+        return count == 1 || storage.Items[0].SlotID.ID != storage.Items[1].SlotID.ID;
     }
 
     /** Copies reflected contents while retaining live serializer internals and its transient owner. */
@@ -827,11 +818,13 @@ FoundableRegeneration::~FoundableRegeneration()
     _self->logger->Info(_self,
         "Replay: foundables catalog=%zu targets=%zu presets=%zu resolved=%zu previously-empty=%zu "
         "previously-nonempty=%zu confirmed-partial=%zu regenerated=%zu empty-row-exclusions=%zu "
-        "item-classes=%zu lem-rows-selected=%zu preset-placements-applied=%zu generated-stacks=%zu failures=%zu elapsed-ms=%.2f",
+        "item-classes=%zu lem-rows-selected=%zu preset-placements-applied=%zu generated-stacks=%zu "
+        "authored-capacity-limited-rows=%zu failures=%zu elapsed-ms=%.2f",
         _definition.ConsideredCount, _targets.size(), _definition.Presets.size(), _resolved, _empty,
         _withRemainingLoot, _partiallyLooted, _committed,
         _definition.EmptyRowExclusionCount,
-        _classesResolved, _lemRowsSelected, _presetPlacementsApplied, _generatedStacks, _failures, elapsed);
+        _classesResolved, _lemRowsSelected, _presetPlacementsApplied, _generatedStacks,
+        _capacityLimitedRows, _failures, elapsed);
 }
 
 /** Records the validation failure and returns false to the reset coordinator. */
@@ -1433,26 +1426,27 @@ bool FoundableRegeneration::PrepareTarget(Target& target, const FoundablePlaceme
     {
         return false;
     }
+    if (Native::IsKnownCapacityLimitedPlacement(placement)
+        && (target.UsesInputContainer || !Native::HasPreservedCapacityLayout(*target.Staged)))
+    {
+        return Fail("known capacity-limited lootbox has an unexpected existing slot layout");
+    }
     if (_withRemainingLoot != previouslyNonempty && HasAuthoredLootShortfall(*target.Live, placement))
     {
         ++_partiallyLooted;
     }
-    if (placement.RequiresSecondColumn && (target.UsesInputContainer
-        || !Native::EnsureSecondLootBoxColumn(*target.Staged, _storageType)))
+    const auto authoredRows = _definition.GetLootRows(placement);
+    for (std::size_t rowIndex = 0; rowIndex < authoredRows.size(); ++rowIndex)
     {
-        return Fail("undersized Lootbox_C does not have the expected native slot layout");
-    }
-    for (const auto& row : _definition.GetLootRows(placement))
-    {
-        if (!InsertLootRow(target, placement, row))
+        if (!InsertLootRow(target, placement, authoredRows[rowIndex], true, rowIndex))
         {
             return false;
         }
     }
     const auto presetRows = _definition.GetPresetRows(placement);
-    for (const auto& row : presetRows)
+    for (std::size_t rowIndex = 0; rowIndex < presetRows.size(); ++rowIndex)
     {
-        if (!InsertLootRow(target, placement, row))
+        if (!InsertLootRow(target, placement, presetRows[rowIndex], false, rowIndex))
         {
             return false;
         }
@@ -1512,8 +1506,14 @@ bool FoundableRegeneration::HasAuthoredLootShortfall(const SDK::FCrItemsStorageC
     const FoundablePlacement& placement) const
 {
     std::vector<std::int64_t> required(_definition.ItemClassPaths.size());
-    for (const auto& row : _definition.GetLootRows(placement))
+    const auto authoredRows = _definition.GetLootRows(placement);
+    const bool nativeOneSlotCapacity = Native::IsKnownCapacityLimitedPlacement(placement)
+        && storage.Items.Num() == 1 && Native::HasPreservedCapacityLayout(storage);
+    const auto expectedAuthoredRows = nativeOneSlotCapacity
+        ? std::min<std::size_t>(authoredRows.size(), 1) : authoredRows.size();
+    for (std::size_t rowIndex = 0; rowIndex < expectedAuthoredRows; ++rowIndex)
     {
+        const auto& row = authoredRows[rowIndex];
         if (row.ProbabilityOfSpawn >= 100.0f)
         {
             required[row.ItemClassIndex] += row.MinimumQuantity;
@@ -1563,9 +1563,9 @@ bool FoundableRegeneration::RemoveStoredItems(SDK::FCrItemsStorageContainer& sto
     return true;
 }
 
-/** Rolls one final stack, obtains its native identity and inserts it into the stage. */
+/** Rolls one final stack, retaining only the two verified vanilla capacity overflows. */
 bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlacement& placement,
-    const FoundableLootRow& row)
+    const FoundableLootRow& row, bool authoredRow, std::size_t rowIndex)
 {
     if (row.ProbabilityOfSpawn < 100.0f
         && std::uniform_real_distribution<float>(0.0f, 100.0f)(_random) >= row.ProbabilityOfSpawn)
@@ -1589,6 +1589,40 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
         }
         if (uninserted != 0)
         {
+            const auto authoredRows = _definition.GetLootRows(placement);
+            static constexpr std::array<std::uint32_t, 4> clearCapsuleBox{
+                0x21ACED5Du, 0x4D6F9C48u, 0xAFE84CBFu, 0x401DD951u};
+            static constexpr std::array<std::uint32_t, 4> antidoteBox{
+                0xB6BE630Au, 0x4F9B1D92u, 0xD16083B4u, 0x7C966A69u};
+            const bool isClearCapsuleOverflow = placement.SpawnerGuid == clearCapsuleBox
+                && authoredRows.size() == 2 && authoredRows[0].ItemClassIndex == 14
+                && authoredRows[1].ItemClassIndex == 21
+                && row.MinimumQuantity == 1 && row.MaximumQuantity == 1;
+            const bool isAntidoteOverflow = placement.SpawnerGuid == antidoteBox
+                && authoredRows.size() == 2 && authoredRows[0].ItemClassIndex == 4
+                && authoredRows[1].ItemClassIndex == 21
+                && row.MinimumQuantity == 2 && row.MaximumQuantity == 2;
+            const bool knownCapacityOverflow = authoredRow && rowIndex == 1
+                && Native::IsKnownCapacityLimitedPlacement(placement)
+                && !target.UsesInputContainer && target.Live->Items.Num() == 1
+                && target.Staged->Items.Num() == 1
+                && Native::HasPreservedCapacityLayout(*target.Live)
+                && Native::HasPreservedCapacityLayout(*target.Staged)
+                && authoredRows.size() == 2
+                && authoredRows[0].ProbabilityOfSpawn == 100.0f
+                && authoredRows[0].MinimumQuantity == 1 && authoredRows[0].MaximumQuantity == 1
+                && row.ProbabilityOfSpawn == 100.0f && row.ItemClassIndex == 21
+                && authoredRows[0].ItemClassIndex != row.ItemClassIndex
+                && (isClearCapsuleOverflow || isAntidoteOverflow)
+                && uninserted == stackQuantity
+                && target.Staged->Items[0].Item.ItemDataBase == _selectedItems[authoredRows[0].ItemClassIndex]
+                && target.Staged->Items[0].Item.Count == authoredRows[0].MinimumQuantity
+                && Native::HasItemId(target.Staged->Items[0].Item.ItemId);
+            if (knownCapacityOverflow)
+            {
+                ++_capacityLimitedRows;
+                return true;
+            }
             SDK::FAuSimpleItem rejectedStack{};
             rejectedStack.ItemDataBase = item;
             rejectedStack.Count = stackQuantity;

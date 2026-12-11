@@ -128,9 +128,9 @@ private:
     /** Clears all occupied slots of a stage using the original inventory item removal operation. */
     bool RemoveStoredItems(SDK::FCrItemsStorageContainer& storage);
 
-    /** Rolls one catalog row once and inserts its full quantity as valid native stacks. */
+    /** Rolls one catalog row once; only the two verified one-slot authored overflows are best-effort. */
     bool InsertLootRow(Target& target, const FoundablePlacement& placement,
-        const FoundableLootRow& row);
+        const FoundableLootRow& row, bool authoredRow, std::size_t rowIndex);
 
     /** Logs the rejected stack and the staged slots that native insertion could inspect. */
     void ReportInsertionFailure(const Target& target, const FoundablePlacement& placement,
@@ -196,6 +196,7 @@ private:
     std::size_t _lemRowsSelected = 0;
     std::size_t _presetPlacementsApplied = 0;
     std::size_t _generatedStacks = 0;
+    std::size_t _capacityLimitedRows = 0;
     std::size_t _committed = 0;
     std::size_t _failures = 0;
     bool _prepared = false;

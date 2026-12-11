@@ -110,7 +110,7 @@ public:
 
     /** The native entrance body refreshed only with the admitted FE1 batch. */
     static constexpr FoundablePlacement ExteriorCompanionPlacement{
-        {0x51BA6A4Cu, 0x4933525Fu, 0x858311A6u, 0xCC39A174u}, 107, 1, false};
+        {0x51BA6A4Cu, 0x4933525Fu, 0x858311A6u, 0xCC39A174u}, 107, 1};
 
     static constexpr std::size_t EmptyRowExclusionCount = EmptyRowCount - PresetOnlyPlacementCount;
 
@@ -154,10 +154,10 @@ public:
         {{0x647C2D15u, 0x4106E40Fu, 0x81DA489Bu, 0x78F7114Au}, 58, 2},
         {{0xDEE1BB52u, 0x48BAAE18u, 0x717AAB86u, 0x9A16FCEAu}, 60, 1},
         {{0xA2F8D5D0u, 0x4B7A2FD9u, 0x45B74590u, 0x0705B8A1u}, 61, 2},
-        {{0x21ACED5Du, 0x4D6F9C48u, 0xAFE84CBFu, 0x401DD951u}, 63, 2, true},
+        {{0x21ACED5Du, 0x4D6F9C48u, 0xAFE84CBFu, 0x401DD951u}, 63, 2},
         {{0x22177264u, 0x4C508EA9u, 0x1F9EFA82u, 0xAEB2F7F9u}, 65, 3},
         {{0x72B9596Bu, 0x4E1DE038u, 0x6377C1A3u, 0xF812D4ABu}, 68, 1},
-        {{0xB6BE630Au, 0x4F9B1D92u, 0xD16083B4u, 0x7C966A69u}, 69, 2, true},
+        {{0xB6BE630Au, 0x4F9B1D92u, 0xD16083B4u, 0x7C966A69u}, 69, 2},
         {{0x52DB30BFu, 0x43C974B0u, 0xC732878Bu, 0xCA697838u}, 71, 2},
         {{0x9340A071u, 0x4043131Eu, 0xDF30798Bu, 0xA28F2932u}, 73, 3},
         {{0x33DB5221u, 0x4FF9F011u, 0xC24CF0B1u, 0xC55A747Eu}, 76, 3},
@@ -172,9 +172,9 @@ public:
         {{0xA43F28E5u, 0x43147337u, 0x5D2A6586u, 0x6785DCC4u}, 88, 1},
         {{0x21DB11BEu, 0x429EFBADu, 0x7C5B8EA9u, 0x95C94728u}, 89, 1},
         {{0x8FAC7425u, 0x4558325Fu, 0xF9614FB3u, 0xBD343A35u}, 90, 1},
-        {{0x7D47A564u, 0x46BC48DCu, 0x557FD686u, 0xDC9958F8u}, 91, 1, false,
+        {{0x7D47A564u, 0x46BC48DCu, 0x557FD686u, 0xDC9958F8u}, 91, 1,
             FoundableInventorySelection::MainInventoryContainer, 1},
-        {{0x119B627Fu, 0x48887C22u, 0x97D79382u, 0xBC151CB5u}, 0, 0, false,
+        {{0x119B627Fu, 0x48887C22u, 0x97D79382u, 0xBC151CB5u}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 2},
         {{0x8A655A39u, 0x46F608C9u, 0xAC7AFDB1u, 0x970E6B3Au}, 92, 1},
         {{0x21624131u, 0x403064F6u, 0x103927ADu, 0xEA6EF6CFu}, 93, 1},
@@ -186,19 +186,19 @@ public:
         {{0xBA70CD0Au, 0x48779BA5u, 0xE0C1F4ADu, 0x9099A3BCu}, 102, 1},
         {{0x9C033251u, 0x4E5FE27Eu, 0xC72AB9A4u, 0xE40E9097u}, 103, 2},
         {{0x0784F2FCu, 0x4F9C18C7u, 0xC382AFA1u, 0xA858D5E1u}, 105, 2},
-        {{0xDD9C36D3u, 0x40CA93ACu, 0xA6E0B998u, 0xAA7E090Au}, 0, 0, false,
+        {{0xDD9C36D3u, 0x40CA93ACu, 0xA6E0B998u, 0xAA7E090Au}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 0},
-        {{0x028348ADu, 0x46174788u, 0x0160B5A6u, 0x472FCCC0u}, 0, 0, false,
+        {{0x028348ADu, 0x46174788u, 0x0160B5A6u, 0x472FCCC0u}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 0},
-        {{0x542F2102u, 0x476F16B5u, 0xF6210EAFu, 0xAA429E2Cu}, 0, 0, false,
+        {{0x542F2102u, 0x476F16B5u, 0xF6210EAFu, 0xAA429E2Cu}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 1},
-        {{0xF5F7D725u, 0x4B8DAB9Au, 0xF71B2E83u, 0xA7251AE4u}, 0, 0, false,
+        {{0xF5F7D725u, 0x4B8DAB9Au, 0xF71B2E83u, 0xA7251AE4u}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 3},
-        {{0xB07C7456u, 0x4D3633C9u, 0x8E84A8A1u, 0x47A3671Au}, 0, 0, false,
+        {{0xB07C7456u, 0x4D3633C9u, 0x8E84A8A1u, 0x47A3671Au}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 4},
-        {{0xFFBAE80Fu, 0x42694799u, 0x26C96BA5u, 0xBFD00DF5u}, 0, 0, false,
+        {{0xFFBAE80Fu, 0x42694799u, 0x26C96BA5u, 0xBFD00DF5u}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 5},
-        {{0x0303749Eu, 0x4B55AFF7u, 0x608E8F90u, 0x9CC3B72Au}, 0, 0, false,
+        {{0x0303749Eu, 0x4B55AFF7u, 0x608E8F90u, 0x9CC3B72Au}, 0, 0,
             FoundableInventorySelection::MainInventoryContainer, 6},
         ExteriorCompanionPlacement,
     }};

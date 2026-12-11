@@ -658,10 +658,6 @@ bool Fingerprints::ResolveFoundableStorage(IPluginSelf* self, IPluginHookScanner
             "48 89 5C 24 18 48 89 6C 24 20 57 48 83 EC 60 41 8B E8 48 8B F9 E8 A6 65 FE FF 48 63 D8 83 FB FF")
         && BindAddress(scanner, self, addresses.FoundableMerge, "FCrItemsStorageContainer::MergeOrAddItem",
             "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 50 8B 81 10 01")
-        && BindAddress(scanner, self, addresses.FoundableInitializeSlots, "UCrFoundableInitializationObserver::InitializeInventorySlots",
-            "44 89 4C 24 20 44 89 44 24 18 55 53 56 57 41 55 41 56 41 57 48 8D 6C 24 B0 48 81 EC 50 01 00 00 48 8B F2 45 8B F0 45 0F AF F1 48 8D 55 40 33 FF 48 8B CE 45 8B F9 89 7C 24 54 45 8B E8 44 89 74 24 58 E8 F9")
-        && BindAddress(scanner, self, addresses.FoundableAddSlot, "FCrItemsStorageContainer::AddSlot",
-            "4C 8B DC 49 89 5B 08 49 89 6B 10 49 89 73 18 57 41 56 41 57 48 83 EC 50 48 8D 99 08 01 00 00 48 8B F9 48 8B 0B 48 8B F2")
         && BindAddress(scanner, self, addresses.FoundableDirty, "FFastArraySerializer::MarkArrayDirty",
             "48 89 5C 24 08 57 48 83 EC 30 8B 41 08 33 FF 48 8B D9 3B 41 34 74 3A E8 54 34 76 FB 8B 43 0C 48");
 }

@@ -50,8 +50,6 @@ struct ResolvedAddresses
     std::uintptr_t FoundableDestroy = 0;
     std::uintptr_t FoundableRemove = 0;
     std::uintptr_t FoundableMerge = 0;
-    std::uintptr_t FoundableInitializeSlots = 0;
-    std::uintptr_t FoundableAddSlot = 0;
     std::uintptr_t FoundableDirty = 0;
     std::uintptr_t FoundableGenerate = 0;
     std::uintptr_t FoundableRegister = 0;

@@ -216,8 +216,6 @@ void NativeApi::BindFoundables(ClientFunctions& candidate, const ResolvedAddress
     candidate.FoundableDestroy = reinterpret_cast<FoundableDestroyFunction>(addresses.FoundableDestroy);
     candidate.FoundableRemove = reinterpret_cast<FoundableRemoveFunction>(addresses.FoundableRemove);
     candidate.FoundableMerge = reinterpret_cast<FoundableMergeFunction>(addresses.FoundableMerge);
-    candidate.FoundableInitializeSlots = reinterpret_cast<FoundableInitializeSlotsFunction>(addresses.FoundableInitializeSlots);
-    candidate.FoundableAddSlot = reinterpret_cast<FoundableAddSlotFunction>(addresses.FoundableAddSlot);
     candidate.FoundableDirty = reinterpret_cast<FoundableDirtyFunction>(addresses.FoundableDirty);
     candidate.FoundableGenerate = reinterpret_cast<FoundableGenerateFunction>(addresses.FoundableGenerate);
     candidate.FoundableRegister = reinterpret_cast<FoundableRegisterFunction>(addresses.FoundableRegister);
@@ -251,8 +249,8 @@ bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
         && functions.FoundableBuilt && functions.FoundableFragment && functions.FoundableInventoryType
         && functions.FoundableFragmentType && functions.FoundableStorageType
         && functions.FoundableInitialize && functions.FoundableCopy && functions.FoundableDestroy
-        && functions.FoundableRemove && functions.FoundableMerge && functions.FoundableInitializeSlots
-        && functions.FoundableAddSlot && functions.FoundableDirty && functions.FoundableGenerate
+        && functions.FoundableRemove && functions.FoundableMerge && functions.FoundableDirty
+        && functions.FoundableGenerate
         && functions.FoundableRegister && functions.FoundableWeakValid
         && functions.SaveInfectionActorRawData && functions.ConstructMapHelper
         && functions.RemoveMapEntry && functions.RemoveExecutedGuid && functions.MainEngineCompleted

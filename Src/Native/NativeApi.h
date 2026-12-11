@@ -133,8 +133,6 @@ public:
     using FoundableDestroyFunction = void(__fastcall*)(const SDK::UScriptStruct*, void*, std::int32_t);
     using FoundableRemoveFunction = void(__fastcall*)(SDK::FCrItemsStorageContainer*, SDK::FAuItemId, std::int32_t);
     using FoundableMergeFunction = std::int32_t(__fastcall*)(SDK::FCrItemsStorageContainer*, SDK::FAuSimpleItem, bool);
-    using FoundableInitializeSlotsFunction = void(__fastcall*)(const void*, SDK::FCrItemsStorageContainer*, std::int32_t, std::int32_t);
-    using FoundableAddSlotFunction = void(__fastcall*)(SDK::FCrItemsStorageContainer*, SDK::FCrStorageItem&&);
     using FoundableDirtyFunction = void(__fastcall*)(SDK::FFastArraySerializer*);
     using FoundableGenerateFunction = SDK::FAuItemId(__fastcall*)();
     using FoundableRegisterFunction = void(__fastcall*)(SDK::UAuItemDataBaseSubsystem*, const SDK::UAuItemDataBase*);
@@ -191,8 +189,6 @@ public:
         FoundableDestroyFunction FoundableDestroy = nullptr;
         FoundableRemoveFunction FoundableRemove = nullptr;
         FoundableMergeFunction FoundableMerge = nullptr;
-        FoundableInitializeSlotsFunction FoundableInitializeSlots = nullptr;
-        FoundableAddSlotFunction FoundableAddSlot = nullptr;
         FoundableDirtyFunction FoundableDirty = nullptr;
         FoundableGenerateFunction FoundableGenerate = nullptr;
         FoundableRegisterFunction FoundableRegister = nullptr;
