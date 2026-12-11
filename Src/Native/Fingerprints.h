@@ -145,6 +145,10 @@ private:
     static bool BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
         std::uintptr_t& address, const char* key, const char* pattern);
 
+    /** Resolves a required address using its explicit supported scan kind. */
+    static bool BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
+        std::uintptr_t& address, const char* key, const char* pattern, int kind);
+
     /** Checks the Mass handler map, entity manager and validity primitive. */
     static bool ResolveMassAdmission(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);

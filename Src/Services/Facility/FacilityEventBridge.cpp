@@ -73,7 +73,7 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
         _self->hooks->Engine->RegisterOnTick(HandleEngineTick);
     }
 
-    LOG_INFO("Replay: controlled ordinary-spawner proof armed for one eligible loaded world");
+    LOG_INFO("Replay: facility lifecycle callbacks registered");
     return true;
 }
 

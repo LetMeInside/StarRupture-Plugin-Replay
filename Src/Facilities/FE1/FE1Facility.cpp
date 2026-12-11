@@ -162,7 +162,7 @@ void FE1Facility::ObserveActor(IPluginSelf* self, SDK::AActor* actor)
 
 void FE1Facility::OnSaveLoaded()
 {
-    LOG_INFO("Replay: save-loaded boundary; FE ordinary-spawner proof request marked pending");
+    LOG_INFO("Replay: save-loaded boundary observed");
     FE1Progression::MarkSaveLoadRearmPending();
 }
 

@@ -25,6 +25,7 @@
 #endif
 
 #include <cstddef>
+#include <limits>
 
 namespace Replay
 {
@@ -241,7 +242,18 @@ bool Fingerprints::BindExactField(IPluginHookScanner* scanner, IPluginSelf* self
 
 bool Fingerprints::VerifyNativeAggregateLayouts(IPluginSelf* self, IPluginHookScanner* scanner)
 {
-    const std::tuple<const char*, std::uint32_t, std::uint32_t> aggregates[]{
+    static_assert(sizeof(SDK::FAuItemId) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FAuSimpleItem) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FCrStorageItem) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FCrItemsStorageContainer) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FInfectionActorSaveData) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FCrAISpawnRequestData) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FCrMassPersistentEntityID) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FCrEntitySpawnData) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(sizeof(SDK::FCrFoundableEntitySpawnData) <= (std::numeric_limits<std::uint32_t>::max)());
+    static_assert(0x120 <= (std::numeric_limits<std::uint32_t>::max)());
+
+    const std::tuple<const char*, std::size_t, std::size_t> aggregates[]{
         { "/Script/AuItems.FAuItemId", sizeof(SDK::FAuItemId), 0x10 },
         { "/Script/AuItems.FAuSimpleItem", sizeof(SDK::FAuSimpleItem), 0x30 },
         { "/Script/Chimera.FCrStorageItem", sizeof(SDK::FCrStorageItem), 0x68 },
@@ -255,13 +267,15 @@ bool Fingerprints::VerifyNativeAggregateLayouts(IPluginSelf* self, IPluginHookSc
 
     for (const auto& [type, sdkSize, hotfixSize] : aggregates)
     {
+        const auto sdkSize32 = static_cast<std::uint32_t>(sdkSize);
+        const auto hotfixSize32 = static_cast<std::uint32_t>(hotfixSize);
         const PluginFieldCandidate candidates[]{
-            { 130045, 0, sdkSize, 0, nullptr },
-            { 131596, 0, hotfixSize, 0, nullptr }
+            { 130045, 0, sdkSize32, 0, nullptr },
+            { 131596, 0, hotfixSize32, 0, nullptr }
         };
         std::int32_t offset = -1;
         std::uint32_t resolvedSize = 0;
-        if (!ResolveNativeField(scanner, self, type, type, nullptr, PLUGIN_FIELD_CHECK, sdkSize, -1,
+        if (!ResolveNativeField(scanner, self, type, type, nullptr, PLUGIN_FIELD_CHECK, sdkSize32, -1,
             candidates, static_cast<std::uint32_t>(std::size(candidates)), &offset, &resolvedSize)
             || resolvedSize != sdkSize)
         {
@@ -440,7 +454,13 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
 bool Fingerprints::BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
     std::uintptr_t& address, const char* key, const char* pattern)
 {
-    address = ResolveNativeAddress(scanner, self, key, pattern, PLUGIN_SCAN_FUNCTION_START);
+    return BindAddress(scanner, self, address, key, pattern, PLUGIN_SCAN_FUNCTION_START);
+}
+
+bool Fingerprints::BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
+    std::uintptr_t& address, const char* key, const char* pattern, int kind)
+{
+    address = ResolveNativeAddress(scanner, self, key, pattern, kind);
     return address != 0;
 }
 
@@ -774,7 +794,8 @@ bool Fingerprints::ResolveArtwork(IPluginSelf* self, IPluginHookScanner* scanner
         && BindAddress(scanner, self, addresses.RetainObject,
             "UObject::AddRef", nullptr)
         && BindAddress(scanner, self, addresses.ReleaseObject,
-            "UEStrongObjectPtr_Private::ReleaseUObject", UObjectReleaseRefPattern);
+            "UEStrongObjectPtr_Private::ReleaseUObject", UObjectReleaseRefPattern,
+            PLUGIN_SCAN_CODE);
 }
 #endif
 }
