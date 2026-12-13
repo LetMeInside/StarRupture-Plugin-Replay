@@ -20,7 +20,7 @@ SDK::UWorld* GameplayAuthorityService::_readinessWorld = nullptr;
 std::uint64_t GameplayAuthorityService::_readinessIdentity = 0;
 bool GameplayAuthorityService::_experienceReady = false;
 
-/** Stores the borrowed loader interface used for current-world and net-mode checks. */
+/** Stores the borrowed loader interface used for current-world checks. */
 bool GameplayAuthorityService::Initialize(IPluginSelf* self)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
@@ -28,11 +28,7 @@ bool GameplayAuthorityService::Initialize(IPluginSelf* self)
     {
         return false;
     }
-#ifdef MODLOADER_CLIENT_BUILD
     if (!NativeApi::Functions().ReadActorNetMode)
-#else
-    if (self->hooks->NetMode == nullptr || self->hooks->NetMode->GetNetMode == nullptr)
-#endif
     {
         return false;
     }
@@ -154,11 +150,7 @@ GameplayAuthorityMode GameplayAuthorityService::ReadMode(SDK::UWorld* world)
         return GameplayAuthorityMode::Unknown;
     }
 
-#ifdef MODLOADER_CLIENT_BUILD
     const int nativeMode = NativeApi::Functions().ReadActorNetMode(world->GameState);
-#else
-    const int nativeMode = static_cast<int>(_self->hooks->NetMode->GetNetMode());
-#endif
     if (nativeMode == static_cast<int>(EPluginNetMode::Client))
     {
         return GameplayAuthorityMode::Client;

@@ -26,7 +26,7 @@ namespace
             "Suppress non-finale aliens inside Forgotten Engine facilities when they load"
         },
 #endif
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
         {
             "Debug",
             "DisableDoorResets",
@@ -113,7 +113,7 @@ namespace ReplayConfig
     }
 #endif
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
     /** Reads the current Debug Boolean without caching it during PluginInit.
      * @param self Plugin identity whose live configuration is queried.
      * @return Whether door regeneration is disabled, defaulting to false.

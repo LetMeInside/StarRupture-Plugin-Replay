@@ -2,7 +2,6 @@
 #include "NativeApi.h"
 #include "plugin.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #pragma push_macro("min")
 #pragma push_macro("max")
 #undef min
@@ -11,7 +10,6 @@
 #include "CoreUObject_structs.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
-#endif
 
 #include <cstddef>
 #include <cstring>
@@ -20,7 +18,6 @@ namespace Replay
 {
 bool NativeApi::_ready = false;
 
-#ifdef MODLOADER_CLIENT_BUILD
 static_assert(sizeof(SDK::FName) == 8);
 static_assert(sizeof(SDK::EPixelFormat) == 1);
 static_assert(sizeof(NativeApi::NativeByteView64) == 16);
@@ -30,32 +27,29 @@ static_assert(offsetof(NativeApi::NativeEntityHandleView, Num) == 8);
 static_assert(sizeof(NativeApi::WorldPlayerControllerIterator) == 16);
 static_assert(offsetof(NativeApi::WorldPlayerControllerIterator, Index) == 8);
 
-NativeApi::ClientFunctions NativeApi::_functions{};
+NativeApi::NativeFunctions NativeApi::_functions{};
 NativeApi::AssetLookupFunctions NativeApi::_assets{};
-#endif
 
 bool NativeApi::Initialize(const ResolvedAddresses& addresses)
 {
     _ready = false;
-#ifdef MODLOADER_CLIENT_BUILD
     _functions = {};
-#endif
     if (!addresses.RequiredReady)
     {
         return false;
     }
 
-#ifdef MODLOADER_CLIENT_BUILD
-    ClientFunctions candidate{};
+    NativeFunctions candidate{};
     BindGameplay(candidate, addresses);
     BindFoundables(candidate, addresses);
+#ifdef MODLOADER_CLIENT_BUILD
     BindPresentation(candidate, addresses);
-    if (!IsCompleteClientFunctions(candidate))
+#endif
+    if (!IsCompleteNativeFunctions(candidate))
     {
         return false;
     }
     _functions = candidate;
-#endif
     _ready = true;
     return true;
 }
@@ -67,14 +61,11 @@ bool NativeApi::IsReady()
 
 void NativeApi::Shutdown() noexcept
 {
-#ifdef MODLOADER_CLIENT_BUILD
     _assets = {};
     _functions = {};
-#endif
     _ready = false;
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintInputLayout layout)
 {
     if (function == nullptr || !(function->FunctionFlags & SDK::EFunctionFlags::BlueprintEvent))
@@ -127,7 +118,7 @@ bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintIn
     return enumType && enumType->GetName() == "ECrMegamachineDeviceState";
 }
 
-const NativeApi::ClientFunctions& NativeApi::Functions()
+const NativeApi::NativeFunctions& NativeApi::Functions()
 {
     return _functions;
 }
@@ -163,7 +154,7 @@ bool NativeApi::BindAssetLookup(const IPluginEngineEvents& engine)
     return true;
 }
 
-void NativeApi::BindGameplay(ClientFunctions& candidate, const ResolvedAddresses& addresses)
+void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses& addresses)
 {
     candidate.MainEngineCompleted = reinterpret_cast<MainEngineCompletedFunction>(addresses.MainEngineCompleted);
     candidate.IsPlayerInForgottenEngine = reinterpret_cast<IsPlayerInForgottenEngineFunction>(addresses.IsPlayerInForgottenEngine);
@@ -202,7 +193,7 @@ void NativeApi::BindGameplay(ClientFunctions& candidate, const ResolvedAddresses
     candidate.ExecutedSpawnerGuids = addresses.ExecutedSpawnerGuids;
 }
 
-void NativeApi::BindFoundables(ClientFunctions& candidate, const ResolvedAddresses& addresses)
+void NativeApi::BindFoundables(NativeFunctions& candidate, const ResolvedAddresses& addresses)
 {
     candidate.FoundableGetIds = reinterpret_cast<FoundableGetIdsFunction>(addresses.FoundableGetIds);
     candidate.FoundableGetItems = reinterpret_cast<FoundableGetItemsFunction>(addresses.FoundableGetItems);
@@ -223,7 +214,8 @@ void NativeApi::BindFoundables(ClientFunctions& candidate, const ResolvedAddress
     candidate.FoundableOwnership = addresses.FoundableOwnership;
 }
 
-void NativeApi::BindPresentation(ClientFunctions& candidate, const ResolvedAddresses& addresses)
+#ifdef MODLOADER_CLIENT_BUILD
+void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddresses& addresses)
 {
     candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
     candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
@@ -234,9 +226,10 @@ void NativeApi::BindPresentation(ClientFunctions& candidate, const ResolvedAddre
     candidate.RetainObject = reinterpret_cast<RetainObjectFunction>(addresses.RetainObject);
     candidate.ReleaseObject = reinterpret_cast<ReleaseObjectFunction>(addresses.ReleaseObject);
 }
+#endif
 
-/** Confirms every Client gameplay, completion, presentation and layout binding is present. */
-bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
+/** Confirms every generally required binding and the applicable presentation bindings. */
+bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
 {
     return functions.IsPlayerInForgottenEngine && functions.ReadActorNetMode && functions.GetGameplayTimeSeconds
         && functions.GetWorldNumPlayerControllers && functions.GetWorldPlayerControllerIterator
@@ -254,10 +247,12 @@ bool NativeApi::IsCompleteClientFunctions(const ClientFunctions& functions)
         && functions.FoundableRegister && functions.FoundableWeakValid
         && functions.SaveInfectionActorRawData && functions.ConstructMapHelper
         && functions.RemoveMapEntry && functions.RemoveExecutedGuid && functions.MainEngineCompleted
+#ifdef MODLOADER_CLIENT_BUILD
         && functions.FlowExecute && functions.FlowDeactivate && functions.PopupExecute
         && functions.WaitFlowEventExecute
         && functions.ShowInfoPopupWindow
         && functions.CreateTransientTexture && functions.RetainObject && functions.ReleaseObject
+#endif
         && IsResolvedField(functions.LiveDoorWasOpened)
         && IsResolvedField(functions.LiveFinishedSpawnerGuids)
         && IsResolvedField(functions.HandlerSpawners) && IsResolvedField(functions.MassEntityManager)
@@ -275,5 +270,4 @@ bool NativeApi::IsResolvedField(const ResolvedNativeField& field)
 {
     return field.Offset >= 0 && field.Size > 0;
 }
-#endif
 }

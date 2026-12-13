@@ -4,7 +4,6 @@
 #include "Native/NativeApi.h"
 #include "Services/GameplayAuthorityService.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #pragma push_macro("min")
 #pragma push_macro("max")
 #undef min
@@ -13,7 +12,6 @@
 #include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
-#endif
 
 namespace Replay
 {
@@ -22,7 +20,6 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadAggregate(
     SDK::UWorld* world, const FacilityDefinition& facility)
 {
     AggregateOccupancySnapshot snapshot{};
-#ifdef MODLOADER_CLIENT_BUILD
     const GameplayAuthorityMode mode = GameplayAuthorityService::ReadMode(world);
     if ((mode != GameplayAuthorityMode::Standalone
             && mode != GameplayAuthorityMode::ListenServer)
@@ -60,10 +57,6 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadAggregate(
     }
 
     return ReadControllerRoster(world, facility, gameState, controllers, controllerCount);
-#else
-    (void)world;
-    (void)facility;
-#endif
     return snapshot;
 }
 
@@ -73,7 +66,6 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadControllerRoster(SDK::UWorld* 
     const void* controllerArray, std::int32_t controllerCount)
 {
     AggregateOccupancySnapshot snapshot{};
-#ifdef MODLOADER_CLIENT_BUILD
     using ControllerArray = SDK::TArray<SDK::TWeakObjectPtr<SDK::APlayerController>>;
     const auto* controllers = static_cast<const ControllerArray*>(controllerArray);
     if (controllers == nullptr)
@@ -104,13 +96,6 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadControllerRoster(SDK::UWorld* 
     {
         snapshot.Classification = OccupancyResult::Outside;
     }
-#else
-    (void)world;
-    (void)facility;
-    (void)gameState;
-    (void)controllerArray;
-    (void)controllerCount;
-#endif
     return snapshot;
 }
 
@@ -122,7 +107,6 @@ bool FacilityOccupancy::ReadParticipant(SDK::UWorld* world,
     AggregateOccupancySnapshot& snapshot, bool& unresolvedParticipant,
     bool& confirmedInside)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     using ControllerArray = SDK::TArray<SDK::TWeakObjectPtr<SDK::APlayerController>>;
     const auto* controllers = static_cast<const ControllerArray*>(controllerArray);
     if (controllers == nullptr || !controllers->IsValidIndex(index))
@@ -139,18 +123,6 @@ bool FacilityOccupancy::ReadParticipant(SDK::UWorld* world,
     SDK::APlayerController* controller = controllerWeak.Get();
     return AppendParticipant(world, facility, gameState, controller,
         seenPlayerStates, snapshot, unresolvedParticipant, confirmedInside);
-#else
-    (void)world;
-    (void)facility;
-    (void)gameState;
-    (void)controllerArray;
-    (void)index;
-    (void)seenPlayerStates;
-    (void)snapshot;
-    (void)unresolvedParticipant;
-    (void)confirmedInside;
-    return false;
-#endif
 }
 
 /** Adds one current controller after validating world, PlayerState, pawn and facility evidence. */
@@ -161,7 +133,6 @@ bool FacilityOccupancy::AppendParticipant(SDK::UWorld* world,
     AggregateOccupancySnapshot& snapshot, bool& unresolvedParticipant,
     bool& confirmedInside)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (!IsCurrentParticipant(world, gameState, controller))
     {
         return false;
@@ -196,24 +167,12 @@ bool FacilityOccupancy::AppendParticipant(SDK::UWorld* world,
 
     snapshot.Participants.push_back(participant);
     return true;
-#else
-    (void)world;
-    (void)facility;
-    (void)gameState;
-    (void)controller;
-    (void)seenPlayerStates;
-    (void)snapshot;
-    (void)unresolvedParticipant;
-    (void)confirmedInside;
-    return false;
-#endif
 }
 
 /** Confirms controller, PlayerState and pawn world ownership without relying on Role. */
 bool FacilityOccupancy::IsCurrentParticipant(SDK::UWorld* world,
     const SDK::AGameStateBase* gameState, const SDK::APlayerController* controller)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || gameState == nullptr || controller == nullptr
         || !IsActorInWorld(controller, world) || controller->PlayerState == nullptr
         || !IsActorInWorld(controller->PlayerState, world))
@@ -232,18 +191,11 @@ bool FacilityOccupancy::IsCurrentParticipant(SDK::UWorld* world,
     }
 
     return foundPlayerState && (controller->Pawn == nullptr || IsActorInWorld(controller->Pawn, world));
-#else
-    (void)world;
-    (void)gameState;
-    (void)controller;
-    return false;
-#endif
 }
 
 /** Confirms the actor's current level belongs to the supplied world. */
 bool FacilityOccupancy::IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actor == nullptr || world == nullptr)
     {
         return false;
@@ -251,10 +203,5 @@ bool FacilityOccupancy::IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* wo
 
     const SDK::ULevel* level = actor->GetLevel();
     return level != nullptr && level->OwningWorld == world;
-#else
-    (void)actor;
-    (void)world;
-    return false;
-#endif
 }
 }

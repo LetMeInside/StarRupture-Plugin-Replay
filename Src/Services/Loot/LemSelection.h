@@ -1,7 +1,6 @@
 /** Selects distinct validated LEM replacements in the existing tier order. */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "FoundableLootDefinition.h"
 
 #include <algorithm>
@@ -58,4 +57,3 @@ public:
         SDK::UClass* gemBase, ReplayLemCategory category);
 };
 }
-#endif

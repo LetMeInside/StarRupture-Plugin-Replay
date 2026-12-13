@@ -5,7 +5,6 @@
 #include "Services/GameplayAuthorityService.h"
 #include "plugin_helpers.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #pragma push_macro("min")
 #pragma push_macro("max")
 #undef min
@@ -14,19 +13,15 @@
 #include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
-#endif
 
 namespace Replay
 {
-#ifdef MODLOADER_CLIENT_BUILD
 HookHandle KeycardInterception::_hook = nullptr;
 NativeApi::HasRequiredCardFunction KeycardInterception::_original = nullptr;
-#endif
 
 /** Installs a reversible per-door gate without changing serialized door or player state. */
 bool KeycardInterception::Install(IPluginSelf* self)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (self == nullptr || self->hooks == nullptr || self->hooks->Hooks == nullptr
         || self->hooks->Hooks->Install == nullptr || self->hooks->Hooks->Remove == nullptr)
     {
@@ -52,15 +47,10 @@ bool KeycardInterception::Install(IPluginSelf* self)
 
     LOG_INFO("Replay: RedKeycard progression restriction installed at native door validation");
     return true;
-#else
-    (void)self;
-    return true;
-#endif
 }
 
 void KeycardInterception::Shutdown(IPluginSelf* self)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (_hook != nullptr && self != nullptr && self->hooks != nullptr
         && self->hooks->Hooks != nullptr && self->hooks->Hooks->Remove != nullptr)
     {
@@ -69,12 +59,8 @@ void KeycardInterception::Shutdown(IPluginSelf* self)
 
     _hook = nullptr;
     _original = nullptr;
-#else
-    (void)self;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Returns the native card result except when a registered policy denies access. */
 bool __fastcall KeycardInterception::HasRequiredCardDetour(
     SDK::ACrMegamachineDoor* door)
@@ -106,5 +92,4 @@ bool __fastcall KeycardInterception::HasRequiredCardDetour(
 #endif
     return !restrictionActive && nativeValidationResult;
 }
-#endif
 }

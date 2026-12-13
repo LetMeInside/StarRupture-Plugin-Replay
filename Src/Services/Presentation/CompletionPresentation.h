@@ -39,11 +39,11 @@ namespace Replay
 struct FacilityDefinition;
 struct CompletionPresentationPolicy;
 
+#ifdef MODLOADER_CLIENT_BUILD
 /** Intercepts the native completion flow using registered policies and transient proof. */
 class CompletionPresentation final
 {
 public:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Installs all provenance and popup hooks atomically from Replay's perspective. */
     static bool Initialize(IPluginSelf* self);
 
@@ -167,12 +167,6 @@ private:
     static SDK::UObject* _textLibraryDefaultObject;
     static SDK::UFunction* _stringToTextFunction;
     static SDK::UFunction* _textToStringFunction;
-#else
-    /** Server builds have no presentation bindings or UI resources. */
-    static bool Initialize(IPluginSelf*) { return false; }
-    static void Shutdown() {}
-    static void ClearWorld(SDK::UWorld*) {}
-    static void ClearForSaveLoad() {}
-#endif
 };
+#endif
 }

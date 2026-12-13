@@ -1,7 +1,6 @@
 /** Declares the synchronous staged reset boundary for a supplied facility plan. */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Services/Regeneration/SpawnerRegeneration.h"
 #include "Services/Regeneration/TimelineDeviceRegeneration.h"
 #include "Services/Regeneration/DoorRegeneration.h"
@@ -156,4 +155,3 @@ private:
 
 };
 }
-#endif

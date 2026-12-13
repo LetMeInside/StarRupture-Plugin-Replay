@@ -40,7 +40,6 @@ const CompletionPresentationPolicy& FE1Completion::Policy()
         {"FE1", IDR_REPLAY_COMPLETION_ARTWORK, 1672, 941, 1709, 941, 18}
     };
     static const CompletionPresentationPolicy policy{
-        FE1Finale::IsExactFinaleStation,
         ForgottenEngineFlowName,
         MatchesPopup,
         ReplayTitle,

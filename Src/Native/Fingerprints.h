@@ -21,7 +21,6 @@ struct ResolvedNativeField
 struct ResolvedAddresses
 {
     bool RequiredReady = false;
-#ifdef MODLOADER_CLIENT_BUILD
     std::uintptr_t IsPlayerInForgottenEngine = 0;
     std::uintptr_t ReadActorNetMode = 0;
     std::uintptr_t GetGameplayTimeSeconds = 0;
@@ -80,7 +79,6 @@ struct ResolvedAddresses
     ResolvedNativeField FoundableOwnership;
     ResolvedNativeField MassEntities;
     ResolvedNativeField ExecutedSpawnerGuids;
-#endif
 };
 
 /** Resolves the build-specific native contracts while the ModLoader scanner is valid. */
@@ -91,7 +89,6 @@ public:
     static void Resolve(IPluginSelf* self, IPluginHookScanner* scanner, ResolvedAddresses& addresses);
 
 private:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Describes one compiled field or parameter layout that startup must verify. */
     struct CompiledFieldContract
     {
@@ -107,19 +104,19 @@ private:
     static bool VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* scanner,
         const CompiledFieldContract* contracts, std::size_t count);
 
-    /** Checks the compiled world, level, player and authority members used by Client gameplay. */
+    /** Checks the compiled world, level, player and authority members used by Replay gameplay. */
     static bool VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
 
-    /** Checks the saved progression and live timeline and Flow members used by Client Replay. */
+    /** Checks the saved progression and live timeline and Flow members used by Replay. */
     static bool VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
 
-    /** Checks the Mass storage, item and persistent registry members read by Client Replay. */
+    /** Checks the Mass storage, item and persistent registry members used by Replay. */
     static bool VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
 
     /** Checks native reflected invocation blocks used by Replay and generated SDK wrappers. */
     static bool VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
 
-    /** Resolves a map key or a verified Client fallback, following the caller when an offset is supplied. */
+    /** Resolves a map key or a verified fallback, following the caller when an offset is supplied. */
     static std::uintptr_t ResolveNativeAddress(IPluginHookScanner* scanner,
         const IPluginSelf* self, const char* key, const char* pattern, int kind,
         std::int32_t followRel32At = -1);
@@ -164,12 +161,12 @@ private:
         ResolvedAddresses& addresses);
 
 #ifdef _DEBUG
-    /** Checks the three Client Debug timer primitives. */
+    /** Checks the three Debug timer primitives. */
     static bool ResolveDebugTimers(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 #endif
 
-    /** Collects required Client groups in their existing scan order. */
+    /** Collects required native groups in their existing scan order. */
     static bool ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
@@ -209,14 +206,14 @@ private:
     static bool ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
-    /** Resolves every Client completion and text capability required by this build. */
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Resolves popup, text and artwork capabilities required by Client presentation. */
     static bool ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
-    /** Resolves all Client artwork operations required by this build. */
+    /** Resolves all artwork operations required by this build. */
     static bool ResolveArtwork(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
-
 #endif
 };
 }

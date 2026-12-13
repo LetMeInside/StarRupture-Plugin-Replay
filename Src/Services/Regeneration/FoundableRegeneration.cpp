@@ -7,7 +7,6 @@
 #include "Services/Loot/LemSelection.h"
 #include "Native/NativeApi.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <algorithm>
 #include <new>
 #include <string>
@@ -31,7 +30,7 @@
 
 namespace Replay
 {
-/** Implements inventory staging and identity checks using the matched Client API. */
+/** Implements inventory staging and identity checks using the existing native API. */
 struct FoundableRegeneration::Native
 {
     using Storage = SDK::FCrItemsStorageContainer;
@@ -850,7 +849,7 @@ bool FoundableRegeneration::Prepare(SDK::UWorld* world, void* entityManager)
     if (!_storageType || _storageType->Size != sizeof(SDK::FCrItemsStorageContainer)
         || _storageType->MinAlignment != alignof(SDK::FCrItemsStorageContainer))
     {
-        return Fail("native storage layout differs from the Client SDK");
+        return Fail("native storage layout differs from the compiled SDK");
     }
     if (!ResolveTargets(world, entityManager) || !ResolveItems(world))
     {
@@ -1683,4 +1682,3 @@ void FoundableRegeneration::Commit()
     }
 }
 }
-#endif

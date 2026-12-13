@@ -1,4 +1,4 @@
-﻿/** Exposes Replay metadata and coordinates ModLoader initialization and retirement. */
+/** Exposes Replay metadata and coordinates ModLoader initialization and retirement. */
 #include "plugin.h"
 #include "Native/NativeApi.h"
 #include "Native/Fingerprints.h"
@@ -8,9 +8,10 @@
 #include "Services/Progression/KeycardInterception.h"
 #include "Services/Facility/FacilityEventBridge.h"
 #include "Services/Facility/GameplayCompletionService.h"
-#include "Services/Presentation/CompletionPresentation.h"
-#include "Services/GameplayAuthorityService.h"
 #ifdef MODLOADER_CLIENT_BUILD
+#include "Services/Presentation/CompletionPresentation.h"
+#endif
+#include "Services/GameplayAuthorityService.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -21,7 +22,6 @@
 #include "plugin_map.h"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
-#endif
 
 IPluginSelf* g_self = nullptr;
 IPluginSelf* GetSelf() { return g_self; }
@@ -73,7 +73,6 @@ extern "C"
     __declspec(dllexport)
     bool PluginInit(IPluginSelf* self)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (!PluginSdkRuntime::Init(self ? self->hooks : nullptr))
         {
             if (self && self->logger)
@@ -83,6 +82,13 @@ extern "C"
             s_resolvedAddresses = {};
             return false;
         }
+#ifdef MODLOADER_SERVER_BUILD
+        if (self && self->logger)
+        {
+            self->logger->Error(self, "Replay: Server runtime is inactive pending native qualification");
+        }
+        s_resolvedAddresses = {};
+        return false;
 #endif
         g_self = self;
         if (g_self == nullptr || g_self->hooks == nullptr)
@@ -159,14 +165,15 @@ extern "C"
             return false;
         }
 
-#ifdef MODLOADER_CLIENT_BUILD
         if (!Replay::GameplayCompletionService::Initialize(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: authoritative gameplay completion hook");
             Replay::KeycardInterception::Shutdown(g_self);
             Replay::FE1VacancyOccupancyProvider::Shutdown();
             Replay::GameplayCompletionService::Shutdown();
+#ifdef MODLOADER_CLIENT_BUILD
             Replay::CompletionPresentation::Shutdown();
+#endif
             Replay::FacilityEventBridge::Instance().Shutdown();
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
@@ -180,7 +187,9 @@ extern "C"
             LOG_ERROR("Replay: initialization failed at stage: authoritative occupancy and gameplay clock");
             Replay::KeycardInterception::Shutdown(g_self);
             Replay::GameplayCompletionService::Shutdown();
+#ifdef MODLOADER_CLIENT_BUILD
             Replay::CompletionPresentation::Shutdown();
+#endif
             Replay::FacilityEventBridge::Instance().Shutdown();
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
@@ -189,6 +198,7 @@ extern "C"
             return false;
         }
 
+#ifdef MODLOADER_CLIENT_BUILD
         if (!Replay::CompletionPresentation::Initialize(g_self))
         {
             LOG_WARN("Replay: optional Client completion presentation hooks unavailable; authoritative gameplay completion remains active");
@@ -211,7 +221,6 @@ extern "C"
 #endif
         if (ReplayConfig::IsEnabled())
         {
-#ifdef MODLOADER_CLIENT_BUILD
             Replay::FE1VacancyOccupancyProvider::Shutdown();
 #ifdef _DEBUG
             LOG_INFO("Replay: PluginShutdown vacancy occupancy unregister returned");
@@ -220,10 +229,11 @@ extern "C"
 #ifdef _DEBUG
             LOG_INFO("Replay: PluginShutdown gameplay completion shutdown returned");
 #endif
-#endif
+#ifdef MODLOADER_CLIENT_BUILD
             Replay::CompletionPresentation::Shutdown();
 #ifdef _DEBUG
             LOG_INFO("Replay: PluginShutdown completion presentation shutdown returned");
+#endif
 #endif
             Replay::FacilityEventBridge::Instance().Shutdown();
 #ifdef _DEBUG

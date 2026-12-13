@@ -5,7 +5,6 @@
 
 struct IPluginEngineEvents;
 
-#ifdef MODLOADER_CLIENT_BUILD
 namespace UC
 {
     class FString;
@@ -51,11 +50,10 @@ namespace SDK
     class UTexture2D;
     class UWorld;
 }
-#endif
 
 namespace Replay
 {
-/** Owns the typed Client ABI until presentation and gameplay have retired. */
+/** Owns the typed shared native ABI until presentation and gameplay have retired. */
 class NativeApi final
 {
 public:
@@ -68,7 +66,6 @@ public:
     /** Clears native bindings after their runtime consumers have retired. */
     static void Shutdown() noexcept;
 
-#ifdef MODLOADER_CLIENT_BUILD
     /** Describes the three authored Blueprint parameter shapes that Replay invokes. */
     enum class BlueprintInputLayout
     {
@@ -158,8 +155,8 @@ public:
     using ClearTimerFunction = void(__fastcall*)(void*, SDK::FTimerHandle);
 #endif
 
-    /** Read-only view of the Client functions and layouts published at initialization. */
-    struct ClientFunctions
+    /** Read-only view of the native functions and layouts published at initialization. */
+    struct NativeFunctions
     {
         IsPlayerInForgottenEngineFunction IsPlayerInForgottenEngine = nullptr;
         ReadActorNetModeFunction ReadActorNetMode = nullptr;
@@ -237,35 +234,34 @@ public:
     };
 
     /** Borrows the current function table while Replay's native API is active. */
-    static const ClientFunctions& Functions();
+    static const NativeFunctions& Functions();
 
     /** Acquires the loader's targeted lookup functions at foundable preparation time. */
     static bool BindAssetLookup(const IPluginEngineEvents& engine);
 
     /** Borrows the loader-provided lookup table after successful acquisition. */
     static const AssetLookupFunctions& AssetLookup();
-#endif
 
 private:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Converts required gameplay and Debug functions from the validated scan contract. */
-    static void BindGameplay(ClientFunctions& candidate, const ResolvedAddresses& addresses);
+    static void BindGameplay(NativeFunctions& candidate, const ResolvedAddresses& addresses);
 
     /** Converts the foundable functions and private field layouts from the scan contract. */
-    static void BindFoundables(ClientFunctions& candidate, const ResolvedAddresses& addresses);
+    static void BindFoundables(NativeFunctions& candidate, const ResolvedAddresses& addresses);
 
-    /** Converts required Client popup, text and artwork addresses. */
-    static void BindPresentation(ClientFunctions& candidate, const ResolvedAddresses& addresses);
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Converts required completion presentation addresses. */
+    static void BindPresentation(NativeFunctions& candidate, const ResolvedAddresses& addresses);
+#endif
 
     /** Rejects a candidate table missing any capability required by this build. */
-    static bool IsCompleteClientFunctions(const ClientFunctions& functions);
+    static bool IsCompleteNativeFunctions(const NativeFunctions& functions);
 
     /** Checks whether one native field has a resolved offset and nonzero layout size. */
     static bool IsResolvedField(const ResolvedNativeField& field);
 
-    static ClientFunctions _functions;
+    static NativeFunctions _functions;
     static AssetLookupFunctions _assets;
-#endif
     static bool _ready;
 };
 }

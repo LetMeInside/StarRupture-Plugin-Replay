@@ -10,11 +10,9 @@
 #include "plugin.h"
 #include "Services/Regeneration/TimelineDeviceRegeneration.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Chimera_classes.hpp"
 #include "Chimera_structs.hpp"
 #include "CoreUObject_classes.hpp"
-#endif
 
 namespace Replay
 {
@@ -25,7 +23,6 @@ namespace Replay
 
     bool DoorRegeneration::Prepare(SDK::ACrGameStateBase* gameState)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (_self == nullptr || _self->hooks == nullptr
             || _self->hooks->ObjectProperties == nullptr
             || !_self->hooks->ObjectProperties->IsReady() || gameState == nullptr)
@@ -56,15 +53,10 @@ namespace Replay
         _targetRecordsBefore = CountPresentTargets(_recordsBefore);
         _prepared = true;
         return true;
-#else
-        (void)gameState;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::ValidatePreparedState() const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (!_prepared || _gameState == nullptr || _property == nullptr || _map == nullptr
             || _self == nullptr || _self->hooks == nullptr
             || _self->hooks->ObjectProperties == nullptr
@@ -75,15 +67,11 @@ namespace Replay
 
         std::vector<DoorRecordSnapshot> currentRecords;
         return ReadMapSnapshot(&currentRecords) && RecordsEqual(currentRecords, _recordsBefore);
-#else
-        return false;
-#endif
     }
 
     DoorRegeneration::CommitResult DoorRegeneration::Commit()
     {
         CommitResult result{};
-#ifdef MODLOADER_CLIENT_BUILD
         if (!ValidatePreparedState())
         {
             return result;
@@ -111,14 +99,12 @@ namespace Replay
         result.Succeeded = result.RecordsRemoved + result.RecordsUpdated
             == result.TargetsPresent
             && recordsAfter.size() + result.RecordsRemoved == result.EntriesBefore;
-#endif
         return result;
     }
 
     bool DoorRegeneration::ApplyTargetReset(const DoorResetTarget& target,
         CommitResult* result)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (result == nullptr || _map == nullptr || _property == nullptr)
         {
             return false;
@@ -162,17 +148,11 @@ namespace Replay
 
         ++result->RecordsRemoved;
         return true;
-#else
-        (void)target;
-        (void)result;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::ReadMapSnapshot(
         std::vector<DoorRecordSnapshot>* records) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (records == nullptr || _map == nullptr || _property == nullptr
             || _self == nullptr || _self->hooks == nullptr
             || _self->hooks->ObjectProperties == nullptr || !ValidateMapProperties(_property))
@@ -181,15 +161,10 @@ namespace Replay
         }
 
         return ReadMapEntries(records);
-#else
-        (void)records;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::ValidateMapProperties(void* mapProperty) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (mapProperty == nullptr || _self == nullptr || _self->hooks == nullptr
             || _self->hooks->ObjectProperties == nullptr)
         {
@@ -224,16 +199,11 @@ namespace Replay
             && properties->GetPropertyStructTypeName(valueProperty, valueName, sizeof(valueName))
             && std::strcmp(keyName, "Guid") == 0
             && std::strcmp(valueName, "MegamachineDoorSaveData") == 0;
-#else
-        (void)mapProperty;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::ReadMapEntries(
         std::vector<DoorRecordSnapshot>* records) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         auto* typedMap = static_cast<SDK::TMap<SDK::FGuid,
             SDK::FMegamachineDoorSaveData>*>(_map);
         if (!typedMap->IsValid())
@@ -262,17 +232,12 @@ namespace Replay
                 return left.Guid < right.Guid;
             });
         return records->size() == static_cast<std::size_t>(typedMap->Num());
-#else
-        (void)records;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::AppendUniqueRecordSnapshot(
         std::vector<DoorRecordSnapshot>* records, const SDK::FGuid& guid,
         const SDK::FMegamachineDoorSaveData& data)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (records == nullptr)
         {
             return false;
@@ -298,18 +263,11 @@ namespace Replay
 
         records->push_back(record);
         return true;
-#else
-        (void)records;
-        (void)guid;
-        (void)data;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::FindCurrentDoorIndex(const GuidWords& guid,
         std::int32_t* internalIndex) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (internalIndex == nullptr || _map == nullptr)
         {
             return false;
@@ -335,26 +293,15 @@ namespace Replay
         }
 
         return true;
-#else
-        (void)guid;
-        (void)internalIndex;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::MatchesGuid(const SDK::FGuid& guid,
         const GuidWords& words)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         return static_cast<std::uint32_t>(guid.A) == words[0]
             && static_cast<std::uint32_t>(guid.B) == words[1]
             && static_cast<std::uint32_t>(guid.C) == words[2]
             && static_cast<std::uint32_t>(guid.D) == words[3];
-#else
-        (void)guid;
-        (void)words;
-        return false;
-#endif
     }
 
     bool DoorRegeneration::EqualRecords(const DoorRecordSnapshot& left,
@@ -372,7 +319,6 @@ namespace Replay
         return match == _targets.end() ? nullptr : &*match;
     }
 
-#ifdef MODLOADER_CLIENT_BUILD
     bool DoorRegeneration::ApplyInitialState(const DoorInitialState& initialState,
         SDK::FMegamachineDoorSaveData* data)
     {
@@ -390,7 +336,6 @@ namespace Replay
         data->bWasUnlocked = initialState.WasUnlocked;
         return true;
     }
-#endif
 
     bool DoorRegeneration::RecordsEqual(
         const std::vector<DoorRecordSnapshot>& left,

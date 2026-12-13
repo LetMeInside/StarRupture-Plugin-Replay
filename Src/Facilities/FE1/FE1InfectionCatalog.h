@@ -4,7 +4,6 @@
  */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <array>
 #include <string_view>
 #include "Services/Regeneration/InfectionRegeneration.h"
@@ -72,4 +71,3 @@ public:
         "03JM1CC1FKTV1XF8LLAK33GZ6", "AYOFNATHQWXWUMWFVMYXDQWOB"};
 };
 }
-#endif

@@ -22,7 +22,6 @@ namespace Replay
 bool FacilityInspection::GetLevelCellPackageName(SDK::ULevel* level,
     std::string* packageName)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (level == nullptr || packageName == nullptr)
     {
         return false;
@@ -36,18 +35,12 @@ bool FacilityInspection::GetLevelCellPackageName(SDK::ULevel* level,
 
     *packageName = outermost->Name.ToString();
     return !packageName->empty();
-#else
-    (void)level;
-    (void)packageName;
-    return false;
-#endif
 }
 
 /** Validates a borrowed level pointer by membership before dereferencing it. */
 bool FacilityInspection::IsLevelResidentInWorld(SDK::UWorld* world,
     SDK::ULevel* level)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || level == nullptr)
     {
         return false;
@@ -62,18 +55,12 @@ bool FacilityInspection::IsLevelResidentInWorld(SDK::UWorld* world,
     }
 
     return false;
-#else
-    (void)world;
-    (void)level;
-    return false;
-#endif
 }
 
 /** Checks only the world's bounded resident and visibility-transition level arrays. */
 bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
     bool (*isRelevantCell)(const SDK::FName& cellName))
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || isRelevantCell == nullptr)
     {
         return false;
@@ -106,11 +93,6 @@ bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
     return !containsRelevantCell(world->Levels)
         && !containsRelevantCell(world->MakingVisibleLevels)
         && !containsRelevantCell(world->MakingInvisibleLevels);
-#else
-    (void)world;
-    (void)isRelevantCell;
-    return false;
-#endif
 }
 
 /** Checks a native base class using the supplied actor's reflected hierarchy only. */
@@ -175,7 +157,6 @@ SDK::UWorld* FacilityInspection::CurrentWorld(const IPluginSelf* self)
 bool FacilityInspection::ReadActorGuid(IPluginSelf* self, SDK::AActor* actor,
     const char* propertyName, SDK::FGuid* guid)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actor == nullptr || guid == nullptr || self == nullptr || self->hooks == nullptr
         || self->hooks->ObjectProperties == nullptr || !self->hooks->ObjectProperties->IsReady())
     {
@@ -204,12 +185,5 @@ bool FacilityInspection::ReadActorGuid(IPluginSelf* self, SDK::AActor* actor,
 
     *guid = *static_cast<const SDK::FGuid*>(rawGuid);
     return true;
-#else
-    (void)self;
-    (void)propertyName;
-    (void)actor;
-    (void)guid;
-    return false;
-#endif
 }
 }

@@ -1,6 +1,8 @@
 /** Composes FE1 catalogs, membership and existing gameplay entry points. */
 #include "FE1Facility.h"
+#ifdef MODLOADER_CLIENT_BUILD
 #include "FE1Completion.h"
+#endif
 
 #include "FE1Diagnostics.h"
 #include "FE1FacilityBounds.h"
@@ -26,20 +28,16 @@
 #include "Chimera_structs.hpp"
 #include "CoreUObject_classes.hpp"
 #include "Engine_classes.hpp"
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Engine_parameters.hpp"
-#endif
 #include "GameplayAbilities_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
 namespace Replay
 {
-#ifdef MODLOADER_CLIENT_BUILD
 std::array<std::int32_t, 4> FE1Facility::_resetCellNameIndices{};
 bool FE1Facility::_resetCellNameIdentityResolutionAttempted = false;
 bool FE1Facility::_resetCellNameIdentitiesResolved = false;
-#endif
 
 const FacilityDefinition& FE1Facility::Definition()
 {
@@ -55,7 +53,7 @@ const FacilityDefinition& FE1Facility::Definition()
         FE1Progression::StartPendingSaveLoadRearm,
         RuntimeState,
         FE1Progression::OnRegenerationCooldownAdmission,
-#ifdef MODLOADER_CLIENT_BUILD
+        FE1Finale::IsExactFinaleStation,
         FE1Progression::CaptureLocalCompletionRecord,
         FE1Progression::ObserveLocalCompletion,
         FE1Progression::ResetPlan,
@@ -64,6 +62,7 @@ const FacilityDefinition& FE1Facility::Definition()
         FE1Progression::ReportKeycardValidation,
         FE1Progression::ClearKeycardDiagnostics,
 #endif
+#ifdef MODLOADER_CLIENT_BUILD
         &FE1Completion::Policy(),
 #endif
     };
@@ -84,7 +83,6 @@ bool FE1Facility::TryReadPlayerMembership(const SDK::AActor* pawn, bool& inside)
 bool FE1Facility::TryReadPlayerMembershipWithAbilitySystem(const SDK::AActor* pawn,
     bool& inside, SDK::UCrAbilitySystemComponent** abilitySystemOut)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (abilitySystemOut != nullptr)
     {
         *abilitySystemOut = nullptr;
@@ -109,18 +107,11 @@ bool FE1Facility::TryReadPlayerMembershipWithAbilitySystem(const SDK::AActor* pa
         *abilitySystemOut = abilitySystem;
     }
     return true;
-#else
-    (void)pawn;
-    (void)inside;
-    (void)abilitySystemOut;
-    return false;
-#endif
 }
 
 /** Checks bounded existing class ancestry without reflected class-object discovery. */
 bool FE1Facility::IsReadyPlayerPawn(const SDK::AActor* pawn)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (pawn == nullptr || pawn->Class == nullptr)
     {
         return false;
@@ -142,10 +133,6 @@ bool FE1Facility::IsReadyPlayerPawn(const SDK::AActor* pawn)
     }
 
     return false;
-#else
-    (void)pawn;
-    return false;
-#endif
 }
 
 void FE1Facility::ObserveActor(IPluginSelf* self, SDK::AActor* actor)
@@ -186,7 +173,6 @@ bool FE1Facility::ContainsActor(const SDK::AActor* actor)
 /** Includes authored ordinary and finale cells affected by the existing reset plan. */
 bool FE1Facility::IsResetRelevantCell(const SDK::FName& cellName)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (ResolveResetCellNameIdentities())
     {
         return cellName.Number == 0
@@ -197,13 +183,8 @@ bool FE1Facility::IsResetRelevantCell(const SDK::FName& cellName)
     const std::string packageName = cellName.ToString();
     return FE1FinaleSpawnerCatalog::IsRelevantCell(packageName.c_str())
         || FE1SpawnerCatalog::IsRelevantCookedCell(packageName);
-#else
-    (void)cellName;
-    return false;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Converts the four exact FE1 cell names through resident Kismet reflection once. */
 bool FE1Facility::ResolveResetCellNameIdentities()
 {
@@ -288,5 +269,4 @@ bool FE1Facility::ConvertResetCellNames(SDK::UObject* stringLibraryDefaultObject
 
     return true;
 }
-#endif
 }

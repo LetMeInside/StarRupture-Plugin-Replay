@@ -6,13 +6,13 @@
 
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
-#include "Services/Presentation/CompletionPresentation.h"
-#include "Services/Facility/FacilityInspection.h"
 #ifdef MODLOADER_CLIENT_BUILD
+#include "Services/Presentation/CompletionPresentation.h"
+#endif
+#include "Services/Facility/FacilityInspection.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #include "Facilities/FE1/FE1Progression.h"
 #include "Native/NativeApi.h"
-#endif
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "Services/GameplayAuthorityService.h"
@@ -58,7 +58,6 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
         _self->hooks->World->RegisterOnExperienceLoadComplete(HandleExperienceLoadComplete);
     }
 
-#ifdef MODLOADER_CLIENT_BUILD
     if (_self->hooks->Players == nullptr
         || _self->hooks->Players->RegisterOnPlayerJoined == nullptr
         || _self->hooks->Players->RegisterOnPlayerLeft == nullptr)
@@ -66,7 +65,6 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
         Shutdown();
         return false;
     }
-#endif
 
     if (_self->hooks->Engine != nullptr)
     {
@@ -142,10 +140,10 @@ void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* worldName)
 {
     Instance().RequestImmediateObservation();
-#ifdef MODLOADER_CLIENT_BUILD
-#endif
     GameplayAuthorityService::EndWorldLoad(world);
+#ifdef MODLOADER_CLIENT_BUILD
     CompletionPresentation::ClearWorld(world);
+#endif
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
         FacilityVacancyLifecycle::EndWorld(facility->RuntimeState(), world);
@@ -165,7 +163,9 @@ void FacilityEventBridge::LogWorldBoundary(const char* format, const char* world
 void FacilityEventBridge::HandleSaveLoaded()
 {
     Instance().RequestImmediateObservation();
+#ifdef MODLOADER_CLIENT_BUILD
     CompletionPresentation::ClearForSaveLoad();
+#endif
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::BeginWorldLoad(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
@@ -192,11 +192,9 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
     }
 
     SDK::UWorld* world = FacilityInspection::CurrentWorld(self);
-#ifdef MODLOADER_CLIENT_BUILD
     FE1VacancyOccupancyProvider::ObserveTick(world);
     FE1Progression::ValidatePendingLocalCompletion(world);
     FE1Progression::ObserveResetCellResidency(world);
-#endif
 
     ProcessRegenerationCooldowns(world);
 }
@@ -221,16 +219,12 @@ void FacilityEventBridge::ProcessRegenerationCooldowns(SDK::UWorld* world)
     }
     if (cooldownArmed)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         const double gameplaySeconds = NativeApi::Functions().GetGameplayTimeSeconds(world);
         for (const FacilityDefinition* facility : facilities)
         {
             FacilityVacancyLifecycle::AdvanceRegenerationCooldown(
                 facility->RuntimeState(), world, gameplaySeconds);
         }
-#else
-        return;
-#endif
     }
 
     for (const FacilityDefinition* facility : facilities)
@@ -274,9 +268,7 @@ void FacilityEventBridge::HandleExperienceLoadComplete()
     Instance().RequestImmediateObservation();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::MarkWorldExperienceReady(world);
-#ifdef MODLOADER_CLIENT_BUILD
     FE1VacancyOccupancyProvider::NotifyExperienceReady(world);
-#endif
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
         facility->OnExperienceReady();

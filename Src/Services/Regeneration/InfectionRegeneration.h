@@ -1,10 +1,9 @@
 /**
  * Stages and commits cyst and selected infection-area-volume records.
- * It borrows the admitted Client world and uses the native infection save-map writer.
+ * It borrows the admitted authoritative world and uses the native infection save-map writer.
  */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -63,7 +62,7 @@ public:
     InfectionRegeneration(const InfectionRegeneration&) = delete;
     InfectionRegeneration& operator=(const InfectionRegeneration&) = delete;
 
-    /** Snapshots authored records; world is admitted Client state and the flag selects door controllers. */
+    /** Snapshots authored records; world is admitted authoritative state and the flag selects door controllers. */
     bool Prepare(SDK::UWorld* world, bool includeDoorProgressionVolumes);
 
     /** Confirms the world and every snapshotted record still match before reset commit. */
@@ -171,4 +170,3 @@ private:
     bool _unrelatedPreserved = false;
 };
 }
-#endif

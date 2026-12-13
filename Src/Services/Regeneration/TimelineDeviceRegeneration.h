@@ -1,6 +1,6 @@
 /**
  * Stages and removes one selected timeline save entry.
- * The operation is Client-only and preserves every unrelated device record.
+ * The operation uses the shared native representation and preserves every unrelated device record.
  */
 #pragma once
 

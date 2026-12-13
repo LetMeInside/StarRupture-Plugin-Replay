@@ -2,7 +2,6 @@
 #include "Fingerprints.h"
 #include "plugin.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <iterator>
 #include <string_view>
 #include <tuple>
@@ -22,14 +21,12 @@
 #include "MassAIPrototypeEnemyRuntime_structs.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
-#endif
 
 #include <cstddef>
 #include <limits>
 
 namespace Replay
 {
-#ifdef MODLOADER_CLIENT_BUILD
 namespace
 {
     using CrAISpawnRequestMap = SDK::TMap<SDK::FCrAISpawnRequestHandle, SDK::FCrAISpawnRequestData>;
@@ -53,13 +50,13 @@ namespace
         { 130045, 0x30, sizeof(CrAISpawnRequestMap), 0, nullptr },
         { 131596, 0x30, 0x50, 0, nullptr }
     };
-    constexpr std::int32_t ClientBuild = 130045;
+    constexpr std::int32_t Build130045 = 130045;
     constexpr std::int32_t EntityRegistrationsCandidateOffset = 0x90;
     constexpr std::int32_t ExecutedSpawnerGuidsCandidateOffset = 0x1D0;
 
-    // Exact Client rows from matching CL-131596 symbols and the retained entry bodies.
+    // Exact build 131596 rows from matching symbols and the retained entry bodies.
     // Keep class-specific displacements where the normalized body matches other functions.
-    constexpr std::pair<std::string_view, PluginScanCandidate> HotfixClientLocators[]{
+    constexpr std::pair<std::string_view, PluginScanCandidate> HotfixBuild131596Locators[]{
         { "UMassEnemyAiHandlerSubsystem::GetActiveAiCount",
             { 131596, 0x6DEEC2A7, 0x0F52E000,
                 "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 EE DB 55 F8 4C 8B C3 48 8D 4E 30 8B D0 E8 80 F0 66 F8 83",
@@ -137,12 +134,15 @@ namespace
     constexpr char UObjectReleaseRefPattern[] =
         "80 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? C3 CC CC 40 53 55 56 57 41 54 41 56 41 57 48 83 EC 50 48 8B EA 4C 8B F9 48 8B D1 49 8B D8 48 8D 4C 24 30 E8 ?? ?? ?? ?? 4D 8B 67 08 49 8D 77 08 4D 63 77 10 49 8B FC 49 C1 E6 04 4D 03 F4 4D 3B E6 74 ?? 33 C0 88 84 24 90 00 00 00 48 39 5F 08 75 ?? 88 84 24 98 00 00 00 48 85 ED 74 ?? 48 8B CF 88 84 24 A0 00 00 00 E8 ?? ?? ?? ?? 48 3B E8 74 ?? 48 83 C7 10 49 3B FE 75 ?? 49 8D 77 08 41 B0 01 48 8D 94 24 A8 00 00 00 48 8B CE E8 ?? ?? ?? ?? 48 8D 4C 24 30 E8 ?? ?? ?? ?? 48 83 C4 50 41 5F 41 5E 41 5C 5F 5E 5D 5B C3 49 2B FC 49 8D 77 08 48 C1 FF 04 83 FF FF 74 ?? 48 63 56 08 48 8D 5E 08 33 C0 8B CF F7 D1 48 8B EE C1 E9 1F 3B FA 0F 4C C1 85 C0 75 ?? 48 89 54 24 28 4C 8D 0D ?? ?? ?? ?? 48 63 CF 48 8D 15 ?? ?? ?? ?? 48 89 4C 24 20 41 B8 2B 04 00 00 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 90 CC 49 8D 6F 08 8B 0B BA 01 00 00 00 4C 8B 0E 8B C1 2B C7 FF C8 3B C2 0F 4F C2 85 C0 74 ?? 2B C8 4C 63 C0 48 63 D1 48 C1 E2 04 48 63 CF 49 03 D1 48 C1 E1 04 49 03 C9 49 C1 E0 04 E8 ?? ?? ?? ?? 48 8B F5 FF 0B E9 ?? ?? ?? ?? CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 89 5C 24 18 55 48 83 EC 20 8B 41 08 48 8B EA 48 8B D9 3B 41 34 0F 84 ?? ?? ?? ?? 4C 8B C2 48 89 74 24 30 49 C1 E8 04 41 8B C0 48 89 7C 24 38 C1 E8 10 33 FF 41 33 C0 4C 8B 43 40 69 D0 6B CA EB 85 8B C2 C1 E8 0D 33 C2 69 C8 35 AE B2 C2 48 63 C1 8B D1 48 C1 EA 10 48 33 D0 8B 43 48 FF C8 48 63 C8 48 8D 43 38 48 23 D1 4D 85 C0 4C 0F 44 C0 41 8B 04 90 49 8D 34 90 83 F8 FF 74 ?? 66 90 48 63 C8 48 8D 14 89 48 8B 0B 48 39 2C D1 4C 8D 04 D1";
 }
-#endif
 
 void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, ResolvedAddresses& addresses)
 {
     addresses = {};
-#ifdef MODLOADER_CLIENT_BUILD
+#ifdef MODLOADER_SERVER_BUILD
+    (void)self;
+    (void)scanner;
+    return;
+#endif
     addresses.RequiredReady = self != nullptr && scanner != nullptr
         && VerifyCompiledWorldLayouts(self, scanner)
         && VerifyCompiledFacilityLayouts(self, scanner)
@@ -150,15 +150,14 @@ void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, Resol
         && VerifyNativeParameterLayouts(self, scanner)
         && VerifyNativeAggregateLayouts(self, scanner)
         && ResolveRequired(self, scanner, addresses)
-        && ResolvePresentation(self, scanner, addresses);
-#else
-    (void)self;
-    (void)scanner;
-    addresses.RequiredReady = true;
+        && BindAddress(scanner, self, addresses.MainEngineCompleted,
+            "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern)
+#ifdef MODLOADER_CLIENT_BUILD
+        && ResolvePresentation(self, scanner, addresses)
 #endif
+        ;
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 std::uintptr_t Fingerprints::ResolveNativeAddress(IPluginHookScanner* scanner,
     const IPluginSelf* self, const char* key, const char* pattern, int kind,
     std::int32_t followRel32At)
@@ -179,7 +178,7 @@ std::uintptr_t Fingerprints::ResolveNativeAddress(IPluginHookScanner* scanner,
         request.followRel32At = followRel32At;
     }
 
-    for (const auto& [locatorKey, locator] : HotfixClientLocators)
+    for (const auto& [locatorKey, locator] : HotfixBuild131596Locators)
     {
         if (locatorKey == key)
         {
@@ -363,6 +362,7 @@ bool Fingerprints::VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookS
         REPLAY_REFLECTED_FIELD(Chimera, ACrTimelineEvent, RegisteredSpawners),
         REPLAY_REFLECTED_FIELD(Chimera, ACrTimelineEvent, ActiveSpawners),
         REPLAY_REFLECTED_FIELD(Chimera, ACrTimelineEvent, CurrentState),
+#ifdef MODLOADER_CLIENT_BUILD
         REPLAY_REFLECTED_FIELD(Chimera, UCrFlowSubsystem, CurrentFlow),
         REPLAY_REFLECTED_FIELD(Chimera, UCrFlowSubsystem, CurrentFlowEvent),
         REPLAY_REFLECTED_FIELD(Chimera, FCrFlowEventCombinedData, FlowEvents),
@@ -370,6 +370,7 @@ bool Fingerprints::VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookS
         REPLAY_REFLECTED_FIELD(Chimera, UCrPopupWindowFlowEvent, Context),
         REPLAY_REFLECTED_FIELD(Chimera, UCrPopupWindowFlowEvent, ContextValue),
         REPLAY_REFLECTED_FIELD(Chimera, UCrWaitFlowEvent, Time)
+#endif
     };
     return VerifyCompiledFields(self, scanner, contracts, std::size(contracts));
 }
@@ -424,12 +425,14 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
         REPLAY_NATIVE_PARAMS(Engine, KismetStringLibrary_Conv_StringToName),
         REPLAY_NATIVE_PARAM(Engine, KismetStringLibrary_Conv_StringToName, InString),
         REPLAY_NATIVE_PARAM(Engine, KismetStringLibrary_Conv_StringToName, ReturnValue),
+#ifdef MODLOADER_CLIENT_BUILD
         REPLAY_NATIVE_PARAMS(Engine, KismetTextLibrary_Conv_StringToText),
         REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_StringToText, InString),
         REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_StringToText, ReturnValue),
         REPLAY_NATIVE_PARAMS(Engine, KismetTextLibrary_Conv_TextToString),
         REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_TextToString, InText),
         REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_TextToString, ReturnValue),
+#endif
         REPLAY_NATIVE_PARAMS(Chimera, CrCharacterPlayerBase_GetCrAbilitySystemComponent),
         REPLAY_NATIVE_PARAM(Chimera, CrCharacterPlayerBase_GetCrAbilitySystemComponent, ReturnValue),
         REPLAY_NATIVE_PARAMS(Chimera, CrMegamachineDoor_GetState),
@@ -734,11 +737,11 @@ bool Fingerprints::ResolveMassSpawnerFields(IPluginSelf* self, IPluginHookScanne
     using EntityRegistry = SDK::TMap<SDK::FCrMassPersistentEntityID, SDK::FCrEntitySpawnData>;
     using ExecutedSet = SDK::TSet<SDK::FGuid>;
     const PluginFieldCandidate entityCandidates[]{
-        {ClientBuild, EntityRegistrationsCandidateOffset, sizeof(EntityRegistry), 0, nullptr},
+        {Build130045, EntityRegistrationsCandidateOffset, sizeof(EntityRegistry), 0, nullptr},
         {131596, 0x90, 0x50, 0, nullptr}
     };
     const PluginFieldCandidate executedCandidates[]{
-        {ClientBuild, ExecutedSpawnerGuidsCandidateOffset, sizeof(ExecutedSet), 0, nullptr},
+        {Build130045, ExecutedSpawnerGuidsCandidateOffset, sizeof(ExecutedSet), 0, nullptr},
         {131596, 0x1D0, 0x50, 0, nullptr}
     };
     const bool entityRegistryResolved = ResolveNativeField(scanner, self,
@@ -764,12 +767,11 @@ bool Fingerprints::ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* sca
         && ResolveMassSpawnerFields(self, scanner, addresses);
 }
 
+#ifdef MODLOADER_CLIENT_BUILD
 bool Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    return BindAddress(scanner, self, addresses.MainEngineCompleted,
-            "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern)
-        && BindAddress(scanner, self, addresses.FlowExecute,
+    return BindAddress(scanner, self, addresses.FlowExecute,
             "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern)
         && BindAddress(scanner, self, addresses.FlowDeactivate,
             "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern)

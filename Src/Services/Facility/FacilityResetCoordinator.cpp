@@ -1,6 +1,5 @@
 /** Coordinates one synchronous native reset through the supplied facility plan. */
 #include "FacilityResetCoordinator.h"
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Config/Config.h"
 #include "Native/NativeApi.h"
 #include "FacilityInspection.h"
@@ -599,4 +598,3 @@ bool FacilityResetCoordinator::PrepareEncounterRegenerationBatches(SDK::UWorld* 
     return true;
 }
 }
-#endif

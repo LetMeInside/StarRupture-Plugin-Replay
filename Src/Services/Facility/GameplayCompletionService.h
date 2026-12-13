@@ -2,13 +2,11 @@
 #pragma once
 
 #include "plugin_interface.h"
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Native/NativeApi.h"
 namespace SDK
 {
     class ACrMegamachineMainEngine;
 }
-#endif
 
 namespace Replay
 {
@@ -16,7 +14,6 @@ namespace Replay
     class GameplayCompletionService final
     {
     public:
-#ifdef MODLOADER_CLIENT_BUILD
         /** Installs OnCompleted independently from optional presentation bindings. */
         static bool Initialize(IPluginSelf* self);
 
@@ -30,12 +27,5 @@ namespace Replay
         static IPluginSelf* _self;
         static HookHandle _hook;
         static NativeApi::MainEngineCompletedFunction _original;
-#else
-        /** Server builds have no local gameplay completion observation. */
-        static bool Initialize(IPluginSelf*) { return false; }
-
-        /** Server builds own no Client completion hook. */
-        static void Shutdown() {}
-#endif
     };
 }

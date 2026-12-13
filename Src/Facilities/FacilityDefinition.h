@@ -22,7 +22,12 @@ struct FacilityResetPlan;
 struct CompletionPresentationPolicy;
 struct FacilityRuntimeState;
 struct RegenerationCooldownTicket;
-enum class CompletionMessageClassification : std::uint8_t;
+enum class CompletionMessageClassification : std::uint8_t
+{
+    Unknown,
+    FirstPlaythrough,
+    SubsequentPlaythrough
+};
 
 /** Identifies one registered facility within this process. */
 enum class FacilityId
@@ -44,7 +49,7 @@ struct FacilityDefinition
     void (*OnExperienceReady)();
     FacilityRuntimeState& (*RuntimeState)();
     void (*OnRegenerationCooldownAdmission)(const RegenerationCooldownTicket& ticket);
-#ifdef MODLOADER_CLIENT_BUILD
+    bool (*MatchesCompletionStation)(const SDK::AActor* actor);
     CompletionMessageClassification (*OnLocalCompletionBeginning)(
         SDK::ACrMegamachineMainEngine* station);
     bool (*OnLocalCompletion)(SDK::ACrMegamachineMainEngine* station,
@@ -56,6 +61,7 @@ struct FacilityDefinition
         bool originalCalled, bool originalResult);
     void (*ClearKeycardDiagnostics)();
 #endif
+#ifdef MODLOADER_CLIENT_BUILD
     const CompletionPresentationPolicy* Completion;
 #endif
 };

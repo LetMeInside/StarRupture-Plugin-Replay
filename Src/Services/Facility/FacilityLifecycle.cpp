@@ -25,19 +25,13 @@ bool FacilityLifecycle::InitializeRuntime(IPluginSelf* self)
         return false;
     }
 
-#ifdef MODLOADER_CLIENT_BUILD
-#endif
 
     _runtimeSelf = self;
     const auto facilities = FacilityRegistry::Definitions();
-#ifdef MODLOADER_CLIENT_BUILD
     for (const FacilityDefinition* facility : facilities)
     {
         (void)facility->ResetPlan();
     }
-#else
-    (void)facilities;
-#endif
     return true;
 }
 
@@ -57,7 +51,7 @@ void FacilityLifecycle::ShutdownRuntime()
 
     KeycardInterception::Shutdown(_runtimeSelf);
     _runtimeSelf = nullptr;
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
     for (const FacilityDefinition* facility : facilities)
     {
         facility->ClearKeycardDiagnostics();

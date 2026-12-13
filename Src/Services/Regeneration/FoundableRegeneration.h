@@ -4,7 +4,6 @@
  */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Services/Loot/FoundableLootDefinition.h"
 #include <vector>
 #include "Services/Loot/LemCatalog.h"
@@ -206,4 +205,3 @@ private:
     std::array<std::uint32_t, 4> _residentDeferralSpawnerGuid{};
 };
 }
-#endif

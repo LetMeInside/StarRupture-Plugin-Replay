@@ -7,7 +7,6 @@
 #include "Services/Facility/FacilityInspection.h"
 #include "plugin_helpers.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <algorithm>
 
 #pragma push_macro("min")
@@ -543,4 +542,3 @@ bool InfectionRegeneration::Fail(const char* reason)
     return false;
 }
 }
-#endif

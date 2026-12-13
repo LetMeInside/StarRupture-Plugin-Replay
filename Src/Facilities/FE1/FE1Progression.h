@@ -39,13 +39,11 @@ enum class CompletionMessageClassification : std::uint8_t;
 class FE1Progression final
 {
 public:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Returns the immutable FE1 authored recipe and policy used by reset admission. */
     static const FacilityResetPlan& ResetPlan();
 
     /** Supplies FE1 selectors to the finale's shared native spawner evidence reads. */
     static SpawnerRegeneration OrdinarySpawnerOperations();
-#endif
 
     /** Queues one evaluation after native experience restoration on ModLoader's game thread. */
     static void StartPendingSaveLoadRearm();
@@ -81,10 +79,8 @@ public:
     static bool ReadStationRecord(SDK::ACrGameStateBase* gameState,
         SDK::FMegamachineTimelineDeviceSaveData** record);
 
-#ifdef MODLOADER_CLIENT_BUILD
     /** Reports whether the station record matches a completed local or legacy vanilla playthrough. */
     static bool IsCompletedStationRecord(const SDK::FMegamachineTimelineDeviceSaveData& record);
-#endif
 
     /** Limits replay card denial to the three FE1 card doors before powered entrance access. */
     static bool ShouldRestrictRedKeycardShortcut(
@@ -99,7 +95,7 @@ public:
     /** Cancels pending or admitted state when its exact world ends. */
     static void CancelSaveLoadRearm(SDK::UWorld* world);
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
     /** Reports diagnostics for the previous native forwarding decision. */
     static void ReportKeycardValidation(SDK::ACrMegamachineDoor* door,
         bool restrictionActive, bool nativeValidationCalled, bool nativeValidationResult);
@@ -109,7 +105,6 @@ public:
 #endif
 
 private:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Reports captured native record and lifecycle evidence for one rejected completion. */
     static void LogRejectedLocalCompletion(const FacilityRuntimeState& state,
         const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive);
@@ -167,14 +162,12 @@ private:
     /** Queues the pending completed-save request after foundable native cleanup. */
     static void QueueDeferredFoundableSaveLoad(FacilityRuntimeState& facilityState);
 
-#ifdef MODLOADER_CLIENT_BUILD
     /** Checks one blocked inventory and scans cells only after its weak references retire.
      * @param world Current authoritative FE1 world.
      * @param facilityState FE1 lifecycle state holding the existing retry identity.
      */
     static void ObserveDeferredFoundableRepresentation(
         SDK::UWorld* world, FacilityRuntimeState& facilityState);
-#endif
 
     /** Classifies only local progression states that native save records distinguish reliably. */
     static SavedProgressionClassification ClassifySavedProgression(SDK::UWorld* world);
@@ -231,7 +224,6 @@ private:
      */
     static void StagePendingLocalCompletion(FacilityRuntimeState& state,
         SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world);
-#endif
 
     /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
     static void RunPendingSaveLoadEvaluation(void* context);
@@ -292,10 +284,8 @@ private:
     static void ObserveResetSpawnerBeginPlay(SDK::AActor* actor,
         const SDK::FGuid& spawnerGuid);
 
-#ifdef MODLOADER_CLIENT_BUILD
     /** Matches the native spawner base through one cached resident class identity. */
     static bool IsNativeSpawnerActor(const SDK::AActor* actor);
-#endif
 
     /** Adds copied GUID words once without retaining the actor or a native container iterator. */
     static void RecordObservedSpawnerGuid(const SDK::FGuid& spawnerGuid);
@@ -306,7 +296,6 @@ private:
     /** Checks copied native GUID words selected by the batch that actually completed. */
     static bool WasResetSpawnerGuid(const SDK::FGuid& spawnerGuid);
 
-#ifdef MODLOADER_CLIENT_BUILD
     /** Records spawner evidence only in the already-admitted world and authored bounds. */
     static void ObserveEligibleSpawner(SDK::AActor* actor, SDK::UWorld* actorWorld,
         const SDK::FGuid& spawnerGuid);
@@ -327,9 +316,8 @@ private:
      */
     static void FindPoweredEntranceInLevel(SDK::UWorld* world,
         SDK::ULevel* level, SDK::ACrMegamachineDoor** entrance, std::size_t* matches);
-#endif
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
     /** Holds one bounded comparison of saved and resident keycard evidence. */
     struct RedKeycardDiagnosticSnapshot
     {
@@ -370,8 +358,6 @@ private:
 
 #endif
 
-#ifdef MODLOADER_CLIENT_BUILD
     static SDK::UClass* _aiSpawnerClass;
-#endif
 };
 }

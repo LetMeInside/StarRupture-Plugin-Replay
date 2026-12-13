@@ -1,7 +1,6 @@
 /** Samples authoritative aggregate FE1 occupancy and native gameplay time. */
 #include "FE1VacancyOccupancyProvider.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "FE1Facility.h"
 #include "FE1Progression.h"
 #include "Native/NativeApi.h"
@@ -61,7 +60,7 @@ bool FE1VacancyOccupancyProvider::Initialize(IPluginSelf* self)
     _rosterTransitionPending = false;
     self->hooks->Players->RegisterOnPlayerJoined(HandlePlayerJoined);
     self->hooks->Players->RegisterOnPlayerLeft(HandlePlayerLeft);
-    LOG_INFO("Replay: authoritative Client occupancy sampling enabled for standalone and listen-host worlds");
+    LOG_INFO("Replay: authoritative occupancy sampling enabled for standalone and listen-host worlds");
     return true;
 }
 
@@ -270,4 +269,3 @@ void FE1VacancyOccupancyProvider::ObserveTick(SDK::UWorld* world)
     PublishSnapshot(state, world, snapshot, gameplaySeconds);
 }
 }
-#endif

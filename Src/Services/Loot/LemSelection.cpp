@@ -1,7 +1,6 @@
 /** Validates replacement Gem definitions through the existing SDK object fields. */
 #include "LemSelection.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #pragma push_macro("min")
 #pragma push_macro("max")
 #undef min
@@ -46,4 +45,3 @@ SDK::UAuItemDataBase* LemSelection::GetGemDefault(SDK::UClass* itemClass, SDK::U
     return item->UIItemType == expectedType && item->MaxStack > 0 ? item : nullptr;
 }
 }
-#endif

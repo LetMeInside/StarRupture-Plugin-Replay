@@ -46,14 +46,11 @@ std::uint8_t FE1Finale::_incompleteReplayTargetState = 0;
 bool FE1Finale::_incompleteReplayTargetActivated = false;
 std::uint64_t FE1Finale::_incompleteReplayWorldLoadIdentity = 0;
 std::uint64_t FE1Finale::_incompleteReplayAttemptIdentity = 0;
-#ifdef MODLOADER_CLIENT_BUILD
 SDK::UClass* FE1Finale::_timelineEventClass = nullptr;
-#endif
 
 /** Receives a prepared actor request after the native engine tick returns. */
 void FE1Finale::RunPendingFinaleActorInitialization(void* context)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     const std::uint64_t continuationIdentity = static_cast<std::uint64_t>(
         reinterpret_cast<std::uintptr_t>(context));
@@ -99,16 +96,12 @@ void FE1Finale::RunPendingFinaleActorInitialization(void* context)
     {
         ApplyPreparedFinaleToResidentActors(world, level);
     }
-#else
-    (void)context;
-#endif
 }
 
 /** Arms one restoration only for the exact saved pre-finale stage and current authoritative load. */
 bool FE1Finale::PrepareIncompleteReplayRestoration(SDK::UWorld* world,
     std::uint8_t targetState, bool targetActivated)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr)
     {
         return false;
@@ -142,18 +135,11 @@ bool FE1Finale::PrepareIncompleteReplayRestoration(SDK::UWorld* world,
     LOG_INFO("Replay: incomplete pre-finale stage retained; awaiting natural authored-cell BeginPlay callbacks state=%u activated=%s",
         static_cast<unsigned>(targetState), targetActivated ? "yes" : "no");
     return true;
-#else
-    (void)world;
-    (void)targetState;
-    (void)targetActivated;
-    return false;
-#endif
 }
 
 /** Re-arms the natural actor handoff without repeating committed facility work. */
 bool FE1Finale::ResumePendingFinaleHandoff(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>(world->GameState);
@@ -189,16 +175,11 @@ bool FE1Finale::ResumePendingFinaleHandoff(SDK::UWorld* world)
 
     LOG_INFO("Replay: saved pending finale handoff resumed from native station record; ordinary regeneration and Mass retirement were not repeated");
     return true;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Restores only transient ownership for a handoff already represented by the native save record. */
 void FE1Finale::ArmPendingFinaleHandoff(SDK::UWorld* world, int32_t radiation)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     CancelIncompleteReplayRestoration(nullptr);
     facilityState.FinaleReplayAttempted = true;
@@ -210,10 +191,6 @@ void FE1Finale::ArmPendingFinaleHandoff(SDK::UWorld* world, int32_t radiation)
     facilityState.FinaleChildTimelineMask = 0;
     facilityState.FinaleRadiationBefore = radiation;
     FacilityVacancyLifecycle::BeginFinaleHandoff(facilityState);
-#else
-    (void)world;
-    (void)radiation;
-#endif
 }
 
 /** Adapts the shared completion read used by the exact finale-spawner selection. */
@@ -265,7 +242,6 @@ bool FE1Finale::FailInterruptedFinaleRecovery(SDK::UWorld* world, const char* re
 /** Tracks exact finale-cell unload and load edges for one pre-finale replay request. */
 void FE1Finale::ObserveIncompleteReplayCellGeneration(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (!IsCurrentPreFinaleRestorationStage(world)
         && !RefreshIncompleteReplayTarget(world))
@@ -307,28 +283,19 @@ void FE1Finale::ObserveIncompleteReplayCellGeneration(SDK::UWorld* world)
         LOG_INFO("Replay: incomplete replay finale cell loaded; restoration generation=%llu",
             static_cast<unsigned long long>(facilityState.IncompleteReplayRestorationGeneration));
     }
-#else
-    (void)world;
-#endif
 }
 
 /** Confirms the saved pre-finale stage remains eligible for streaming correction. */
 bool FE1Finale::IsCurrentPreFinaleRestorationStage(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     return _incompleteReplayRestorationPrepared
         && IsValidIncompleteReplayRestorationRequest(world,
             _incompleteReplayTargetState, _incompleteReplayTargetActivated);
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Follows only native transitions between the exact two zero-checkpoint pre-finale stages. */
 bool FE1Finale::RefreshIncompleteReplayTarget(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
@@ -361,10 +328,6 @@ bool FE1Finale::RefreshIncompleteReplayTarget(SDK::UWorld* world)
         static_cast<unsigned>(_incompleteReplayTargetState),
         _incompleteReplayTargetActivated ? "yes" : "no");
     return true;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Stops future replay correction after the native station leaves a pre-finale stage. */
@@ -415,7 +378,6 @@ bool FE1Finale::ShouldIgnoreRestoredActorCallback(SDK::UWorld* world)
 bool FE1Finale::CanProcessFinaleActorCallback(SDK::AActor* actor,
     SDK::UWorld* world, SDK::ULevel** actorLevel)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (actorLevel == nullptr)
     {
@@ -450,18 +412,11 @@ bool FE1Finale::CanProcessFinaleActorCallback(SDK::AActor* actor,
     facilityState.FinaleReplayLevel = nullptr;
     LOG_INFO("Replay: stale finale continuation retired after its prior actor level streamed out");
     return true;
-#else
-    (void)actor;
-    (void)world;
-    (void)actorLevel;
-    return false;
-#endif
 }
 
 /** Arms the owner-approved finale-only restart for one exact started replay record. */
 bool FE1Finale::PrepareInterruptedFinaleRecovery(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     if (facilityState.WorldLoadIdentity == 0
@@ -494,16 +449,11 @@ bool FE1Finale::PrepareInterruptedFinaleRecovery(SDK::UWorld* world)
         static_cast<unsigned long long>(facilityState.FinaleRecoveryAttemptIdentity),
         static_cast<unsigned>(record->State), record->CurrentTime);
     return true;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Reconsiders a held finale transaction and tracks exact replay-cell generations. */
 void FE1Finale::ObserveReplayCellResidency(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (world == nullptr || world != facilityState.VacancyWorld
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
@@ -530,15 +480,11 @@ void FE1Finale::ObserveReplayCellResidency(SDK::UWorld* world)
     }
 
     ObserveIncompleteReplayCellGeneration(world);
-#else
-    (void)world;
-#endif
 }
 
 /** Arms same-session recovery at the first safe unloaded and Outside observation. */
 void FE1Finale::ObserveSameSessionInterruptedFinale(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || facilityState.RegenerationAttemptIdentity == 0
@@ -560,15 +506,11 @@ void FE1Finale::ObserveSameSessionInterruptedFinale(SDK::UWorld* world)
     }
 
     PrepareInterruptedFinaleRecovery(world);
-#else
-    (void)world;
-#endif
 }
 
 /** Retries the single approved mutation only after all exact finale cells are unloaded. */
 void FE1Finale::ObserveInterruptedFinaleRecovery(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (!facilityState.FinaleRecoveryPending
         || facilityState.FinaleRecoveryWorldLoadIdentity != facilityState.WorldLoadIdentity
@@ -611,15 +553,11 @@ void FE1Finale::ObserveInterruptedFinaleRecovery(SDK::UWorld* world)
     facilityState.IncompleteReplayCellResident = false;
     PrepareIncompleteReplayRestoration(world,
         static_cast<std::uint8_t>(SDK::ECrMegamachineDeviceState::ReadyToStart), true);
-#else
-    (void)world;
-#endif
 }
 
 /** Requires supported authority, Outside occupancy and the four recovery cells unloaded. */
 bool FE1Finale::IsInterruptedFinaleRecoveryAdmissionReady(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
         return false;
@@ -636,16 +574,11 @@ bool FE1Finale::IsInterruptedFinaleRecoveryAdmissionReady(SDK::UWorld* world)
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     return ReadInterruptedFinaleStationRecord(world, &record)
         && record != nullptr;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Defers polling until the shared observer confirms the authoritative aggregate Outside state. */
 bool FE1Finale::IsInterruptedFinaleRecoveryObservationReady(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     const auto& facilityState = FE1Facility::RuntimeState();
     if (world == nullptr || world != facilityState.VacancyWorld
         || !facilityState.VacancyOccupancyKnown || !facilityState.VacancyObservationActive
@@ -655,29 +588,19 @@ bool FE1Finale::IsInterruptedFinaleRecoveryObservationReady(SDK::UWorld* world)
     }
 
     return FacilityInspection::AreAuthoredCellsUnloaded(world, FE1Facility::IsResetRelevantCell);
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Keeps request validity separate while requiring current transaction admission. */
 bool FE1Finale::IsInterruptedFinaleRecoveryMutationAdmitted(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     return IsInterruptedFinaleRecoverySnapshotCurrent(world)
         && IsInterruptedFinaleRecoveryAdmissionReady(world);
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Reads only an exact activated started-stage record from the authoritative FE1 world. */
 bool FE1Finale::ReadInterruptedFinaleStationRecord(SDK::UWorld* world,
     SDK::FMegamachineTimelineDeviceSaveData** record)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     bool globalActive = false;
     return world != nullptr && GameplayAuthorityService::AllowsGameplayMutation(world)
@@ -687,17 +610,11 @@ bool FE1Finale::ReadInterruptedFinaleStationRecord(SDK::UWorld* world,
         && FE1Progression::ReadStationRecord(gameState, record) && record != nullptr
         && (*record)->bWasActivated && std::isfinite((*record)->CurrentTime)
         && (*record)->CurrentTime >= 0.0f && IsInterruptedFinaleStage((*record)->State);
-#else
-    (void)world;
-    (void)record;
-    return false;
-#endif
 }
 
 /** Rejects changed station evidence before or after any native finale mutation. */
 bool FE1Finale::IsInterruptedFinaleRecoverySnapshotCurrent(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     const auto& facilityState = FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
@@ -714,16 +631,11 @@ bool FE1Finale::IsInterruptedFinaleRecoverySnapshotCurrent(SDK::UWorld* world)
         && record->bWasActivated == facilityState.FinaleRecoveryPriorActivated
         && static_cast<std::uint8_t>(record->State) == facilityState.FinaleRecoveryPriorState
         && record->CurrentTime == facilityState.FinaleRecoveryPriorTime;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Applies only the verified finale GUID selection, preserving every unrelated record. */
 bool FE1Finale::ApplyInterruptedFinaleRecovery(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (!IsInterruptedFinaleRecoveryMutationAdmitted(world))
     {
@@ -765,17 +677,12 @@ bool FE1Finale::ApplyInterruptedFinaleRecovery(SDK::UWorld* world)
         static_cast<unsigned long long>(facilityState.FinaleRecoveryAttemptIdentity),
         static_cast<unsigned long long>(resetCount));
     return true;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Preflights and unregisters only the selected 42 finale identities. */
 bool FE1Finale::ResetInterruptedFinaleSpawners(SDK::UWorld* world,
     bool globalActive, int32_t priorRadiation, std::size_t* resetCount)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (resetCount == nullptr)
     {
         return false;
@@ -816,20 +723,12 @@ bool FE1Finale::ResetInterruptedFinaleSpawners(SDK::UWorld* world,
             "42-GUID native unregister was partial or uncertain");
     }
     return true;
-#else
-    (void)world;
-    (void)globalActive;
-    (void)priorRadiation;
-    (void)resetCount;
-    return false;
-#endif
 }
 
 /** Requires clean native Mass ownership for every one of the 42 finale identities. */
 bool FE1Finale::ConfirmNoInterruptedFinaleMassWork(SDK::UWorld* world,
     SpawnerRegeneration* spawners)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (spawners == nullptr)
     {
         return false;
@@ -844,18 +743,12 @@ bool FE1Finale::ConfirmNoInterruptedFinaleMassWork(SDK::UWorld* world,
             &activeEntities, &invalidHandles)
         && spawners->InspectPendingSpawnRequests(world, allFinaleGuids, &pendingRequests)
         && activeEntities == 0 && invalidHandles == 0 && pendingRequests == 0;
-#else
-    (void)world;
-    (void)spawners;
-    return false;
-#endif
 }
 
 /** Revalidates permanent progress and writes the native activated ReadyToStart record. */
 bool FE1Finale::PublishInterruptedFinaleRestart(SDK::UWorld* world,
     SDK::ECrMegamachineDeviceState priorState, float priorTime, int32_t priorRadiation)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
@@ -877,20 +770,12 @@ bool FE1Finale::PublishInterruptedFinaleRestart(SDK::UWorld* world,
     return record->bWasActivated
         && record->State == SDK::ECrMegamachineDeviceState::ReadyToStart
         && record->CurrentTime == 0.0f;
-#else
-    (void)world;
-    (void)priorState;
-    (void)priorTime;
-    (void)priorRadiation;
-    return false;
-#endif
 }
 
 /** Captures the exact native stage and rejects non-authoritative or stale replay context. */
 bool FE1Finale::ArmIncompleteReplayRestoration(SDK::UWorld* world,
     std::uint8_t targetState, bool targetActivated)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     facilityState.FinaleReplayAttempted = true;
     facilityState.FinaleReplayPrepared = true;
@@ -919,12 +804,6 @@ bool FE1Finale::ArmIncompleteReplayRestoration(SDK::UWorld* world,
     facilityState.FinaleReplayPrepared = false;
     LOG_WARN("Replay: incomplete replay restoration denied; exact saved pre-finale context is unavailable");
     return false;
-#else
-    (void)world;
-    (void)targetState;
-    (void)targetActivated;
-    return false;
-#endif
 }
 
 /** Cancels only the matching world's pending pre-finale restoration. */
@@ -955,7 +834,6 @@ void FE1Finale::CancelIncompleteReplayRestoration(SDK::UWorld* world)
 bool FE1Finale::IsValidIncompleteReplayRestorationRequest(SDK::UWorld* world,
     std::uint8_t targetState, bool targetActivated)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
@@ -971,18 +849,11 @@ bool FE1Finale::IsValidIncompleteReplayRestorationRequest(SDK::UWorld* world,
         && static_cast<std::uint8_t>(record->State) == targetState
         && record->bWasActivated == targetActivated && std::isfinite(record->CurrentTime)
         && record->CurrentTime == 0.0f;
-#else
-    (void)world;
-    (void)targetState;
-    (void)targetActivated;
-    return false;
-#endif
 }
 
 /** Finds one loaded authored station cell without searching actors outside that cell. */
 bool FE1Finale::FindResidentFinaleCell(SDK::UWorld* world, SDK::ULevel** level)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || level == nullptr || world->Levels.Num() == 0)
     {
         return false;
@@ -1012,17 +883,11 @@ bool FE1Finale::FindResidentFinaleCell(SDK::UWorld* world, SDK::ULevel** level)
     }
 
     return true;
-#else
-    (void)world;
-    (void)level;
-    return false;
-#endif
 }
 
 /** Observes the exact authored station cell without requiring other FE1 cells to unload. */
 bool FE1Finale::IsFinaleTimelineCellResident(SDK::UWorld* world, bool* resident)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || resident == nullptr || world->Levels.Num() == 0)
     {
         return false;
@@ -1053,18 +918,12 @@ bool FE1Finale::IsFinaleTimelineCellResident(SDK::UWorld* world, bool* resident)
     }
 
     return true;
-#else
-    (void)world;
-    (void)resident;
-    return false;
-#endif
 }
 
 /** Applies the prepared restore to the callback-supplied authored cell after native initialization. */
 bool FE1Finale::ApplyIncompleteReplayRestorationToResidentActors(SDK::UWorld* world,
     SDK::ULevel* level)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     SDK::ACrMegamachineMainEngine* station = nullptr;
     std::array<SDK::ACrTimelineEvent*, 3> children{};
@@ -1088,11 +947,6 @@ bool FE1Finale::ApplyIncompleteReplayRestorationToResidentActors(SDK::UWorld* wo
     }
 
     return ResetIncompleteReplayTimelines(world, station, children);
-#else
-    (void)world;
-    (void)level;
-    return false;
-#endif
 }
 
 /** Validates the exact saved local stage and every timeline-owned spawner array before rewind. */
@@ -1100,7 +954,6 @@ bool FE1Finale::ValidateIncompleteReplayRestoration(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine* station,
     const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (!IsValidIncompleteReplayRestorationRequest(world, _incompleteReplayTargetState,
             _incompleteReplayTargetActivated)
@@ -1128,12 +981,6 @@ bool FE1Finale::ValidateIncompleteReplayRestoration(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Rewinds only pristine native finale sequences and republishes their saved pre-finale stage. */
@@ -1141,7 +988,6 @@ bool FE1Finale::ResetIncompleteReplayTimelines(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine* station,
     const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     SDK::UFunction* stateSetter = FindVerifiedStationStateSetter(station);
     if (!stateSetter)
     {
@@ -1179,35 +1025,22 @@ bool FE1Finale::ResetIncompleteReplayTimelines(SDK::UWorld* world,
         static_cast<unsigned>(_incompleteReplayTargetState),
         _incompleteReplayTargetActivated ? "yes" : "no");
     return true;
-#else
-    (void)world;
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Calls the exact authored station setter while retaining native activation and Core state. */
 bool FE1Finale::SetIncompleteReplayStationState(
     SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     std::uint64_t stateParameter = _incompleteReplayTargetState;
     station->ProcessEvent(stateSetter, &stateParameter);
     return static_cast<std::uint8_t>(station->State) == _incompleteReplayTargetState
         && station->bWasActivated == _incompleteReplayTargetActivated;
-#else
-    (void)station;
-    (void)stateSetter;
-    return false;
-#endif
 }
 
 /** Verifies the saved stage, zero checkpoint and unchanged permanent world progression. */
 bool FE1Finale::VerifyIncompleteReplayRestoration(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine* station)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
@@ -1221,18 +1054,12 @@ bool FE1Finale::VerifyIncompleteReplayRestoration(SDK::UWorld* world,
         && record->bWasActivated == _incompleteReplayTargetActivated
         && record->CurrentTime == 0.0f && progressionKnown && globalActive
         && radiation >= 0 && radiation == FE1Facility::RuntimeState().FinaleRadiationBefore;
-#else
-    (void)world;
-    (void)station;
-    return false;
-#endif
 }
 
 /** Retires this world-scoped attempt after any partial or uncertain native mutation. */
 bool FE1Finale::FailIncompleteReplayRestoration(SDK::UWorld* world,
     const char* reason)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     LOG_ERROR("Replay: incomplete replay restoration failed or became uncertain; attempt remains latched reason=%s",
         reason != nullptr ? reason : "unknown");
@@ -1249,17 +1076,11 @@ bool FE1Finale::FailIncompleteReplayRestoration(SDK::UWorld* world,
     facilityState.FinaleActorEvaluationQueued = false;
     (void)world;
     return false;
-#else
-    (void)world;
-    (void)reason;
-    return false;
-#endif
 }
 
 /** Checks finale owner, residency, requests, handles and active AI before ordinary writes. */
 bool FE1Finale::PreflightFinaleReplayForWorld(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     int32_t radiation = -1;
     if (world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
@@ -1291,16 +1112,11 @@ bool FE1Finale::PreflightFinaleReplayForWorld(SDK::UWorld* world)
         static_cast<int32_t>(record->State), record->CurrentTime, radiation,
         static_cast<unsigned long long>(finaleGuids.size()));
     return true;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Prepares only the existing station record after the full unloaded-case gate passes. */
 bool FE1Finale::PrepareFinaleReplayForWorld(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     CancelIncompleteReplayRestoration(nullptr);
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     facilityState.FinaleReplayAttempted = true;
@@ -1337,17 +1153,12 @@ bool FE1Finale::PrepareFinaleReplayForWorld(SDK::UWorld* world)
     }
 
     return ApplyFinaleReplayPreparation(world, record, radiation);
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Holds station interaction closed until its resident timeline set is ready. */
 bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
     SDK::FMegamachineTimelineDeviceSaveData* record, int32_t radiation)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (world == nullptr || record == nullptr || radiation < 0)
     {
@@ -1381,19 +1192,12 @@ bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)record;
-    (void)radiation;
-    return false;
-#endif
 }
 
 /** Validates the exact completed station record and untouched global progression. */
 bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
     SDK::FMegamachineTimelineDeviceSaveData** record, int32_t* radiation)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || record == nullptr || radiation == nullptr)
     {
         return false;
@@ -1422,18 +1226,11 @@ bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
     }
 
     return eligible;
-#else
-    (void)world;
-    (void)record;
-    (void)radiation;
-    return false;
-#endif
 }
 
 /** Requires pristine final-spawner state for incomplete-save restoration only. */
 bool FE1Finale::ConfirmNoFinaleSpawnerWork(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr)
     {
         return false;
@@ -1456,16 +1253,11 @@ bool FE1Finale::ConfirmNoFinaleSpawnerWork(SDK::UWorld* world)
             &activeEntities, &invalidHandles)
         && spawners.InspectPendingSpawnRequests(world, finaleGuids, &pendingRequests)
         && activeEntities == 0 && invalidHandles == 0 && pendingRequests == 0;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Retires inactive finale Mass owners and verifies handles, observers, and requests. */
 bool FE1Finale::RetireInactiveFinaleSpawnerWork(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr)
     {
         LOG_WARN("Replay: finale native preflight unavailable; authoritative world is missing");
@@ -1493,17 +1285,12 @@ bool FE1Finale::RetireInactiveFinaleSpawnerWork(SDK::UWorld* world)
         static_cast<unsigned long long>(finaleGuids.size()),
         static_cast<unsigned long long>(pendingRequests));
     return pendingRequests == 0;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Counts resident finale actors from the direct, SDK-validated ULevel::Actors array. */
 bool FE1Finale::InspectFinaleCellResidency(SDK::UWorld* world,
     std::size_t* residentFinaleActors)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || residentFinaleActors == nullptr)
     {
         return false;
@@ -1530,18 +1317,12 @@ bool FE1Finale::InspectFinaleCellResidency(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)residentFinaleActors;
-    return false;
-#endif
 }
 
 /** Counts only the exact station, three child sequences, and 42 finale spawner GUIDs. */
 bool FE1Finale::CountResidentFinaleActors(const UC::TArray<SDK::AActor*>* actors,
     std::size_t* residentFinaleActors)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actors == nullptr || residentFinaleActors == nullptr)
     {
         return false;
@@ -1580,26 +1361,16 @@ bool FE1Finale::CountResidentFinaleActors(const UC::TArray<SDK::AActor*>* actors
     }
 
     return true;
-#else
-    (void)actors;
-    (void)residentFinaleActors;
-    return false;
-#endif
 }
 
 /** Compares a native GUID to the verified finale-only admission manifest. */
 bool FE1Finale::IsFinaleSpawnerGuid(const SDK::FGuid& spawnerGuid)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     const std::array<std::uint32_t, 4> words{
         static_cast<std::uint32_t>(spawnerGuid.A), static_cast<std::uint32_t>(spawnerGuid.B),
         static_cast<std::uint32_t>(spawnerGuid.C), static_cast<std::uint32_t>(spawnerGuid.D)};
     const auto& finaleGuids = Replay::FE1Facility::Definition().FinaleSpawnerGuids;
     return std::find(finaleGuids.begin(), finaleGuids.end(), words) != finaleGuids.end();
-#else
-    (void)spawnerGuid;
-    return false;
-#endif
 }
 
 /** Collects one exact station and one placed child actor for each authored wave. */
@@ -1608,7 +1379,6 @@ bool FE1Finale::CollectResidentFinaleActors(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine** station,
     std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || level == nullptr || station == nullptr || childTimelines == nullptr)
     {
         return false;
@@ -1641,13 +1411,6 @@ bool FE1Finale::CollectResidentFinaleActors(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)level;
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Reads the direct SDK actor array from the supplied, already-resident finale level. */
@@ -1655,19 +1418,12 @@ bool FE1Finale::InspectOneFinaleCellLevel(SDK::ULevel* level,
     SDK::ACrMegamachineMainEngine** station,
     std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (level == nullptr)
     {
         return false;
     }
 
     return CollectOneFinaleCellActors(&level->Actors, station, childTimelines);
-#else
-    (void)level;
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Adds exact resident station and child actors while rejecting duplicates. */
@@ -1675,7 +1431,6 @@ bool FE1Finale::CollectOneFinaleCellActors(const UC::TArray<SDK::AActor*>* actor
     SDK::ACrMegamachineMainEngine** station,
     std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actors == nullptr || station == nullptr || childTimelines == nullptr)
     {
         return false;
@@ -1691,12 +1446,6 @@ bool FE1Finale::CollectOneFinaleCellActors(const UC::TArray<SDK::AActor*>* actor
     }
 
     return true;
-#else
-    (void)actors;
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Adds one station or wave actor after checking its exact authored identity. */
@@ -1704,7 +1453,6 @@ bool FE1Finale::CollectFinaleActor(SDK::AActor* actor,
     SDK::ACrMegamachineMainEngine** station,
     std::array<SDK::ACrTimelineEvent*, 3>* childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actor == nullptr || actor->Class == nullptr || station == nullptr
         || childTimelines == nullptr)
     {
@@ -1738,18 +1486,11 @@ bool FE1Finale::CollectFinaleActor(SDK::AActor* actor,
 
     (*childTimelines)[childIndex] = static_cast<SDK::ACrTimelineEvent*>(actor);
     return true;
-#else
-    (void)actor;
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Resolves the exact placed wave index from its existing sequence actor relationship. */
 int32_t FE1Finale::GetFinaleChildTimelineIndex(const SDK::AActor* actor)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (!IsNativeTimelineEventActor(actor))
     {
         return -1;
@@ -1784,16 +1525,11 @@ int32_t FE1Finale::GetFinaleChildTimelineIndex(const SDK::AActor* actor)
     }
 
     return -1;
-#else
-    (void)actor;
-    return -1;
-#endif
 }
 
 /** Resolves CrTimelineEvent once and filters callbacks through bounded class ancestry. */
 bool FE1Finale::IsNativeTimelineEventActor(const SDK::AActor* actor)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actor == nullptr || actor->Class == nullptr)
     {
         return false;
@@ -1833,16 +1569,11 @@ bool FE1Finale::IsNativeTimelineEventActor(const SDK::AActor* actor)
     }
 
     return false;
-#else
-    (void)actor;
-    return false;
-#endif
 }
 
 /** Verifies that a supplied station is the known authored instance, not a class peer. */
 bool FE1Finale::IsExactFinaleStation(const SDK::AActor* actor)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actor == nullptr || actor->Class == nullptr
         || actor->Class->GetName() != "BP_EngineControlStation_Sequencer_C")
     {
@@ -1854,10 +1585,6 @@ bool FE1Finale::IsExactFinaleStation(const SDK::AActor* actor)
         && static_cast<std::uint32_t>(station->Guid.B) == 0x4354DEA6u
         && static_cast<std::uint32_t>(station->Guid.C) == 0x91B4FA9Fu
         && static_cast<std::uint32_t>(station->Guid.D) == 0xE5D0CD88u;
-#else
-    (void)actor;
-    return false;
-#endif
 }
 
 /** Validates the complete resident actor set before rewinding any sequence. */
@@ -1865,7 +1592,6 @@ bool FE1Finale::ValidateResidentFinaleActors(
     SDK::ACrMegamachineMainEngine* station,
     const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (station == nullptr || !IsExactFinaleStation(station))
     {
         LOG_WARN("Replay: finale resident preflight denied; exact placed station identity is unavailable");
@@ -1904,18 +1630,12 @@ bool FE1Finale::ValidateResidentFinaleActors(
     }
 
     return true;
-#else
-    (void)station;
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Resets each original wave timeline and records one successful initialization per wave. */
 bool FE1Finale::RearmResidentFinaleChildren(
     const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     for (std::size_t index = 0; index < childTimelines.size(); ++index)
     {
@@ -1937,17 +1657,12 @@ bool FE1Finale::RearmResidentFinaleChildren(
     }
 
     return facilityState.FinaleChildTimelineMask == 0x07;
-#else
-    (void)childTimelines;
-    return false;
-#endif
 }
 
 /** Applies the prepared rearm once the exact station and all three waves are resident. */
 bool FE1Finale::ApplyPreparedFinaleToResidentActors(SDK::UWorld* world,
     SDK::ULevel* level)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     SDK::ACrMegamachineMainEngine* station = nullptr;
     std::array<SDK::ACrTimelineEvent*, 3> children{};
@@ -1986,17 +1701,11 @@ bool FE1Finale::ApplyPreparedFinaleToResidentActors(SDK::UWorld* world,
     }
 
     return CompletePreparedFinaleHandoff(world, level);
-#else
-    (void)world;
-    (void)level;
-    return false;
-#endif
 }
 
 /** Finishes the native rearm and retains a bounded watch for later cell generations. */
 bool FE1Finale::CompletePreparedFinaleHandoff(SDK::UWorld* world, SDK::ULevel* level)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     const bool continuityArmed = ArmReplayStreamingContinuity(world, level);
     facilityState.FinaleReplayPrepared = false;
@@ -2017,17 +1726,11 @@ bool FE1Finale::CompletePreparedFinaleHandoff(SDK::UWorld* world, SDK::ULevel* l
     }
 
     return true;
-#else
-    (void)world;
-    (void)level;
-    return false;
-#endif
 }
 
 /** Watches the regenerated pre-finale stage across future natural cell lifetimes. */
 bool FE1Finale::ArmReplayStreamingContinuity(SDK::UWorld* world, SDK::ULevel* level)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     const auto missingParts = static_cast<std::uint8_t>(
         SDK::ECrMegamachineDeviceState::MissingParts);
@@ -2049,18 +1752,12 @@ bool FE1Finale::ArmReplayStreamingContinuity(SDK::UWorld* world, SDK::ULevel* le
         static_cast<void*>(world), static_cast<unsigned long long>(facilityState.WorldLoadIdentity),
         static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
     return true;
-#else
-    (void)world;
-    (void)level;
-    return false;
-#endif
 }
 
 /** Rewinds the parent and restores the local station's authored core requirement. */
 bool FE1Finale::RearmResidentFinaleStation(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine* station)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     SDK::UFunction* stateSetter = FindVerifiedStationStateSetter(station);
     if (world == nullptr || !stateSetter || facilityState.FinaleChildTimelineMask != 0x07
@@ -2078,17 +1775,11 @@ bool FE1Finale::RearmResidentFinaleStation(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)station;
-    return false;
-#endif
 }
 
 /** Resolves the exact placed Blueprint setter using only the supplied station's class metadata. */
 SDK::UFunction* FE1Finale::FindVerifiedStationStateSetter(SDK::ACrMegamachineMainEngine* station)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (station == nullptr || !IsExactFinaleStation(station) || station->Class == nullptr)
     {
         return nullptr;
@@ -2098,35 +1789,24 @@ SDK::UFunction* FE1Finale::FindVerifiedStationStateSetter(SDK::ACrMegamachineMai
         "BP_EngineControlStation_Sequencer_C", "SetState");
     return NativeApi::VerifyBlueprintInput(stateSetter, NativeApi::BlueprintInputLayout::DeviceState)
         ? stateSetter : nullptr;
-#else
-    (void)station;
-    return nullptr;
-#endif
 }
 
 /** Dispatches the verified station setter with the native missing-parts enum value. */
 bool FE1Finale::SetFinaleStationMissingParts(
     SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     std::uint64_t stateParameter = static_cast<std::uint8_t>(
         SDK::ECrMegamachineDeviceState::MissingParts);
     station->ProcessEvent(stateSetter, &stateParameter);
     station->bWasActivated = false;
     return station->State == SDK::ECrMegamachineDeviceState::MissingParts
         && !station->bWasActivated;
-#else
-    (void)station;
-    (void)stateSetter;
-    return false;
-#endif
 }
 
 /** Confirms local station phase and unchanged Active/radiation after each preparation stage. */
 bool FE1Finale::VerifyPreparedFinaleState(SDK::UWorld* world,
     int32_t radiationBefore, bool localCoreRequirementRestored)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
@@ -2154,18 +1834,11 @@ bool FE1Finale::VerifyPreparedFinaleState(SDK::UWorld* world,
         radiationBefore, radiationAfter);
     return completionKnown && globalActive && stationRecordValid
         && radiationBefore >= 0 && radiationAfter == radiationBefore;
-#else
-    (void)world;
-    (void)radiationBefore;
-    (void)localCoreRequirementRestored;
-    return false;
-#endif
 }
 
 /** Queues one post-tick scan after all four original finale actors begin play. */
 void FE1Finale::ObserveFacilityTimelineBeginPlay(SDK::AActor* actor)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (!IsFinaleActorInitializationArmed() || facilityState.FinaleReplayWorld == nullptr || actor == nullptr
         || FacilityLifecycle::RuntimeSelf() == nullptr || FacilityLifecycle::RuntimeSelf()->hooks == nullptr
@@ -2217,16 +1890,12 @@ void FE1Finale::ObserveFacilityTimelineBeginPlay(SDK::AActor* actor)
             ? "pre-finale restoration" : "resident rearm");
     FacilityLifecycle::RuntimeSelf()->hooks->Engine->PostToGameThread(RunPendingFinaleActorInitialization,
         continuationContext);
-#else
-    (void)actor;
-#endif
 }
 
 /** Records one exact finale callback role and its shared callback-supplied level. */
 bool FE1Finale::RecordFinaleActorBeginPlay(SDK::AActor* actor, std::uint8_t actorBit,
     SDK::ULevel** levelForContinuation, std::string* packageName)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (actor == nullptr || actor->Class == nullptr || levelForContinuation == nullptr
         || packageName == nullptr)
@@ -2268,16 +1937,8 @@ bool FE1Finale::RecordFinaleActorBeginPlay(SDK::AActor* actor, std::uint8_t acto
     facilityState.FinaleActorBeginPlayMask = static_cast<std::uint8_t>(facilityState.FinaleActorBeginPlayMask | actorBit);
     *levelForContinuation = level;
     return facilityState.FinaleActorBeginPlayMask == 0x0F;
-#else
-    (void)actor;
-    (void)actorBit;
-    (void)levelForContinuation;
-    (void)packageName;
-    return false;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 std::uint8_t FE1Finale::BeginPlayActorBit(const SDK::AActor* actor)
 {
     if (!IsNativeTimelineEventActor(actor))
@@ -2293,5 +1954,4 @@ std::uint8_t FE1Finale::BeginPlayActorBit(const SDK::AActor* actor)
     const int32_t childIndex = GetFinaleChildTimelineIndex(actor);
     return childIndex >= 0 ? static_cast<std::uint8_t>(1u << (childIndex + 1)) : 0;
 }
-#endif
 }

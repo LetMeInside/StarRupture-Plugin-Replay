@@ -37,7 +37,7 @@ namespace Replay
     class MassSpawnerRearm final
     {
     public:
-        /** Retains the ModLoader identity used to resolve the matched Client bindings. */
+        /** Retains the ModLoader identity used to resolve the current native bindings. */
         MassSpawnerRearm(IPluginSelf* self, const MassSpawnerRearmTarget& target);
 
 
@@ -77,10 +77,8 @@ namespace Replay
         /** Reports a failed admission or mutation and returns false. */
         bool Fail(const char* reason) const;
 
-#ifdef MODLOADER_CLIENT_BUILD
         /** Creates the exact authored Target spawner GUID value without object discovery. */
         SDK::FGuid TargetSpawnerGuid() const;
-#endif
 
         /** Checks the reflected class chain for the native simple-building spawner base. */
         bool IsSpawnerClass(const SDK::UStruct* actorClass) const;

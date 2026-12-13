@@ -102,7 +102,6 @@ private:
     bool PrepareNativeSpawnerWork(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
         bool retireCompletedSpawners);
-#ifdef MODLOADER_CLIENT_BUILD
     /** Stages only valid, matching finished native owners with zero active AI. */
     bool PrepareCompletedSpawnerRetirement(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
@@ -113,7 +112,6 @@ private:
     /** Destroys selected handles through Mass and verifies observer cleanup before rearming GUIDs. */
     bool RetirePreparedSpawners(SDK::UWorld* world,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids);
-#endif
     /** Verifies the current-world, game-thread and finished GUID count gates. */
     bool CanInspectSpawnerBatch(SDK::UWorld* world,
         std::size_t matchingFinishedRecords,
@@ -149,8 +147,6 @@ private:
 
     IPluginSelf* _self;
     SpawnerResetSelection _selection;
-#ifdef MODLOADER_CLIENT_BUILD
     std::vector<SDK::FMassEntityHandle> _retainedSpawnerHandles;
-#endif
 };
 }

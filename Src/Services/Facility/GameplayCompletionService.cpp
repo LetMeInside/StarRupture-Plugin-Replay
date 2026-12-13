@@ -1,12 +1,12 @@
 /** Forwards native OnCompleted and publishes exact local completion to facility policies. */
 #include "GameplayCompletionService.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
 #include "Native/NativeApi.h"
+#ifdef MODLOADER_CLIENT_BUILD
 #include "Services/Presentation/CompletionPresentation.h"
-#include "Services/Presentation/CompletionPresentationPolicy.h"
+#endif
 #include "Services/GameplayAuthorityService.h"
 #include "plugin_helpers.h"
 
@@ -64,42 +64,55 @@ void GameplayCompletionService::Shutdown()
 void __fastcall GameplayCompletionService::OnCompletedDetour(
     SDK::ACrMegamachineMainEngine* station)
 {
-    const CompletionPresentation::CompletionProof previous =
-        CompletionPresentation::_completionCandidate;
-    CompletionPresentation::CompletionProof candidate{};
+    CompletionMessageClassification classification = CompletionMessageClassification::Unknown;
+    const FacilityDefinition* completionFacility = nullptr;
     const SDK::ULevel* level = station != nullptr ? station->GetLevel() : nullptr;
     SDK::UWorld* world = level != nullptr ? level->OwningWorld : nullptr;
 
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
-        if (facility->Completion != nullptr && facility->Completion->MatchesStation(station)
+        if (facility->MatchesCompletionStation != nullptr
+            && facility->MatchesCompletionStation(station)
             && facility->OnLocalCompletionBeginning != nullptr)
         {
-            candidate.World = world;
-            candidate.Facility = facility;
-            candidate.Classification = facility->OnLocalCompletionBeginning(station);
+            completionFacility = facility;
+            classification = facility->OnLocalCompletionBeginning(station);
             break;
         }
     }
 
+#ifdef MODLOADER_CLIENT_BUILD
+    const CompletionPresentation::CompletionProof previous =
+        CompletionPresentation::_completionCandidate;
+    CompletionPresentation::CompletionProof candidate{};
+    if (completionFacility != nullptr && completionFacility->Completion != nullptr)
+    {
+        candidate.World = world;
+        candidate.Facility = completionFacility;
+        candidate.Classification = classification;
+    }
     CompletionPresentation::_completionCandidate = candidate;
+#endif
     _original(station);
+#ifdef MODLOADER_CLIENT_BUILD
     CompletionPresentation::_completionCandidate = previous;
+#endif
 
     const bool authoritativeReplayMutationAllowed =
         GameplayAuthorityService::AllowsGameplayMutation(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
-        if (authoritativeReplayMutationAllowed && facility->Completion != nullptr
-            && facility->Completion->MatchesStation(station)
+        if (authoritativeReplayMutationAllowed && facility->MatchesCompletionStation != nullptr
+            && facility->MatchesCompletionStation(station)
             && facility->OnLocalCompletion != nullptr)
         {
             bool rewardGranted = false;
             const bool accepted = facility->OnLocalCompletion(
-                station, candidate.Classification, &rewardGranted);
+                station, classification, &rewardGranted);
+#ifdef MODLOADER_CLIENT_BUILD
             CompletionPresentation::ConfirmLocalCompletion(world, facility, accepted, rewardGranted);
+#endif
         }
     }
 }
 }
-#endif

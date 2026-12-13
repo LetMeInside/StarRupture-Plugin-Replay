@@ -22,12 +22,10 @@ public:
     static void Shutdown(IPluginSelf* self);
 
 private:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Denies proven restricted access, otherwise forwards the original receiver and result. */
     static bool __fastcall HasRequiredCardDetour(SDK::ACrMegamachineDoor* door);
 
     static HookHandle _hook;
     static NativeApi::HasRequiredCardFunction _original;
-#endif
 };
 }

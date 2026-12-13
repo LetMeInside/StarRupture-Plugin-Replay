@@ -305,11 +305,9 @@ private:
     /** Rejects a restoration continuation after regeneration attempt identity changes. */
     static std::uint64_t _incompleteReplayAttemptIdentity;
 
-#ifdef MODLOADER_CLIENT_BUILD
     /** Returns the existing station or child bit for a validated callback actor. */
     static std::uint8_t BeginPlayActorBit(const SDK::AActor* actor);
 
     static SDK::UClass* _timelineEventClass;
-#endif
 };
 }

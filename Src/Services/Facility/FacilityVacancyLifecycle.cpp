@@ -5,7 +5,7 @@
 #include "FacilityRuntimeState.h"
 #include <cmath>
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
 #include "Config/Config.h"
 #endif
 #include "plugin_helpers.h"
@@ -292,7 +292,7 @@ void FacilityVacancyLifecycle::AdvanceRegenerationCooldown(FacilityRuntimeState&
         return;
     }
     double cooldownDurationSeconds = 3600.0;
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
     IPluginSelf* self = GetSelf();
     if (self->config->ReadBool(self, "Debug", ReplayConfig::ShortRegenerationCooldownKey, false))
     {

@@ -11,10 +11,8 @@ namespace SDK
     class AActor;
     class UCrAbilitySystemComponent;
     class FName;
-#ifdef MODLOADER_CLIENT_BUILD
     class UFunction;
     class UObject;
-#endif
 }
 
 namespace Replay
@@ -49,7 +47,6 @@ public:
         bool& inside, SDK::UCrAbilitySystemComponent** abilitySystem);
 
 private:
-#ifdef MODLOADER_CLIENT_BUILD
     /** Resolves the four authored reset cell names once without generated StaticClass lookup. */
     static bool ResolveResetCellNameIdentities();
 
@@ -65,7 +62,6 @@ private:
     static std::array<std::int32_t, 4> _resetCellNameIndices;
     static bool _resetCellNameIdentityResolutionAttempted;
     static bool _resetCellNameIdentitiesResolved;
-#endif
 
     /** Routes the borrowed actor to FE1 gameplay first, then to targeted diagnostics. */
     static void ObserveActor(IPluginSelf* self, SDK::AActor* actor);

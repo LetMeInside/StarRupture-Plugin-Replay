@@ -20,10 +20,8 @@
 #include "Services/Regeneration/TimelineDeviceRegeneration.h"
 #include "plugin_helpers.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "FE1FoundableCatalog.h"
 #include "FE1InfectionCatalog.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -49,7 +47,7 @@
 
 namespace Replay
 {
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
 bool FE1Progression::_debugSuppressionReported = false;
 std::array<FE1Progression::RedKeycardDiagnosticSnapshot, 3> FE1Progression::_lastRedKeycardDiagnostics{};
 
@@ -77,7 +75,6 @@ void FE1Progression::ReportKeycardValidation(SDK::ACrMegamachineDoor* door,
 
 #endif
 
-#ifdef MODLOADER_CLIENT_BUILD
 SDK::UClass* FE1Progression::_aiSpawnerClass = nullptr;
 
 const FacilityResetPlan& FE1Progression::ResetPlan()
@@ -111,7 +108,6 @@ const FacilityResetPlan& FE1Progression::ResetPlan()
 /** Confirms authority, aggregate vacancy, readiness and unloaded authored reset cells. */
 bool FE1Progression::HasSharedRegenerationAdmission(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr)
     {
         return false;
@@ -121,29 +117,18 @@ bool FE1Progression::HasSharedRegenerationAdmission(SDK::UWorld* world)
         world, FE1Facility::Definition());
     return snapshot.RosterComplete && snapshot.Classification == OccupancyResult::Outside
         && AreResetRelevantCellsUnloaded(world);
-#else
-    (void)world;
-    return false;
-#endif
 }
-#endif
 
 /** Uses the reusable bounded level inspection with FE1's exact authored cell set. */
 bool FE1Progression::AreResetRelevantCellsUnloaded(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     return FacilityInspection::AreAuthoredCellsUnloaded(
         world, FE1Facility::IsResetRelevantCell);
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Queues one evaluation after native experience restoration on ModLoader's game thread. */
 void FE1Progression::StartPendingSaveLoadRearm()
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (!facilityState.SaveLoadRearmPending || facilityState.RuntimeEvaluationQueued || FacilityLifecycle::RuntimeSelf() == nullptr
         || FacilityLifecycle::RuntimeSelf()->hooks == nullptr || FacilityLifecycle::RuntimeSelf()->hooks->Engine == nullptr
@@ -158,13 +143,11 @@ void FE1Progression::StartPendingSaveLoadRearm()
         static_cast<std::uintptr_t>(continuationIdentity));
     FacilityLifecycle::RuntimeSelf()->hooks->Engine->PostToGameThread(
         RunPendingSaveLoadEvaluation, continuationContext);
-#endif
 }
 
 /** Submits one expired cooldown to existing admission and regeneration paths. */
 void FE1Progression::OnRegenerationCooldownAdmission(const RegenerationCooldownTicket& ticket)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (!FacilityVacancyLifecycle::IsCurrentTicket(facilityState, ticket))
     {
@@ -210,13 +193,9 @@ void FE1Progression::OnRegenerationCooldownAdmission(const RegenerationCooldownT
     facilityState.RegenerationCooldownAdmissionWaiting = false;
     RunAdmittedRegenerationCooldown(ticket);
 
-#else
-    (void)ticket;
-#endif
 }
 
 /** Runs the existing ordinary and finale reset branches after shared admission. */
-#ifdef MODLOADER_CLIENT_BUILD
 void FE1Progression::RunAdmittedRegenerationCooldown(
     const RegenerationCooldownTicket& ticket)
 {
@@ -262,10 +241,8 @@ void FE1Progression::RunAdmittedRegenerationCooldown(
             static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
     }
 }
-#endif
 
 /** Prepares the finale after successful ordinary regeneration and latches uncertain failure. */
-#ifdef MODLOADER_CLIENT_BUILD
 bool FE1Progression::PrepareVacancyFinale(SDK::UWorld* world)
 {
     auto& facilityState = FE1Facility::RuntimeState();
@@ -282,10 +259,8 @@ bool FE1Progression::PrepareVacancyFinale(SDK::UWorld* world)
     }
     return false;
 }
-#endif
 
 /** Distinguishes retryable deferral, rejected preflight, successful work and uncertain mutation. */
-#ifdef MODLOADER_CLIENT_BUILD
 FE1Progression::VacancyResetOutcome FE1Progression::RunVacancyOrdinaryReset(
     SDK::UWorld* world, bool* cancelFinalePreparation)
 {
@@ -318,13 +293,11 @@ FE1Progression::VacancyResetOutcome FE1Progression::RunVacancyOrdinaryReset(
     LOG_WARN("Replay: FE1 full regeneration stopped before ordinary native writes; finale preparation skipped");
     return VacancyResetOutcome::PreflightRejected;
 }
-#endif
 
 /** Captures the exact station record scalars before native completion can publish changes. */
 CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
     SDK::ACrMegamachineMainEngine* station)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& state = FE1Facility::RuntimeState();
     state.LocalCompletionPriorRecordKnown = false;
     state.LocalCompletionPriorGlobalCompletionKnown = false;
@@ -372,17 +345,12 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
     }
 
     return CompletionMessageClassification::Unknown;
-#else
-    (void)station;
-    return CompletionMessageClassification::Unknown;
-#endif
 }
 
 /** Marks a terminal station cycle pending after shared native forwarding returns. */
 bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station,
     CompletionMessageClassification classification, bool* replayRewardGranted)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (replayRewardGranted != nullptr)
     {
         *replayRewardGranted = false;
@@ -418,15 +386,8 @@ bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
     CommitAcceptedLocalCompletion(facilityState, station, world,
         classification, replayRewardGranted);
     return true;
-#else
-    (void)station;
-    (void)classification;
-    (void)replayRewardGranted;
-    return false;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Publishes a validated completion and makes one subsequent-playthrough reward attempt. */
 void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
     SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world,
@@ -471,9 +432,7 @@ void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
         FE1FoundableCatalog::ReplayCompletionRewardWarbondItemClassPath,
         eligibleParticipants);
 }
-#endif
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Logs the record and attempt evidence used by the local completion acceptance predicate. */
 void FE1Progression::LogRejectedLocalCompletion(const FacilityRuntimeState& state,
     const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive)
@@ -494,12 +453,10 @@ void FE1Progression::LogRejectedLocalCompletion(const FacilityRuntimeState& stat
         state.VacancyCycleComplete ? "yes" : "no",
         station != nullptr && station->bIsLoading ? "yes" : "no");
 }
-#endif
 
 /** Publishes local completion only after the exact authoritative FE1 record reaches terminal shape. */
 void FE1Progression::ValidatePendingLocalCompletion(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& state = FE1Facility::RuntimeState();
     if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || state.VacancyWorld != world
@@ -536,13 +493,9 @@ void FE1Progression::ValidatePendingLocalCompletion(SDK::UWorld* world)
         LOG_INFO("Replay: FE1 local completion published by authoritative station record attempt=%llu",
             static_cast<unsigned long long>(attemptIdentity));
     }
-#else
-    (void)world;
-#endif
 }
 
 /** Checks authority, exact station GUID, terminal fields and change from the prior record. */
-#ifdef MODLOADER_CLIENT_BUILD
 bool FE1Progression::HasNewTerminalStationRecord(SDK::UWorld* world,
     const FacilityRuntimeState& state)
 {
@@ -562,12 +515,10 @@ bool FE1Progression::HasNewTerminalStationRecord(SDK::UWorld* world,
         || record->CurrentTime != state.PendingCompletionPriorRecordTime
         || record->bWasActivated != state.PendingCompletionPriorRecordActivated;
 }
-#endif
 
 /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
 void FE1Progression::RunPendingSaveLoadEvaluation(void* context)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     const std::uint64_t continuationIdentity = static_cast<std::uint64_t>(
         reinterpret_cast<std::uintptr_t>(context));
@@ -589,13 +540,11 @@ void FE1Progression::RunPendingSaveLoadEvaluation(void* context)
     }
 
     EvaluatePendingSaveLoad();
-#endif
 }
 
 /** Routes one matching save-load request to its existing progression continuation. */
 void FE1Progression::EvaluatePendingSaveLoad()
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (!facilityState.SaveLoadRearmPending)
     {
@@ -647,14 +596,12 @@ void FE1Progression::EvaluatePendingSaveLoad()
 
     AdmitCompletedSaveRegeneration(requestedWorld,
         static_cast<std::uint8_t>(classification));
-#endif
 }
 
 /** Commits the existing coordinator path after classifying the completed native record. */
 void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world,
     std::uint8_t classificationValue)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     const auto classification = static_cast<SavedProgressionClassification>(classificationValue);
     if (classification == SavedProgressionClassification::LegacyCompletedVanillaPlaythrough)
@@ -689,17 +636,12 @@ void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world,
     {
         FE1Finale::PrepareFinaleReplayForWorld(world);
     }
-#else
-    (void)world;
-    (void)classificationValue;
-#endif
 }
 
 /** Restores only saved MissingParts or ReadyToStart zero-checkpoint records. */
 void FE1Progression::HandleIncompleteReplaySaveLoad(SDK::UWorld* world,
     std::uint8_t classification)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
@@ -728,10 +670,6 @@ void FE1Progression::HandleIncompleteReplaySaveLoad(SDK::UWorld* world,
     Replay::FacilityLifecycle::ConsumeSaveLoad(facilityState);
     LOG_INFO("Replay: started incomplete replay retained native checkpoint state; exact finale combat continuation is not reconstructed classification=%u",
         static_cast<unsigned>(classification));
-#else
-    (void)world;
-    (void)classification;
-#endif
 }
 
 /** Reconsiders deferred completed-save cell admission at the bounded observation interval.
@@ -740,7 +678,6 @@ void FE1Progression::HandleIncompleteReplaySaveLoad(SDK::UWorld* world,
  */
 void FE1Progression::ObserveResetCellResidency(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = FE1Facility::RuntimeState();
     if (world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || world != facilityState.VacancyWorld
@@ -784,12 +721,8 @@ void FE1Progression::ObserveResetCellResidency(SDK::UWorld* world)
         StartPendingSaveLoadRearm();
     }
 
-#else
-    (void)world;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Resumes completed-save admission after its blocked native identity retires.
  * @param world Current authoritative FE1 world.
  * @param facilityState Existing state holding the placement and persistent identity.
@@ -815,12 +748,10 @@ void FE1Progression::ObserveDeferredFoundableRepresentation(
     }
 
 }
-#endif
 
 /** Denies the reset if the authored generator actor is resident in either FE1 cell. */
 bool FE1Progression::ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || world->Levels.Num() == 0)
     {
         return false;
@@ -852,17 +783,11 @@ bool FE1Progression::ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UW
     }
 
     return true;
-#else
-    (void)self;
-    (void)world;
-    return false;
-#endif
 }
 
 /** Denies door mutation unless the three cells containing persistent FE1 doors are unloaded. */
 bool FE1Progression::ConfirmNoResidentFE1Doors(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || world->Levels.Num() == 0)
     {
         return false;
@@ -891,17 +816,12 @@ bool FE1Progression::ConfirmNoResidentFE1Doors(SDK::UWorld* world)
     }
 
     return true;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Searches only the supplied FE1 cell for a resident native door actor. */
 bool FE1Progression::InspectFE1DoorCellActors(
     const UC::TArray<SDK::AActor*>* actors)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actors == nullptr)
     {
         return false;
@@ -921,17 +841,12 @@ bool FE1Progression::InspectFE1DoorCellActors(
     }
 
     return true;
-#else
-    (void)actors;
-    return false;
-#endif
 }
 
 /** Searches one validated FE1 level's actor array for the exact generator GUID. */
 bool FE1Progression::InspectBackupGeneratorCellActors(
     IPluginSelf* self, const UC::TArray<SDK::AActor*>* actors)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actors == nullptr)
     {
         return false;
@@ -961,14 +876,8 @@ bool FE1Progression::InspectBackupGeneratorCellActors(
     }
 
     return true;
-#else
-    (void)self;
-    (void)actors;
-    return false;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Classifies only local progression states that native save records distinguish reliably. */
 FE1Progression::SavedProgressionClassification FE1Progression::ClassifySavedProgression(
     SDK::UWorld* world)
@@ -1304,7 +1213,6 @@ void FE1Progression::QueueDeferredFoundableSaveLoad(FacilityRuntimeState& facili
     facilityState.SaveLoadAdmissionDeferred = false;
     StartPendingSaveLoadRearm();
 }
-#endif
 
 /** Reads global completion from the existing GameState replication helper. */
 bool FE1Progression::IsForgottenEngineActive(SDK::ACrGameStateBase* gameState,
@@ -1349,7 +1257,6 @@ bool FE1Progression::ReadStationRecord(SDK::ACrGameStateBase* gameState,
 bool FE1Progression::ShouldRestrictRedKeycardShortcut(
     const SDK::ACrMegamachineDoor* door)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (door == nullptr || FacilityLifecycle::RuntimeSelf() == nullptr)
     {
         return false;
@@ -1366,10 +1273,6 @@ bool FE1Progression::ShouldRestrictRedKeycardShortcut(
     return IsRedKeycardShortcutGuid(door->Guid)
         && IsRedKeycardReplayArmed(world)
         && !IsControlCenterEntranceOpened(world);
-#else
-    (void)door;
-    return false;
-#endif
 }
 
 /** Matches the three verified FE1 RedKeycard shortcut and Tech Stations doors. */
@@ -1412,7 +1315,6 @@ int32_t FE1Progression::GetRedKeycardShortcutIndex(const SDK::FGuid& guid)
 /** Uses global Active and the local station record, without adding replay persistence. */
 bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
@@ -1434,16 +1336,11 @@ bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
     const FacilityRuntimeState& state = FE1Facility::RuntimeState();
     return state.VacancyWorld == world && state.WorldLoadIdentity != 0
         && state.RegenerationAttemptIdentity != 0 && !state.VacancyCycleComplete;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Reads the persistent historical-open bit, then the validated resident actor if needed. */
 bool FE1Progression::IsControlCenterEntranceOpened(SDK::UWorld* world)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>(world->GameState);
     if (gameState == nullptr)
@@ -1466,10 +1363,6 @@ bool FE1Progression::IsControlCenterEntranceOpened(SDK::UWorld* world)
     bool wasOpened = false;
     return FindResidentPoweredEntrance(world, &entrance)
         && ReadLiveDoorWasOpened(entrance, &wasOpened) && wasOpened;
-#else
-    (void)world;
-    return false;
-#endif
 }
 
 /** Reads the matched live historical-open byte from a currently validated door actor.
@@ -1480,7 +1373,6 @@ bool FE1Progression::IsControlCenterEntranceOpened(SDK::UWorld* world)
 bool FE1Progression::ReadLiveDoorWasOpened(
     const SDK::ACrMegamachineDoor* door, bool* wasOpened)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (door == nullptr || wasOpened == nullptr || door->Class == nullptr
         || !Replay::FacilityInspection::IsActorClass(door, "CrMegamachineDoor")
         || static_cast<std::size_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset)
@@ -1493,14 +1385,9 @@ bool FE1Progression::ReadLiveDoorWasOpened(
     const auto fieldOffset = static_cast<std::size_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset);
     *wasOpened = actorBytes[fieldOffset] != 0;
     return true;
-#else
-    (void)door;
-    (void)wasOpened;
-    return false;
-#endif
 }
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
 /** Reads persistent and live entrance evidence for one exact card decision without using it.
  * @param queriedDoor Exact native card door currently being validated by the existing hook.
  * @param restrictionActive The already-computed Replay decision, used only in diagnostics.
@@ -1555,7 +1442,6 @@ void FE1Progression::CollectRedKeycardDiagnosticEvidence(
 #endif
 
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Finds the unique powered entrance only in its verified resident FE1 cell.
  * @param world Current authoritative world supplied by the existing hook path.
  * @param entrance Receives a borrowed actor pointer valid only for this call chain.
@@ -1585,10 +1471,8 @@ bool FE1Progression::FindResidentPoweredEntrance(SDK::UWorld* world,
 
     return true;
 }
-#endif
 
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Confirms cell membership and actor identity before exposing a borrowed entrance pointer.
  * @param world Current world whose level list is inspected.
  * @param level One level already supplied by that world's loaded level array.
@@ -1631,10 +1515,9 @@ void FE1Progression::FindPoweredEntranceInLevel(SDK::UWorld* world,
         *entrance = candidate;
     }
 }
-#endif
 
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
 /** Emits one line per changed observation for the selected FE1 card door.
  * @param doorIndex Fixed slot corresponding to one of the three exact card-door GUIDs.
  * @param snapshot Scalar decision and state values to compare and report.
@@ -1678,7 +1561,7 @@ void FE1Progression::ReportRedKeycardDiagnostic(int32_t doorIndex,
 #endif
 
 
-#if defined(MODLOADER_CLIENT_BUILD) && defined(_DEBUG)
+#ifdef _DEBUG
 /** Clears and invalidates the pending native creation timer for an exact Debug target. */
 void FE1Progression::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UWorld* world,
     const SDK::FGuid& spawnerGuid)
@@ -1717,7 +1600,6 @@ void FE1Progression::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UW
 /** Observes one native spawner after checking class, admitted world, and bounds. */
 void FE1Progression::ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (!IsNativeSpawnerActor(actor))
     {
@@ -1750,13 +1632,9 @@ void FE1Progression::ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor)
     }
 
     ObserveEligibleSpawner(actor, actorWorld, spawnerGuid);
-#else
-    (void)actor;
-#endif
 }
 
 /** Resolves CrAISpawner once through resident hash lookup, then compares class pointers. */
-#ifdef MODLOADER_CLIENT_BUILD
 bool FE1Progression::IsNativeSpawnerActor(const SDK::AActor* actor)
 {
     if (actor == nullptr || actor->Class == nullptr)
@@ -1799,9 +1677,7 @@ bool FE1Progression::IsNativeSpawnerActor(const SDK::AActor* actor)
 
     return false;
 }
-#endif
 
-#ifdef MODLOADER_CLIENT_BUILD
 void FE1Progression::ObserveEligibleSpawner(SDK::AActor* actor, SDK::UWorld* actorWorld,
     const SDK::FGuid& spawnerGuid)
 {
@@ -1823,7 +1699,6 @@ void FE1Progression::ObserveEligibleSpawner(SDK::AActor* actor, SDK::UWorld* act
         RecordObservedSpawnerGuid(spawnerGuid);
     }
 }
-#endif
 
 /** Logs the exact unresolved B vent and unattributed GUID as independent observations. */
 void FE1Progression::ObserveUnresolvedIdentity(SDK::AActor* actor,
@@ -1914,7 +1789,6 @@ bool FE1Progression::WasResetSpawnerGuid(const SDK::FGuid& spawnerGuid)
 /** Marks this save's current world for one completed-state admission check. */
 void FE1Progression::MarkSaveLoadRearmPending()
 {
-#ifdef MODLOADER_CLIENT_BUILD
     auto& facilityState = Replay::FE1Facility::RuntimeState();
     const auto request = Replay::FacilityLifecycle::MarkSaveLoaded(
         Replay::FE1Facility::RuntimeState(), FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()));
@@ -1938,7 +1812,6 @@ void FE1Progression::MarkSaveLoadRearmPending()
     {
         LOG_WARN("Replay: FE ordinary-spawner proof not admitted; current world unavailable");
     }
-#endif
 }
 
 /** Cancels pending or admitted state when its exact world ends. */
@@ -1948,13 +1821,11 @@ void FE1Progression::CancelSaveLoadRearm(SDK::UWorld* world)
     Replay::FacilityLifecycle::Cancel(Replay::FE1Facility::RuntimeState(), world);
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Supplies existing FE1 selections and progression verification to the native batch operation. */
 Replay::SpawnerRegeneration FE1Progression::OrdinarySpawnerOperations()
 {
     return SpawnerRegeneration(FacilityLifecycle::RuntimeSelf(), ResetPlan().Spawners);
 }
-#endif
 
 
 }

@@ -1,7 +1,6 @@
 /** Describes individually authored loot rows, reusable preset rows, and inventory selection. */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -80,4 +79,3 @@ enum class FoundableInventorySelection
         }
     };
 }
-#endif

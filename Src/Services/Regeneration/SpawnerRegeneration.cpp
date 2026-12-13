@@ -25,13 +25,11 @@
 
 namespace Replay
 {
-#ifdef MODLOADER_CLIENT_BUILD
 namespace
 {
     static_assert(sizeof(SDK::FMassEntityHandle) == 8);
     using CrAISpawnRequestMap = SDK::TMap<SDK::FCrAISpawnRequestHandle, SDK::FCrAISpawnRequestData>;
 }
-#endif
 
 SpawnerRegeneration::SpawnerRegeneration(IPluginSelf* self, SpawnerResetSelection selection)
     : _self(self), _selection(selection)
@@ -49,7 +47,6 @@ bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
     std::vector<std::array<std::uint32_t, 4>>* preservedGuids,
     bool disableCommonAliens)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (subsystem == nullptr || finishedSpawnerGuids == nullptr || matchingBefore == nullptr
         || selectedGuids == nullptr || preservedGuids == nullptr)
     {
@@ -78,16 +75,6 @@ bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
         static_cast<unsigned long long>(selectedGuids->size()));
 #endif
     return true;
-#else
-    (void)world;
-    (void)subsystem;
-    (void)finishedSpawnerGuids;
-    (void)matchingBefore;
-    (void)selectedGuids;
-    (void)preservedGuids;
-    (void)disableCommonAliens;
-    return false;
-#endif
 }
 
 /** Stages a nonresident selected batch with no outstanding requests or active encounters. */
@@ -96,7 +83,6 @@ bool SpawnerRegeneration::PreflightSpawnerBatch(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     bool retireCompletedSpawners)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (!CanInspectSpawnerBatch(world, matchingFinishedRecords, selectedGuids)
         || !ConfirmNoResidentCatalogActors(world, selectedGuids)
         || !PrepareNativeSpawnerWork(world, selectedGuids, retireCompletedSpawners))
@@ -107,13 +93,6 @@ bool SpawnerRegeneration::PreflightSpawnerBatch(SDK::UWorld* world,
     LOG_INFO("Replay: unloaded selected-spawner reset preflight passed; finished records=%llu",
         static_cast<unsigned long long>(matchingFinishedRecords));
     return true;
-#else
-    (void)world;
-    (void)matchingFinishedRecords;
-    (void)selectedGuids;
-    (void)retireCompletedSpawners;
-    return false;
-#endif
 }
 
 /** Removes one coordinated target batch and verifies all selected and preserved records. */
@@ -123,7 +102,6 @@ bool SpawnerRegeneration::ApplyFinishedSpawnerReset(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
     bool globalActiveBefore, int32_t radiationBefore)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || world != FacilityInspection::CurrentWorld(_self) || subsystem == nullptr)
     {
         LOG_WARN("Replay: reset preflight denied; world or native subsystem owner changed");
@@ -154,23 +132,12 @@ bool SpawnerRegeneration::ApplyFinishedSpawnerReset(SDK::UWorld* world,
 
     return VerifyFinishedSpawnerReset(world, finishedSpawnerGuids, selectedGuids,
         preservedGuids, removed, globalActiveBefore, radiationBefore);
-#else
-    (void)world;
-    (void)subsystem;
-    (void)finishedSpawnerGuids;
-    (void)selectedGuids;
-    (void)preservedGuids;
-    (void)globalActiveBefore;
-    (void)radiationBefore;
-    return false;
-#endif
 }
 
 /** Resolves the selected world's live finished set through the verified +0x90 member row. */
 bool SpawnerRegeneration::ReadFinishedSpawnerGuids(SDK::UMassEnemySpawnSubsystem* subsystem,
     void** finishedSpawnerGuids)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (subsystem == nullptr || finishedSpawnerGuids == nullptr)
     {
         return false;
@@ -179,11 +146,6 @@ bool SpawnerRegeneration::ReadFinishedSpawnerGuids(SDK::UMassEnemySpawnSubsystem
     *finishedSpawnerGuids = reinterpret_cast<std::uint8_t*>(subsystem)
         + Replay::NativeApi::Functions().LiveFinishedSpawnerGuids.Offset;
     return true;
-#else
-    (void)subsystem;
-    (void)finishedSpawnerGuids;
-    return false;
-#endif
 }
 
 /** Counts a copied GUID list that remains present in the authoritative live set. */
@@ -220,7 +182,6 @@ bool SpawnerRegeneration::InspectRegisteredSpawnerEntities(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* validSpawnerEntities, std::size_t* invalidSpawnerHandles)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (validSpawnerEntities == nullptr || invalidSpawnerHandles == nullptr)
     {
         return false;
@@ -237,13 +198,6 @@ bool SpawnerRegeneration::InspectRegisteredSpawnerEntities(SDK::UWorld* world,
     CountSelectedSpawnerEntityStates(spawners, entityManager, selectedGuids,
         validSpawnerEntities, invalidSpawnerHandles);
     return true;
-#else
-    (void)world;
-    (void)selectedGuids;
-    (void)validSpawnerEntities;
-    (void)invalidSpawnerHandles;
-    return false;
-#endif
 }
 
 /** Inspects selected GUID ownership in the authoritative, non-consuming request set. */
@@ -251,7 +205,6 @@ bool SpawnerRegeneration::InspectPendingSpawnRequests(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* pendingSelectedRequests)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (pendingSelectedRequests == nullptr)
     {
         return false;
@@ -265,19 +218,12 @@ bool SpawnerRegeneration::InspectPendingSpawnRequests(SDK::UWorld* world,
 
     *pendingSelectedRequests = CountPendingSelectedRequests(requestSet, selectedGuids);
     return true;
-#else
-    (void)world;
-    (void)selectedGuids;
-    (void)pendingSelectedRequests;
-    return false;
-#endif
 }
 
 /** Reads the manager pointer from the validated world Mass entity subsystem field. */
 bool SpawnerRegeneration::ReadWorldMassEntityManager(SDK::UWorld* world,
     void** entityManager)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || entityManager == nullptr)
     {
         return false;
@@ -293,11 +239,6 @@ bool SpawnerRegeneration::ReadWorldMassEntityManager(SDK::UWorld* world,
         reinterpret_cast<const std::uint8_t*>(subsystem) + Replay::NativeApi::Functions().MassEntityManager.Offset);
     *entityManager = *static_cast<void* const*>(managerField);
     return *entityManager != nullptr;
-#else
-    (void)world;
-    (void)entityManager;
-    return false;
-#endif
 }
 
 /** Captures selected catalog targets and every finished identity the batch must preserve. */
@@ -360,7 +301,6 @@ std::size_t SpawnerRegeneration::CountFinishedCatalogGuids(const void* finishedS
 bool SpawnerRegeneration::ConfirmNoResidentCatalogActors(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     std::size_t residentCatalogActors = 0;
     if (!InspectCatalogActorResidency(world, selectedGuids, &residentCatalogActors))
     {
@@ -377,11 +317,6 @@ bool SpawnerRegeneration::ConfirmNoResidentCatalogActors(SDK::UWorld* world,
 
     LOG_INFO("Replay: current catalog-cell residency check passed; selected resident actors=0");
     return true;
-#else
-    (void)world;
-    (void)selectedGuids;
-    return false;
-#endif
 }
 
 /** Inspects pending requests independently of the selected handler disposition. */
@@ -389,7 +324,6 @@ bool SpawnerRegeneration::PrepareNativeSpawnerWork(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     bool retireCompletedSpawners)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     _retainedSpawnerHandles.clear();
     std::size_t pendingSelectedRequests = 0;
     if (!InspectPendingSpawnRequests(world, selectedGuids, &pendingSelectedRequests))
@@ -415,15 +349,8 @@ bool SpawnerRegeneration::PrepareNativeSpawnerWork(SDK::UWorld* world,
     std::size_t stale = 0;
     return InspectRegisteredSpawnerEntities(world, selectedGuids, &valid, &stale)
         && valid == 0 && stale == 0;
-#else
-    (void)world;
-    (void)selectedGuids;
-    (void)retireCompletedSpawners;
-    return false;
-#endif
 }
 
-#ifdef MODLOADER_CLIENT_BUILD
 /** Joins each selected handler GUID to its finished fragment and native active-AI count. */
 bool SpawnerRegeneration::PrepareCompletedSpawnerRetirement(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
@@ -490,7 +417,6 @@ bool SpawnerRegeneration::PrepareSpawnerRetirement(SDK::UWorld* world,
 bool SpawnerRegeneration::PreflightInactiveSpawnerRetirement(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     std::size_t pendingSelectedRequests = 0;
     if (!InspectPendingSpawnRequests(world, selectedGuids, &pendingSelectedRequests)
         || pendingSelectedRequests != 0)
@@ -507,29 +433,18 @@ bool SpawnerRegeneration::PreflightInactiveSpawnerRetirement(SDK::UWorld* world,
 
     LOG_INFO("Replay: timeline-owned spawner retirement preflight admitted selected-pending-requests=0");
     return true;
-#else
-    (void)world;
-    (void)selectedGuids;
-    return false;
-#endif
 }
 
 /** Retires inactive selected owners through Mass and verifies handle and observer cleanup. */
 bool SpawnerRegeneration::RetireInactiveSpawnerBatch(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (!PreflightInactiveSpawnerRetirement(world, selectedGuids))
     {
         return false;
     }
 
     return RetirePreparedSpawners(world, selectedGuids);
-#else
-    (void)world;
-    (void)selectedGuids;
-    return false;
-#endif
 }
 
 /** Performs synchronous post-tick destruction and checks native handle and observer retirement. */
@@ -566,14 +481,12 @@ bool SpawnerRegeneration::RetirePreparedSpawners(SDK::UWorld* world,
     _retainedSpawnerHandles.clear();
     return true;
 }
-#endif
 
 /** Validates the current authoritative game-thread and finished-set snapshot gates. */
 bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
     std::size_t matchingFinishedRecords,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || world != FacilityInspection::CurrentWorld(_self)
         || _self == nullptr || _self->hooks == nullptr || _self->hooks->Engine == nullptr
         || _self->hooks->Engine->IsGameThread == nullptr || !_self->hooks->Engine->IsGameThread())
@@ -589,18 +502,11 @@ bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)matchingFinishedRecords;
-    (void)selectedGuids;
-    return false;
-#endif
 }
 
 /** Resolves the selected world's opaque request set through matched native layout. */
 bool SpawnerRegeneration::ReadLiveSpawnRequestSet(SDK::UWorld* world, void** requestSet)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || requestSet == nullptr)
     {
         return false;
@@ -614,18 +520,12 @@ bool SpawnerRegeneration::ReadLiveSpawnRequestSet(SDK::UWorld* world, void** req
 
     *requestSet = reinterpret_cast<std::uint8_t*>(subsystem) + Replay::NativeApi::Functions().SpawnRequests.Offset;
     return true;
-#else
-    (void)world;
-    (void)requestSet;
-    return false;
-#endif
 }
 
 /** Counts selected spawner GUIDs without consuming or changing queued requests. */
 std::size_t SpawnerRegeneration::CountPendingSelectedRequests(const void* requestSet,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (requestSet == nullptr)
     {
         return 0;
@@ -649,17 +549,11 @@ std::size_t SpawnerRegeneration::CountPendingSelectedRequests(const void* reques
     }
 
     return count;
-#else
-    (void)requestSet;
-    (void)selectedGuids;
-    return 0;
-#endif
 }
 
 /** Resolves the handler map instance directly from the supplied authoritative world. */
 bool SpawnerRegeneration::ReadLiveSpawnerMap(SDK::UWorld* world, void** spawners)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || spawners == nullptr)
     {
         return false;
@@ -675,11 +569,6 @@ bool SpawnerRegeneration::ReadLiveSpawnerMap(SDK::UWorld* world, void** spawners
     *spawners = reinterpret_cast<std::uint8_t*>(handlerSubsystem)
         + Replay::NativeApi::Functions().HandlerSpawners.Offset;
     return true;
-#else
-    (void)world;
-    (void)spawners;
-    return false;
-#endif
 }
 
 /** Counts selected handler entries and validates each mapped Mass handle. */
@@ -687,7 +576,6 @@ void SpawnerRegeneration::CountSelectedSpawnerEntityStates(const void* spawners,
     void* entityManager, const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* validSpawnerEntities, std::size_t* invalidSpawnerHandles)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     const auto* liveSpawners = static_cast<const SDK::TMap<SDK::FGuid,
         SDK::FMassEntityHandle>*>(spawners);
     *validSpawnerEntities = 0;
@@ -711,13 +599,6 @@ void SpawnerRegeneration::CountSelectedSpawnerEntityStates(const void* spawners,
             ++*invalidSpawnerHandles;
         }
     }
-#else
-    (void)spawners;
-    (void)entityManager;
-    (void)selectedGuids;
-    (void)validSpawnerEntities;
-    (void)invalidSpawnerHandles;
-#endif
 }
 
 /** Inspects SDK-validated ULevel::Actors only in the authoritative world's loaded levels. */
@@ -725,7 +606,6 @@ bool SpawnerRegeneration::InspectCatalogActorResidency(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* residentCatalogActors)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (world == nullptr || residentCatalogActors == nullptr || world->Levels.Num() == 0)
     {
         return false;
@@ -753,12 +633,6 @@ bool SpawnerRegeneration::InspectCatalogActorResidency(SDK::UWorld* world,
     }
 
     return true;
-#else
-    (void)world;
-    (void)selectedGuids;
-    (void)residentCatalogActors;
-    return false;
-#endif
 }
 
 /** Counts selected native SpawnerGuid values in one level's validated actor array. */
@@ -766,7 +640,6 @@ bool SpawnerRegeneration::InspectOneResidentLevelActors(const UC::TArray<SDK::AA
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* residentCatalogActors)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     if (actors == nullptr || residentCatalogActors == nullptr)
     {
         return false;
@@ -796,12 +669,6 @@ bool SpawnerRegeneration::InspectOneResidentLevelActors(const UC::TArray<SDK::AA
     }
 
     return true;
-#else
-    (void)actors;
-    (void)selectedGuids;
-    (void)residentCatalogActors;
-    return false;
-#endif
 }
 
 /** Captures all live finished identities not selected for same-batch removal. */
@@ -837,7 +704,6 @@ bool SpawnerRegeneration::VerifyFinishedSpawnerReset(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
     std::size_t removed, bool globalActiveBefore, int32_t radiationBefore)
 {
-#ifdef MODLOADER_CLIENT_BUILD
     const std::size_t matchingRemaining = CountGuidSnapshot(finishedSpawnerGuids, selectedGuids);
     const auto* liveSet = static_cast<const SDK::TSet<SDK::FGuid>*>(finishedSpawnerGuids);
     const bool preservedUnchanged = CountGuidSnapshot(finishedSpawnerGuids, preservedGuids)
@@ -859,15 +725,5 @@ bool SpawnerRegeneration::VerifyFinishedSpawnerReset(SDK::UWorld* world,
     return removed == selectedGuids.size() && matchingRemaining == 0 && preservedUnchanged
         && completionKnown && globalActiveBefore && globalActiveAfter
         && radiationBefore >= 0 && radiationBefore == radiationAfter;
-#else
-    (void)world;
-    (void)finishedSpawnerGuids;
-    (void)selectedGuids;
-    (void)preservedGuids;
-    (void)removed;
-    (void)globalActiveBefore;
-    (void)radiationBefore;
-    return false;
-#endif
 }
 }

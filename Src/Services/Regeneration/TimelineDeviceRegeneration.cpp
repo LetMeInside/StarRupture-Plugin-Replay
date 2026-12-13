@@ -11,10 +11,8 @@
 
 #include "plugin.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include "Chimera_classes.hpp"
 #include "Chimera_structs.hpp"
-#endif
 
 namespace Replay
 {
@@ -29,7 +27,6 @@ namespace Replay
     /** Validates and snapshots the exact map entry before any reset component commits. */
     bool TimelineDeviceRegeneration::Prepare(SDK::ACrGameStateBase* gameState)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (_self == nullptr || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr
             || !_self->hooks->ObjectProperties->IsReady()
             || gameState == nullptr)
@@ -68,16 +65,11 @@ namespace Replay
         _targetPresent = targetIndex >= 0;
         _prepared = true;
         return true;
-#else
-        (void)gameState;
-        return false;
-#endif
     }
 
     /** Confirms the live map still matches the prepared key and entry snapshot. */
     bool TimelineDeviceRegeneration::ValidatePreparedState() const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (!_prepared || _gameState == nullptr || _property == nullptr || _map == nullptr
             || _self == nullptr || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr)
         {
@@ -97,16 +89,12 @@ namespace Replay
             && entryCount == _entryCount
             && (targetIndex >= 0) == _targetPresent
             && unrelatedGuids == _unrelatedGuids;
-#else
-        return false;
-#endif
     }
 
     /** Removes only the target key and verifies unrelated keys remain present. */
     TimelineDeviceRegeneration::CommitResult TimelineDeviceRegeneration::Commit()
     {
         CommitResult result{};
-#ifdef MODLOADER_CLIENT_BUILD
         result.TargetWasPresent = _targetPresent;
         if (!_prepared || _gameState == nullptr || _property == nullptr || _map == nullptr
             || _self == nullptr || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr
@@ -152,7 +140,6 @@ namespace Replay
             && targetIndex < 0
             && entryCount == _entryCount - (_targetPresent ? 1u : 0u)
             && unrelatedGuids == _unrelatedGuids;
-#endif
         return result;
     }
 
@@ -160,16 +147,10 @@ namespace Replay
     bool TimelineDeviceRegeneration::MatchesGuid(const SDK::FGuid& guid,
         const std::array<std::uint32_t, 4>& words)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         return static_cast<std::uint32_t>(guid.A) == words[0]
             && static_cast<std::uint32_t>(guid.B) == words[1]
             && static_cast<std::uint32_t>(guid.C) == words[2]
             && static_cast<std::uint32_t>(guid.D) == words[3];
-#else
-        (void)guid;
-        (void)words;
-        return false;
-#endif
     }
 
     /** Reads the reflected map and captures the target index and unrelated GUIDs. */
@@ -177,7 +158,6 @@ namespace Replay
         std::int32_t* targetInternalIndex,
         std::vector<GuidWords>* unrelatedGuids) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (entryCount == nullptr || targetInternalIndex == nullptr || unrelatedGuids == nullptr
             || _property == nullptr || _map == nullptr || _self == nullptr || _self->hooks == nullptr
             || _self->hooks->ObjectProperties == nullptr)
@@ -202,12 +182,6 @@ namespace Replay
 
         return ReadMapEntries(mapProperty, keyProperty, entryCount,
             targetInternalIndex, unrelatedGuids);
-#else
-        (void)entryCount;
-        (void)targetInternalIndex;
-        (void)unrelatedGuids;
-        return false;
-#endif
     }
 
     /** Walks map keys with their engine layout and snapshots all non-target GUIDs. */
@@ -215,7 +189,6 @@ namespace Replay
         std::size_t* entryCount, std::int32_t* targetInternalIndex,
         std::vector<GuidWords>* unrelatedGuids) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (mapProperty == nullptr || keyProperty == nullptr || entryCount == nullptr
             || targetInternalIndex == nullptr || unrelatedGuids == nullptr)
         {
@@ -249,14 +222,6 @@ namespace Replay
 
         std::sort(unrelatedGuids->begin(), unrelatedGuids->end());
         return unrelatedGuids->size() + (*targetInternalIndex >= 0 ? 1u : 0u) == *entryCount;
-#else
-        (void)mapProperty;
-        (void)keyProperty;
-        (void)entryCount;
-        (void)targetInternalIndex;
-        (void)unrelatedGuids;
-        return false;
-#endif
     }
 
     /** Records the target map slot or copies one unrelated native GUID key. */
@@ -264,7 +229,6 @@ namespace Replay
         const SDK::FGuid& targetGuid, std::int32_t internalIndex,
         std::int32_t* targetInternalIndex, std::vector<GuidWords>* unrelatedGuids) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         const auto* guid = static_cast<const SDK::FGuid*>(key);
         if (guid->A == targetGuid.A && guid->B == targetGuid.B
             && guid->C == targetGuid.C && guid->D == targetGuid.D)
@@ -284,21 +248,12 @@ namespace Replay
             static_cast<std::uint32_t>(guid->C),
             static_cast<std::uint32_t>(guid->D) });
         return true;
-#else
-        (void)key;
-        (void)targetGuid;
-        (void)internalIndex;
-        (void)targetInternalIndex;
-        (void)unrelatedGuids;
-        return false;
-#endif
     }
 
     /** Validates the reflected key/value types and returns their native properties. */
     bool TimelineDeviceRegeneration::ValidateMapProperties(void* mapProperty,
         void** keyProperty, void** valueProperty) const
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (mapProperty == nullptr || keyProperty == nullptr || valueProperty == nullptr
             || _self == nullptr || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr)
         {
@@ -332,12 +287,6 @@ namespace Replay
         *keyProperty = nativeKeyProperty;
         *valueProperty = nativeValueProperty;
         return true;
-#else
-        (void)mapProperty;
-        (void)keyProperty;
-        (void)valueProperty;
-        return false;
-#endif
     }
 
 
@@ -345,7 +294,6 @@ namespace Replay
     bool TimelineDeviceRegeneration::RemoveMapEntry(void* mapProperty, void* map,
         std::int32_t internalIndex)
     {
-#ifdef MODLOADER_CLIENT_BUILD
         if (mapProperty == nullptr || map == nullptr || internalIndex < 0)
         {
             return false;
@@ -357,11 +305,5 @@ namespace Replay
         constructHelper(helperStorage, mapProperty, map);
         removeAt(helperStorage, internalIndex, 1);
         return true;
-#else
-        (void)mapProperty;
-        (void)map;
-        (void)internalIndex;
-        return false;
-#endif
     }
 }

@@ -4,7 +4,6 @@
  */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -127,4 +126,3 @@ public:
     }};
 };
 }
-#endif
