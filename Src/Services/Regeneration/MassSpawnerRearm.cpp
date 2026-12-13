@@ -175,7 +175,12 @@ namespace Replay
             {
                 return false;
             }
-            for (SDK::AActor* actor : level->Actors)
+            const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+            if (actors == nullptr)
+            {
+                return false;
+            }
+            for (SDK::AActor* actor : *actors)
             {
                 if (actor == nullptr || actor->Class == nullptr
                     || !IsSpawnerClass(actor->Class))

@@ -1310,7 +1310,8 @@ bool FE1Finale::InspectFinaleCellResidency(SDK::UWorld* world,
             continue;
         }
 
-        if (!CountResidentFinaleActors(&level->Actors, residentFinaleActors))
+        const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+        if (actors == nullptr || !CountResidentFinaleActors(actors, residentFinaleActors))
         {
             return false;
         }
@@ -1423,7 +1424,8 @@ bool FE1Finale::InspectOneFinaleCellLevel(SDK::ULevel* level,
         return false;
     }
 
-    return CollectOneFinaleCellActors(&level->Actors, station, childTimelines);
+    const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+    return actors != nullptr && CollectOneFinaleCellActors(actors, station, childTimelines);
 }
 
 /** Adds exact resident station and child actors while rejecting duplicates. */

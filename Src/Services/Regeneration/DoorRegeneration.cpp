@@ -231,6 +231,13 @@ namespace Replay
             {
                 return left.Guid < right.Guid;
             });
+        for (std::size_t index = 1; index < records->size(); ++index)
+        {
+            if ((*records)[index - 1].Guid == (*records)[index].Guid)
+            {
+                return false;
+            }
+        }
         return records->size() == static_cast<std::size_t>(typedMap->Num());
     }
 
@@ -252,15 +259,6 @@ namespace Replay
         record.WasOpened = data.bWasOpened;
         record.ExternalLock = data.bExternalLock;
         record.WasUnlocked = data.bWasUnlocked;
-        if (std::find_if(records->begin(), records->end(),
-            [&record](const DoorRecordSnapshot& existing)
-            {
-                return existing.Guid == record.Guid;
-            }) != records->end())
-        {
-            return false;
-        }
-
         records->push_back(record);
         return true;
     }

@@ -19,6 +19,8 @@ env:
   PLUGIN_PROPS: Src/Replay.props
   BUILD_CLIENT: 'true'
   BUILD_SERVER: 'false'
+  # After Replay's official public launch is approved, change this to 'true'.
+  ENABLE_DISCORD_RELEASE_NOTIFICATIONS: 'false'
 
 jobs:
   build:
@@ -279,6 +281,7 @@ jobs:
           retention-days: 30
 
       - name: Create GitHub release
+        id: publish_release
         if: ${{ inputs.publish }}
         shell: pwsh
         env:
@@ -294,6 +297,7 @@ jobs:
           foreach ($asset in $assets) { if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset is missing: $asset" } }
           gh release create $env:VERSION_TAG @assets --target $env:GITHUB_SHA --title "$env:PLUGIN_NAME $env:VERSION_TAG" --notes-file (Join-Path $env:GITHUB_WORKSPACE 'RELEASE_NOTES.md')
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed.' }
+          "published=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Upload Client package to Nexus Mods
         if: ${{ inputs.publish && env.BUILD_CLIENT == 'true' }}
@@ -393,4 +397,65 @@ jobs:
             Write-Host "Nexus changelog appended for version $env:RELEASE_VERSION."
           } catch {
             Write-Host "::warning title=Nexus changelog not updated::Nexus archive upload completed. Check version $env:RELEASE_VERSION before retrying. $($_.Exception.Message)"
+          }
+
+      - name: Notify Discord of published release
+        if: ${{ env.ENABLE_DISCORD_RELEASE_NOTIFICATIONS == 'true' && steps.publish_release.outputs.published == 'true' && inputs.publish && github.ref == 'refs/heads/main' && github.event.repository.private != true }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NAME: Replay
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:DISCORD_WEBHOOK_URL)) {
+            Write-Host '::warning title=Discord notification skipped::DISCORD_WEBHOOK_URL is not configured.'
+            return
+          }
+          try {
+            $releaseJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+            if ($LASTEXITCODE -ne 0) { throw 'Published GitHub release metadata could not be retrieved.' }
+            $release = $releaseJson | ConvertFrom-Json
+            if ($release.tag_name -ne $env:RELEASE_TAG -or $release.draft -or [string]::IsNullOrWhiteSpace([string]$release.published_at)) {
+              throw 'The current publication is not a confirmed public GitHub release.'
+            }
+            $releaseUrl = [string]$release.html_url
+            if ([string]::IsNullOrWhiteSpace($releaseUrl)) { throw 'GitHub did not return the published release URL.' }
+            $publishedAt = [DateTimeOffset]::Parse([string]$release.published_at).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+            $summary = ([string]$release.body).Trim()
+            if ([string]::IsNullOrWhiteSpace($summary)) { $summary = 'Release notes are available on the published release page.' }
+            if ($summary.Length -gt 3500) {
+              $excerpt = $summary.Substring(0, 3500)
+              $breakAt = $excerpt.LastIndexOf(' ')
+              if ($breakAt -gt 0) { $excerpt = $excerpt.Substring(0, $breakAt) }
+              $summary = $excerpt.TrimEnd() + "…`n`n[Complete release notes]($releaseUrl)"
+            }
+            $targetNames = @($env:BUILT_TARGETS -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            $targetText = $targetNames -join ' and '
+            $fields = @()
+            if ($targetNames.Count -gt 0) { $fields += @{ name = 'Published targets'; value = $targetText; inline = $true } }
+            $fields += @{ name = 'GitHub Release'; value = "[Open release]($releaseUrl)"; inline = $true }
+            $payload = @{
+              embeds = @(@{
+                title = "$env:RELEASE_NAME v$env:RELEASE_VERSION released"
+                description = $summary
+                color = 3525096
+                fields = $fields
+                timestamp = $publishedAt
+                footer = @{ text = 'MiniMapLib & Mods' }
+              })
+              allowed_mentions = @{ parse = @() }
+            }
+            $jsonBody = $payload | ConvertTo-Json -Depth 8 -Compress
+            $response = Invoke-WebRequest -Method Post -Uri $env:DISCORD_WEBHOOK_URL -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($jsonBody)) -TimeoutSec 15 -SkipHttpErrorCheck
+            if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
+              Write-Host '::warning title=Discord notification failed::Discord returned a non-success response; the release remains published.'
+              return
+            }
+            Write-Host 'Discord release notification sent.'
+          } catch {
+            Write-Host '::warning title=Discord notification failed::Discord notification could not be confirmed; the release remains published. No automatic retry was attempted.'
           }

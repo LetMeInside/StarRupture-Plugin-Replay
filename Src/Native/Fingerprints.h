@@ -4,6 +4,27 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "plugin_interface.h"
+
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#include "CoreUObject_classes.hpp"
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+
+namespace UC { template <class T> class TArray; }
+namespace SDK
+{
+    class AActor;
+    class UWorld;
+    class UEngine;
+    class UMassSignalSubsystem;
+}
+
+#include "plugin_map.h"
+
 struct IPluginSelf;
 struct IPluginHookScanner;
 struct PluginFieldCandidate;
@@ -17,10 +38,85 @@ struct ResolvedNativeField
     std::uint32_t Size = 0;
 };
 
+/** Carries the one loader-resolved SDK field contract for each existing game member consumer. */
+struct MappedReplayFields
+{
+    PluginField<void> SpawnerTimer;
+    PluginField<void> SimpleSpawnerGuid;
+    PluginField<void> AiSpawnerGuid;
+    PluginField<void> ForgottenEngineState;
+    PluginField<void> GameStateForgottenEngineHelper;
+    PluginField<void> InfectionActors;
+    PluginField<void> MapMenuDataReplicationHelper;
+    PluginField<void> MegamachineDoors;
+    PluginField<void> MegamachineTimelineDevices;
+    PluginField<void> RadiationLevel;
+    PluginField<void> ItemNeededToUnlock;
+    PluginField<void> ActiveSpawners;
+    PluginField<void> TimelineCurrentState;
+    PluginField<void> RegisteredSpawners;
+    PluginField<void> SimpleItemCount;
+    PluginField<void> SimpleItemDataBase;
+    PluginField<void> SimpleItemId;
+    PluginField<void> SpawnRequestGuid;
+    PluginField<void> EntityConfigDataPath;
+    PluginField<void> FlowEvents;
+    PluginField<void> InventoryInput;
+    PluginField<void> InventoryMain;
+    PluginField<void> StorageItems;
+    PluginField<void> FoundableSpawnerGuid;
+    PluginField<void> PersistentEntityId;
+    PluginField<void> StorageItem;
+    PluginField<void> StorageItemTypeFilter;
+    PluginField<void> StorageOwnerSlot;
+    PluginField<void> InfectionDestroyed;
+    PluginField<void> DoorInsideState;
+    PluginField<void> DoorOutsideState;
+    PluginField<void> DoorExternalLock;
+    PluginField<void> DoorSaveWasOpened;
+    PluginField<void> DoorUnlocked;
+    PluginField<void> TimelineDeviceTime;
+    PluginField<void> TimelineDeviceState;
+    PluginField<void> TimelineDeviceActivated;
+    PluginField<void> ItemMaxStack;
+    PluginField<void> ItemStackingType;
+    PluginField<void> ItemUiType;
+    PluginField<void> FlowCurrent;
+    PluginField<void> FlowCurrentEvent;
+    PluginField<void> MassEntityHandle;
+    PluginField<void> PersistentHandleMap;
+    PluginField<void> PersistentIdMap;
+    PluginField<void> PopupContext;
+    PluginField<void> PopupContextValue;
+    PluginField<void> PopupImage;
+    PluginField<void> WaitTime;
+    PluginField<void> WaitWorld;
+    PluginField<void> MassActorFragmentActor;
+    PluginField<void> DoorLiveWasOpened;
+    PluginField<void> WorldGameState;
+    PluginField<void> LevelActors;
+    PluginField<void> FunctionFlags;
+    PluginField<void> ChildProperties;
+    PluginField<void> ParmsSize;
+    PluginField<void> WorldAuthorityGameMode;
+    PluginField<void> WorldLevels;
+    PluginField<void> WorldMakingVisibleLevels;
+    PluginField<void> WorldMakingInvisibleLevels;
+    PluginField<void> LevelOwningWorld;
+    PluginField<void> BaseGameStateAuthorityGameMode;
+    PluginField<void> BaseGameStatePlayerArray;
+    PluginField<void> BaseGameModeGameState;
+    PluginField<void> ActorRole;
+    PluginField<void> ActorRootComponent;
+    PluginField<void> ControllerPawn;
+    PluginField<void> ControllerPlayerState;
+};
+
 /** Carries validated scan results from OnPluginLoadHooks into PluginInit. */
 struct ResolvedAddresses
 {
     bool RequiredReady = false;
+    MappedReplayFields Mapped;
     std::uintptr_t IsPlayerInForgottenEngine = 0;
     std::uintptr_t ReadActorNetMode = 0;
     std::uintptr_t GetGameplayTimeSeconds = 0;
@@ -60,6 +156,9 @@ struct ResolvedAddresses
     std::uintptr_t MainEngineCompleted = 0;
     std::uintptr_t FlowExecute = 0;
     std::uintptr_t FlowDeactivate = 0;
+    ResolvedNativeField FlowCurrentEventIndex;
+    ResolvedNativeField FlowActive;
+    std::uint32_t FlowSubsystemSize = 0;
     std::uintptr_t PopupExecute = 0;
     std::uintptr_t WaitFlowEventExecute = 0;
     std::uintptr_t ShowInfoPopupWindow = 0;
@@ -72,21 +171,45 @@ struct ResolvedAddresses
     std::uintptr_t ClearTimer = 0;
 #endif
     ResolvedNativeField LiveDoorWasOpened;
+    std::uint32_t LiveDoorClassSize = 0;
     ResolvedNativeField LiveFinishedSpawnerGuids;
+    ResolvedNativeField SpawnerFinishedFlag;
+    std::uint32_t SpawnerFragmentSize = 0;
     ResolvedNativeField HandlerSpawners;
     ResolvedNativeField MassEntityManager;
     ResolvedNativeField SpawnRequests;
     ResolvedNativeField FoundableOwnership;
     ResolvedNativeField MassEntities;
     ResolvedNativeField ExecutedSpawnerGuids;
+    PluginFieldSpec StringToNameSize;
+    PluginFieldSpec StringToNameInput;
+    PluginFieldSpec StringToNameOutput;
+    PluginFieldSpec StringToTextSize;
+    PluginFieldSpec StringToTextInput;
+    PluginFieldSpec StringToTextOutput;
+#ifdef _DEBUG
+    PluginFieldSpec StorageEmptySize;
+    PluginFieldSpec StorageEmptyOutput;
+#endif
+    PluginFieldSpec FoundableVisibilitySize;
+    PluginFieldSpec FoundableVisibilityInput;
+    PluginField<UC::TArray<SDK::AActor*>> LevelActorsField;
+    PluginFieldSpec FunctionFlagsField;
+    PluginFieldSpec ChildPropertiesField;
+    PluginFieldSpec ParmsSizeField;
 };
 
 /** Resolves the build-specific native contracts while the ModLoader scanner is valid. */
 class Fingerprints final
 {
 public:
-    /** Replaces addresses with this load's results without retaining self or scanner. */
+    /** Replaces address results; retains only the SDK-required late-field scanner until retirement. */
     static void Resolve(IPluginSelf* self, IPluginHookScanner* scanner, ResolvedAddresses& addresses);
+
+    /** Resolves pending Blueprint parameter metadata from the game thread using the retained SDK scanner. */
+    static bool ResolveFoundableVisibilityParameters(IPluginSelf* self,
+        PluginFieldSpec& size, PluginFieldSpec& input);
+    static void RetireLateFields() noexcept;
 
 private:
     /** Describes one compiled field or parameter layout that startup must verify. */
@@ -105,21 +228,25 @@ private:
         const CompiledFieldContract* contracts, std::size_t count);
 
     /** Checks the compiled world, level, player and authority members used by Replay gameplay. */
-    static bool VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+    static bool VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
 
     /** Checks the saved progression and live timeline and Flow members used by Replay. */
-    static bool VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+    static bool VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
 
     /** Checks the Mass storage, item and persistent registry members used by Replay. */
-    static bool VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+    static bool VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
 
     /** Checks native reflected invocation blocks used by Replay and generated SDK wrappers. */
-    static bool VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner);
+    static bool VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
 
     /** Resolves a map key or a verified fallback, following the caller when an offset is supplied. */
     static std::uintptr_t ResolveNativeAddress(IPluginHookScanner* scanner,
         const IPluginSelf* self, const char* key, const char* pattern, int kind,
-        std::int32_t followRel32At = -1);
+        std::int32_t followRel32At = -1, std::int32_t resultOffset = 0);
 
     /** Resolves one field using its exact build, candidates and layout request. */
     static bool ResolveNativeField(IPluginHookScanner* scanner,
@@ -142,7 +269,8 @@ private:
 
     /** Resolves a required address using its explicit supported scan kind. */
     static bool BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
-        std::uintptr_t& address, const char* key, const char* pattern, int kind);
+        std::uintptr_t& address, const char* key, const char* pattern, int kind,
+        std::int32_t resultOffset = 0);
 
     /** Checks the Mass handler map, entity manager and validity primitive. */
     static bool ResolveMassAdmission(IPluginSelf* self, IPluginHookScanner* scanner,

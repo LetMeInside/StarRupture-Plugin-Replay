@@ -776,7 +776,8 @@ bool FE1Progression::ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UW
             continue;
         }
 
-        if (!InspectBackupGeneratorCellActors(self, &level->Actors))
+        const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+        if (actors == nullptr || !InspectBackupGeneratorCellActors(self, actors))
         {
             return false;
         }
@@ -809,7 +810,9 @@ bool FE1Progression::ConfirmNoResidentFE1Doors(SDK::UWorld* world)
         const bool doorCell = packageName == "03JM1CC1FKTV1XF8LLAK33GZ6"
             || packageName == "AYOFNATHQWXWUMWFVMYXDQWOB"
             || packageName == "3805HNIVPJ4QZD0DISUJO4TOI";
-        if (doorCell && !InspectFE1DoorCellActors(&level->Actors))
+        const auto* actors = doorCell
+            ? NativeApi::Functions().LevelActorsField.In(level) : nullptr;
+        if (doorCell && (actors == nullptr || !InspectFE1DoorCellActors(actors)))
         {
             return false;
         }
@@ -1375,14 +1378,16 @@ bool FE1Progression::ReadLiveDoorWasOpened(
 {
     if (door == nullptr || wasOpened == nullptr || door->Class == nullptr
         || !Replay::FacilityInspection::IsActorClass(door, "CrMegamachineDoor")
-        || static_cast<std::size_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset)
-            > sizeof(SDK::ACrMegamachineDoor) - sizeof(bool))
+        || Replay::NativeApi::Functions().LiveDoorClassSize < sizeof(bool)
+        || Replay::NativeApi::Functions().LiveDoorWasOpened.Offset < 0
+        || static_cast<std::uint32_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset)
+            > Replay::NativeApi::Functions().LiveDoorClassSize - sizeof(bool))
     {
         return false;
     }
 
     const auto* actorBytes = reinterpret_cast<const std::uint8_t*>(door);
-    const auto fieldOffset = static_cast<std::size_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset);
+    const auto fieldOffset = static_cast<std::uint32_t>(Replay::NativeApi::Functions().LiveDoorWasOpened.Offset);
     *wasOpened = actorBytes[fieldOffset] != 0;
     return true;
 }
@@ -1496,9 +1501,14 @@ void FE1Progression::FindPoweredEntranceInLevel(SDK::UWorld* world,
     entranceGuid.B = static_cast<std::int32_t>(0x4CA1BD94u);
     entranceGuid.C = static_cast<std::int32_t>(0x176167A4u);
     entranceGuid.D = static_cast<std::int32_t>(0x7100C537u);
-    for (int32_t index = 0; index < level->Actors.Num(); ++index)
+    const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+    if (actors == nullptr)
     {
-        SDK::AActor* actor = level->Actors.operator[](index);
+        return;
+    }
+    for (int32_t index = 0; index < actors->Num(); ++index)
+    {
+        SDK::AActor* actor = actors->operator[](index);
         if (actor == nullptr || actor->Class == nullptr
             || !Replay::FacilityInspection::IsActorClass(actor, "CrMegamachineDoor"))
         {

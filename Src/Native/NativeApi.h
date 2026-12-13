@@ -77,6 +77,9 @@ public:
     /** Verifies an already resolved resident function without searching for objects or classes. */
     static bool VerifyBlueprintInput(const SDK::UFunction* function, BlueprintInputLayout layout);
 
+    /** Resolves the accepted late Blueprint visibility parameter rows on the game thread. */
+    static bool ResolveFoundableVisibilityParameters(IPluginSelf* self);
+
     /** Matches the native by-value TConstArrayView64 passed to texture creation. */
     struct NativeByteView64
     {
@@ -197,6 +200,9 @@ public:
         MainEngineCompletedFunction MainEngineCompleted = nullptr;
         FlowExecuteFunction FlowExecute = nullptr;
         FlowDeactivateFunction FlowDeactivate = nullptr;
+        ResolvedNativeField FlowCurrentEventIndex;
+        ResolvedNativeField FlowActive;
+        std::uint32_t FlowSubsystemSize = 0;
         PopupExecuteFunction PopupExecute = nullptr;
         WaitFlowEventExecuteFunction WaitFlowEventExecute = nullptr;
         ShowInfoPopupWindowFunction ShowInfoPopupWindow = nullptr;
@@ -210,13 +216,33 @@ public:
 #endif
 
         ResolvedNativeField LiveDoorWasOpened;
+        std::uint32_t LiveDoorClassSize = 0;
         ResolvedNativeField LiveFinishedSpawnerGuids;
+        ResolvedNativeField SpawnerFinishedFlag;
+        std::uint32_t SpawnerFragmentSize = 0;
         ResolvedNativeField HandlerSpawners;
         ResolvedNativeField MassEntityManager;
         ResolvedNativeField SpawnRequests;
         ResolvedNativeField FoundableOwnership;
         ResolvedNativeField MassEntities;
         ResolvedNativeField ExecutedSpawnerGuids;
+        PluginFieldSpec StringToNameSize;
+        PluginFieldSpec StringToNameInput;
+        PluginFieldSpec StringToNameOutput;
+        PluginFieldSpec StringToTextSize;
+        PluginFieldSpec StringToTextInput;
+        PluginFieldSpec StringToTextOutput;
+#ifdef _DEBUG
+        PluginFieldSpec StorageEmptySize;
+        PluginFieldSpec StorageEmptyOutput;
+#endif
+        PluginFieldSpec FoundableVisibilitySize;
+        PluginFieldSpec FoundableVisibilityInput;
+        PluginField<UC::TArray<SDK::AActor*>> LevelActorsField;
+        PluginFieldSpec FunctionFlagsField;
+        PluginFieldSpec ChildPropertiesField;
+        PluginFieldSpec ParmsSizeField;
+        MappedReplayFields Mapped;
     };
 
     /** Loader-provided asset lookup functions acquired at the existing preparation boundary. */

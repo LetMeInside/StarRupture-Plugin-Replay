@@ -167,6 +167,11 @@ bool InfectionRegeneration::CaptureRecords(SDK::ACrGameStateBase* gameState)
         }
     }
 
+    std::sort(_records.begin(), _records.end(),
+        [](const RecordSnapshot& left, const RecordSnapshot& right)
+        {
+            return left.Guid < right.Guid;
+        });
     CountCapturedTargets();
     return true;
 }
@@ -294,7 +299,12 @@ bool InfectionRegeneration::ConfirmNoResidentTargets(SDK::UWorld* world,
             continue;
         }
 
-        for (SDK::AActor* actor : level->Actors)
+        const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+        if (actors == nullptr)
+        {
+            return false;
+        }
+        for (SDK::AActor* actor : *actors)
         {
             if (actor == nullptr)
             {
@@ -429,13 +439,15 @@ bool InfectionRegeneration::FindExpectedRecord(
         return true;
     }
 
-    for (const RecordSnapshot& record : _records)
-    {
-        if (record.Guid == guid)
+    const auto record = std::lower_bound(_records.begin(), _records.end(), guid,
+        [](const RecordSnapshot& candidate, const std::array<std::uint32_t, 4>& key)
         {
-            *expectedWasDestroyed = record.WasDestroyed;
-            return true;
-        }
+            return candidate.Guid < key;
+        });
+    if (record != _records.end() && record->Guid == guid)
+    {
+        *expectedWasDestroyed = record->WasDestroyed;
+        return true;
     }
 
     return false;

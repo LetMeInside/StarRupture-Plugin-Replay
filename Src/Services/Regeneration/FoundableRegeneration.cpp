@@ -173,7 +173,8 @@ struct FoundableRegeneration::Native
             return false;
         }
 
-        if (!ResolveHandle(*ids, (*persistentEntry).Key(), *entityManager, *targetEntity))
+        if (!ResolveHandle(*ids, (*persistentEntry).Key(), (*persistentEntry).Value(),
+            *entityManager, *targetEntity))
         {
             return false;
         }
@@ -467,7 +468,7 @@ struct FoundableRegeneration::Native
             return false;
         }
 
-        DispatchRewardVisualRefresh(self, actor, visibilityFunction,
+        const bool dispatched = DispatchRewardVisualRefresh(self, actor, visibilityFunction,
             materialsFunction
 #ifdef _DEBUG
             , occupancyFunction, persistentId, inventoryName, live, participantCount,
@@ -477,7 +478,7 @@ struct FoundableRegeneration::Native
 #ifdef _DEBUG
         (void)entity;
 #endif
-        return true;
+        return dispatched;
     }
 
 #ifdef _DEBUG
@@ -569,7 +570,7 @@ struct FoundableRegeneration::Native
 #endif
 
     /** Dispatches the two existing Blueprint occupancy refreshes once in their authored order. */
-    static void DispatchRewardVisualRefresh(IPluginSelf* self, SDK::AActor* actor,
+    static bool DispatchRewardVisualRefresh(IPluginSelf* self, SDK::AActor* actor,
         SDK::UFunction* visibilityFunction, SDK::UFunction* materialsFunction
 #ifdef _DEBUG
         , SDK::UFunction* occupancyFunction, std::uint32_t persistentId,
@@ -579,21 +580,48 @@ struct FoundableRegeneration::Native
 #endif
     )
     {
-#ifndef _DEBUG
-        (void)self;
-#endif
-        SDK::Params::BP_Foundable_Base_C_UpdateFoundableVisibilityForStorageState visibilityParameters{};
-        visibilityParameters.BeginPlay = false;
+        bool visibilityParametersReady = NativeApi::ResolveFoundableVisibilityParameters(self);
+        PluginMap::ParamsBlock visibilityParameters(0, {});
+        std::uint8_t* visibilityInput = nullptr;
+        if (visibilityParametersReady)
+        {
+            const auto& fields = NativeApi::Functions();
+            visibilityParameters = PluginMap::ParamsBlockOf(fields.FoundableVisibilitySize,
+                { &fields.FoundableVisibilityInput });
+            visibilityInput = visibilityParameters.Param("BeginPlay");
+            visibilityParametersReady = visibilityParameters
+                && fields.FoundableVisibilityInput.resolvedSize == sizeof(bool)
+                && visibilityInput != nullptr
+                && reinterpret_cast<std::uintptr_t>(visibilityInput) % alignof(bool) == 0;
+        }
+        if (visibilityParametersReady)
+        {
+            *reinterpret_cast<bool*>(visibilityInput) = false;
+        }
 #ifdef _DEBUG
-        self->logger->Info(self,
-            "Replay: reward crate visibility refresh ProcessEvent entering function=%p BeginPlay=false",
-            visibilityFunction);
+        if (visibilityParametersReady)
+        {
+            self->logger->Info(self,
+                "Replay: reward crate visibility refresh ProcessEvent entering function=%p BeginPlay=false",
+                visibilityFunction);
+        }
+        else
+        {
+            self->logger->Warn(self,
+                "Replay: reward crate visibility refresh unavailable reason=late parameter mapping unresolved");
+        }
 #endif
-        actor->ProcessEvent(visibilityFunction, &visibilityParameters);
+        if (visibilityParametersReady)
+        {
+            actor->ProcessEvent(visibilityFunction, visibilityParameters.Data());
+        }
 #ifdef _DEBUG
-        self->logger->Info(self,
-            "Replay: reward crate visibility refresh ProcessEvent returned function=%p",
-            visibilityFunction);
+        if (visibilityParametersReady)
+        {
+            self->logger->Info(self,
+                "Replay: reward crate visibility refresh ProcessEvent returned function=%p",
+                visibilityFunction);
+        }
         LogNativeOccupancyQuery(self, actor, occupancyFunction, "after-visibility");
         self->logger->Info(self,
             "Replay: reward crate material refresh ProcessEvent entering function=%p",
@@ -608,6 +636,7 @@ struct FoundableRegeneration::Native
         LogReplayRewardContainer(self, "after-refresh", persistentId, inventoryName, live,
             participantCount, insertedLems, insertedWarbonds, warbondMaxStack);
 #endif
+        return visibilityParametersReady;
     }
 
 #ifdef _DEBUG
@@ -665,12 +694,37 @@ struct FoundableRegeneration::Native
             return false;
         }
 
-        SDK::Params::CrStorageAsBuilding_IsStorageEmpty parameters{};
-        const auto flags = function->FunctionFlags;
-        function->FunctionFlags |= 0x400;
-        actor->ProcessEvent(function, &parameters);
-        function->FunctionFlags = flags;
-        *isEmpty = parameters.ReturnValue;
+        const auto& fields = NativeApi::Functions();
+        PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(fields.StorageEmptySize,
+            { &fields.StorageEmptyOutput });
+        if (!parameters || fields.StorageEmptyOutput.resolvedSize != sizeof(bool)
+            || fields.FunctionFlagsField.offset < 0
+            || fields.FunctionFlagsField.resolvedSize != sizeof(SDK::EFunctionFlags)
+            || fields.FunctionFlagsField.offset % alignof(SDK::EFunctionFlags) != 0)
+        {
+            return false;
+        }
+        auto* output = parameters.Param("ReturnValue");
+        if (output == nullptr || reinterpret_cast<std::uintptr_t>(output) % alignof(bool) != 0)
+        {
+            return false;
+        }
+        auto* result = ::new (output) bool{};
+        auto* functionFlags = reinterpret_cast<SDK::EFunctionFlags*>(
+            reinterpret_cast<std::uint8_t*>(function) + fields.FunctionFlagsField.offset);
+        const auto originalFlags = *functionFlags;
+        *functionFlags |= static_cast<SDK::EFunctionFlags>(0x400);
+        try
+        {
+            actor->ProcessEvent(function, parameters.Data());
+        }
+        catch (...)
+        {
+            *functionFlags = originalFlags;
+            return false;
+        }
+        *functionFlags = originalFlags;
+        *isEmpty = *result;
         return true;
     }
 
@@ -716,18 +770,14 @@ struct FoundableRegeneration::Native
 
     /** Confirms the saved ID still maps in both directions to this built entity. */
     static bool ResolveHandle(SDK::UCrMassPersistentIDSubsystem& ids,
-        const SDK::FCrMassPersistentEntityID& key, const void* manager, Entity& handle)
+        const SDK::FCrMassPersistentEntityID& key,
+        const SDK::FMassEntityHandle& mappedHandle, const void* manager, Entity& handle)
     {
         if (key.ID == 0)
         {
             return false;
         }
-        auto match = ids.IDHandleMap.Find(key, SamePersistentId);
-        if (match == end(ids.IDHandleMap))
-        {
-            return false;
-        }
-        handle = (*match).Value();
+        handle = mappedHandle;
         auto reverse = ids.HandleIDMap.Find(handle, SameHandle);
         return reverse != end(ids.HandleIDMap) && (*reverse).Value().ID == key.ID
             && NativeApi::Functions().IsMassEntityValid(manager, handle)
@@ -1377,7 +1427,10 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     const auto& expectedGuid = placement.SpawnerGuid;
     auto& target = _targets[targetIndex];
     SDK::FMassEntityHandle handle{};
-    if (target.Live || !Native::ResolveHandle(ids, persistentId, entityManager, handle))
+    auto persistentEntry = ids.IDHandleMap.Find(persistentId, Native::SamePersistentId);
+    if (target.Live || persistentEntry == end(ids.IDHandleMap)
+        || !Native::ResolveHandle(ids, (*persistentEntry).Key(),
+            (*persistentEntry).Value(), entityManager, handle))
     {
         return Fail("duplicate or invalid persistent identity for a supported GUID");
     }

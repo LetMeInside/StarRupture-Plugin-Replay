@@ -42,6 +42,23 @@ bool NativeApi::Initialize(const ResolvedAddresses& addresses)
     NativeFunctions candidate{};
     BindGameplay(candidate, addresses);
     BindFoundables(candidate, addresses);
+    candidate.StringToNameSize = addresses.StringToNameSize;
+    candidate.StringToNameInput = addresses.StringToNameInput;
+    candidate.StringToNameOutput = addresses.StringToNameOutput;
+    candidate.StringToTextSize = addresses.StringToTextSize;
+    candidate.StringToTextInput = addresses.StringToTextInput;
+    candidate.StringToTextOutput = addresses.StringToTextOutput;
+#ifdef _DEBUG
+    candidate.StorageEmptySize = addresses.StorageEmptySize;
+    candidate.StorageEmptyOutput = addresses.StorageEmptyOutput;
+#endif
+    candidate.FoundableVisibilitySize = addresses.FoundableVisibilitySize;
+    candidate.FoundableVisibilityInput = addresses.FoundableVisibilityInput;
+    candidate.LevelActorsField = addresses.LevelActorsField;
+    candidate.FunctionFlagsField = addresses.FunctionFlagsField;
+    candidate.ChildPropertiesField = addresses.ChildPropertiesField;
+    candidate.ParmsSizeField = addresses.ParmsSizeField;
+    candidate.Mapped = addresses.Mapped;
 #ifdef MODLOADER_CLIENT_BUILD
     BindPresentation(candidate, addresses);
 #endif
@@ -61,6 +78,7 @@ bool NativeApi::IsReady()
 
 void NativeApi::Shutdown() noexcept
 {
+    Fingerprints::RetireLateFields();
     _assets = {};
     _functions = {};
     _ready = false;
@@ -68,17 +86,32 @@ void NativeApi::Shutdown() noexcept
 
 bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintInputLayout layout)
 {
-    if (function == nullptr || !(function->FunctionFlags & SDK::EFunctionFlags::BlueprintEvent))
+    const auto& fields = Functions();
+    if (function == nullptr || fields.FunctionFlagsField.offset < 0
+        || fields.FunctionFlagsField.resolvedSize != sizeof(SDK::EFunctionFlags)
+        || fields.FunctionFlagsField.offset % alignof(SDK::EFunctionFlags) != 0
+        || fields.ChildPropertiesField.offset < 0
+        || fields.ChildPropertiesField.resolvedSize != sizeof(const SDK::FField*)
+        || fields.ChildPropertiesField.offset % alignof(const SDK::FField*) != 0
+        || fields.ParmsSizeField.offset < 0
+        || fields.ParmsSizeField.resolvedSize != sizeof(std::uint16_t)
+        || fields.ParmsSizeField.offset % alignof(std::uint16_t) != 0)
     {
         return false;
     }
-
-    constexpr std::size_t parameterSizeOffset = 0xB6;
+    const auto* functionBytes = reinterpret_cast<const std::uint8_t*>(function);
+    const auto* functionFlags = reinterpret_cast<const SDK::EFunctionFlags*>(
+        functionBytes + fields.FunctionFlagsField.offset);
+    if ((*functionFlags & SDK::EFunctionFlags::BlueprintEvent) == 0)
+    {
+        return false;
+    }
     std::uint16_t parameterSize = 0;
-    std::memcpy(&parameterSize, reinterpret_cast<const std::uint8_t*>(function) + parameterSizeOffset,
-        sizeof(parameterSize));
+    std::memcpy(&parameterSize, functionBytes + fields.ParmsSizeField.offset, sizeof(parameterSize));
     const SDK::FProperty* input = nullptr;
-    for (const SDK::FField* field = function->ChildProperties; field; field = field->Next)
+    const SDK::FField* field = nullptr;
+    std::memcpy(&field, functionBytes + fields.ChildPropertiesField.offset, sizeof(field));
+    for (; field; field = field->Next)
     {
         const auto* property = static_cast<const SDK::FProperty*>(field);
         if ((property->PropertyFlags & static_cast<std::uint64_t>(SDK::EPropertyFlags::Parm)) == 0)
@@ -99,7 +132,11 @@ bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintIn
     {
         return input == nullptr && parameterSize == 0;
     }
-    if (!input || !input->ClassPrivate || parameterSize != 1)
+    if (!input || !input->ClassPrivate || parameterSize != 1
+        || input->Offset < 0 || input->ArrayDim != 1 || input->ElementSize != 1
+        || static_cast<std::uint32_t>(input->Offset) > parameterSize
+        || static_cast<std::uint32_t>(input->ElementSize) > parameterSize
+            - static_cast<std::uint32_t>(input->Offset))
     {
         return false;
     }
@@ -116,6 +153,12 @@ bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintIn
     }
     const auto* enumType = static_cast<const SDK::FEnumProperty*>(input)->Enum;
     return enumType && enumType->GetName() == "ECrMegamachineDeviceState";
+}
+
+bool NativeApi::ResolveFoundableVisibilityParameters(IPluginSelf* self)
+{
+    return Fingerprints::ResolveFoundableVisibilityParameters(
+        self, _functions.FoundableVisibilitySize, _functions.FoundableVisibilityInput);
 }
 
 const NativeApi::NativeFunctions& NativeApi::Functions()
@@ -185,7 +228,10 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.ClearTimer = reinterpret_cast<ClearTimerFunction>(addresses.ClearTimer);
 #endif
     candidate.LiveDoorWasOpened = addresses.LiveDoorWasOpened;
+    candidate.LiveDoorClassSize = addresses.LiveDoorClassSize;
     candidate.LiveFinishedSpawnerGuids = addresses.LiveFinishedSpawnerGuids;
+    candidate.SpawnerFinishedFlag = addresses.SpawnerFinishedFlag;
+    candidate.SpawnerFragmentSize = addresses.SpawnerFragmentSize;
     candidate.HandlerSpawners = addresses.HandlerSpawners;
     candidate.MassEntityManager = addresses.MassEntityManager;
     candidate.SpawnRequests = addresses.SpawnRequests;
@@ -219,6 +265,9 @@ void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddre
 {
     candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
     candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
+    candidate.FlowCurrentEventIndex = addresses.FlowCurrentEventIndex;
+    candidate.FlowActive = addresses.FlowActive;
+    candidate.FlowSubsystemSize = addresses.FlowSubsystemSize;
     candidate.PopupExecute = reinterpret_cast<PopupExecuteFunction>(addresses.PopupExecute);
     candidate.WaitFlowEventExecute = reinterpret_cast<WaitFlowEventExecuteFunction>(addresses.WaitFlowEventExecute);
     candidate.ShowInfoPopupWindow = reinterpret_cast<ShowInfoPopupWindowFunction>(addresses.ShowInfoPopupWindow);
@@ -245,21 +294,44 @@ bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
         && functions.FoundableRemove && functions.FoundableMerge && functions.FoundableDirty
         && functions.FoundableGenerate
         && functions.FoundableRegister && functions.FoundableWeakValid
+        && PluginMap::IsResolved(functions.StringToNameSize)
+        && PluginMap::IsResolved(functions.StringToNameInput)
+        && PluginMap::IsResolved(functions.StringToNameOutput)
+        && PluginMap::IsResolved(functions.LevelActorsField)
+        && functions.LevelActorsField.resolvedSize == sizeof(UC::TArray<SDK::AActor*>)
+        && functions.LevelActorsField.offset % alignof(UC::TArray<SDK::AActor*>) == 0
+        && PluginMap::IsResolved(functions.FunctionFlagsField)
+        && functions.FunctionFlagsField.resolvedSize == sizeof(SDK::EFunctionFlags)
+        && functions.FunctionFlagsField.offset % alignof(SDK::EFunctionFlags) == 0
+        && PluginMap::IsResolved(functions.ChildPropertiesField)
+        && functions.ChildPropertiesField.resolvedSize == sizeof(SDK::FField*)
+        && functions.ChildPropertiesField.offset % alignof(SDK::FField*) == 0
+        && PluginMap::IsResolved(functions.ParmsSizeField)
+        && functions.ParmsSizeField.resolvedSize == sizeof(std::uint16_t)
+        && functions.ParmsSizeField.offset % alignof(std::uint16_t) == 0
         && functions.SaveInfectionActorRawData && functions.ConstructMapHelper
         && functions.RemoveMapEntry && functions.RemoveExecutedGuid && functions.MainEngineCompleted
 #ifdef MODLOADER_CLIENT_BUILD
+        && PluginMap::IsResolved(functions.StringToTextSize)
+        && PluginMap::IsResolved(functions.StringToTextInput)
+        && PluginMap::IsResolved(functions.StringToTextOutput)
         && functions.FlowExecute && functions.FlowDeactivate && functions.PopupExecute
         && functions.WaitFlowEventExecute
+        && IsResolvedField(functions.FlowCurrentEventIndex) && IsResolvedField(functions.FlowActive)
+        && functions.FlowSubsystemSize != 0
         && functions.ShowInfoPopupWindow
         && functions.CreateTransientTexture && functions.RetainObject && functions.ReleaseObject
 #endif
-        && IsResolvedField(functions.LiveDoorWasOpened)
+        && IsResolvedField(functions.LiveDoorWasOpened) && functions.LiveDoorClassSize != 0
         && IsResolvedField(functions.LiveFinishedSpawnerGuids)
+        && IsResolvedField(functions.SpawnerFinishedFlag) && functions.SpawnerFragmentSize != 0
         && IsResolvedField(functions.HandlerSpawners) && IsResolvedField(functions.MassEntityManager)
         && IsResolvedField(functions.SpawnRequests) && IsResolvedField(functions.FoundableOwnership)
         && IsResolvedField(functions.MassEntities)
         && IsResolvedField(functions.ExecutedSpawnerGuids)
 #ifdef _DEBUG
+        && PluginMap::IsResolved(functions.StorageEmptySize)
+        && PluginMap::IsResolved(functions.StorageEmptyOutput)
         && functions.GetWorldTimerManager && functions.FindTimer && functions.ClearTimer
 #endif
         ;

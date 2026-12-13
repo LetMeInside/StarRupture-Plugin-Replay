@@ -75,6 +75,7 @@ extern "C"
     {
         if (!PluginSdkRuntime::Init(self ? self->hooks : nullptr))
         {
+            Replay::Fingerprints::RetireLateFields();
             if (self && self->logger)
             {
                 self->logger->Error(self, "Replay: initialization failed at stage: SDK globals");

@@ -11,6 +11,7 @@
 #include "plugin_helpers.h"
 
 #include <string>
+#include <new>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -50,7 +51,6 @@ bool CompletionPresentation::_engineShutdownCallbackRegistered = false;
 bool CompletionPresentation::_engineShutdownStarted = false;
 SDK::UObject* CompletionPresentation::_textLibraryDefaultObject = nullptr;
 SDK::UFunction* CompletionPresentation::_stringToTextFunction = nullptr;
-SDK::UFunction* CompletionPresentation::_textToStringFunction = nullptr;
 
 /** Installs all provenance and popup hooks atomically from Replay's perspective. */
 bool CompletionPresentation::Initialize(IPluginSelf* self)
@@ -169,7 +169,6 @@ void CompletionPresentation::Shutdown()
     _self = nullptr;
     _textLibraryDefaultObject = nullptr;
     _stringToTextFunction = nullptr;
-    _textToStringFunction = nullptr;
 #ifdef _DEBUG
     LOG_INFO("Replay: presentation shutdown cleanup body completed");
 #endif
@@ -411,13 +410,52 @@ bool CompletionPresentation::CreateNativeText(const wchar_t* text, SDK::FText* r
     SDK::FText createdText{};
     try
     {
-        SDK::Params::KismetTextLibrary_Conv_StringToText parameters{};
-        parameters.InString = SDK::FString(text);
-        const auto originalFlags = _stringToTextFunction->FunctionFlags;
-        _stringToTextFunction->FunctionFlags |= 0x400;
-        _textLibraryDefaultObject->ProcessEvent(_stringToTextFunction, &parameters);
-        _stringToTextFunction->FunctionFlags = originalFlags;
-        createdText = parameters.ReturnValue;
+        const auto& functions = NativeApi::Functions();
+        PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(
+            functions.StringToTextSize,
+            { &functions.StringToTextInput, &functions.StringToTextOutput });
+        if (!parameters || functions.StringToTextInput.resolvedSize != sizeof(SDK::FString)
+            || functions.StringToTextOutput.resolvedSize != sizeof(SDK::FText)
+            || functions.FunctionFlagsField.offset < 0
+            || functions.FunctionFlagsField.resolvedSize != sizeof(SDK::EFunctionFlags)
+            || functions.FunctionFlagsField.offset % alignof(SDK::EFunctionFlags) != 0)
+        {
+            return false;
+        }
+        auto* input = parameters.Param("InString");
+        auto* output = parameters.Param("ReturnValue");
+        const auto inputAddress = reinterpret_cast<std::uintptr_t>(input);
+        const auto outputAddress = reinterpret_cast<std::uintptr_t>(output);
+        const bool slotsOverlap = inputAddress <= outputAddress
+            ? outputAddress - inputAddress < functions.StringToTextInput.resolvedSize
+            : inputAddress - outputAddress < functions.StringToTextOutput.resolvedSize;
+        if (input == nullptr || output == nullptr
+            || slotsOverlap
+            || reinterpret_cast<std::uintptr_t>(input) % alignof(SDK::FString) != 0
+            || reinterpret_cast<std::uintptr_t>(output) % alignof(SDK::FText) != 0)
+        {
+            return false;
+        }
+        ::new (input) SDK::FString(text);
+        auto* returnedText = ::new (output) SDK::FText{};
+        auto* functionFlags = reinterpret_cast<SDK::EFunctionFlags*>(
+            reinterpret_cast<std::uint8_t*>(_stringToTextFunction)
+                + functions.FunctionFlagsField.offset);
+        const auto originalFlags = *functionFlags;
+        *functionFlags |= static_cast<SDK::EFunctionFlags>(0x400);
+        try
+        {
+            _textLibraryDefaultObject->ProcessEvent(_stringToTextFunction, parameters.Data());
+        }
+        catch (...)
+        {
+            *functionFlags = originalFlags;
+            ReleaseNativeText(returnedText);
+            return false;
+        }
+        *functionFlags = originalFlags;
+        createdText = *returnedText;
+        returnedText->TextData = nullptr;
         if (createdText.TextData == nullptr)
         {
             return false;
@@ -432,6 +470,7 @@ bool CompletionPresentation::CreateNativeText(const wchar_t* text, SDK::FText* r
         }
 
         *result = createdText;
+        createdText.TextData = nullptr;
         return true;
     }
     catch (...)
@@ -484,18 +523,20 @@ bool CompletionPresentation::GetLocalizedDisplayString(
         return false;
     }
 
-    if (_textLibraryDefaultObject == nullptr || _textToStringFunction == nullptr)
+    if (_self->hooks->Text == nullptr || _self->hooks->Text->Conv_TextToString == nullptr)
     {
         return false;
     }
 
-    SDK::Params::KismetTextLibrary_Conv_TextToString parameters{};
-    parameters.InText = *text;
-    const auto originalFlags = _textToStringFunction->FunctionFlags;
-    _textToStringFunction->FunctionFlags |= 0x400;
-    _textLibraryDefaultObject->ProcessEvent(_textToStringFunction, &parameters);
-    _textToStringFunction->FunctionFlags = originalFlags;
-    SDK::FString nativeDisplayString = parameters.ReturnValue;
+    using TextToStringFunction = SDK::FString*(__fastcall*)(SDK::FString*, const SDK::FText*);
+    const auto address = _self->hooks->Text->Conv_TextToString();
+    if (address == 0)
+    {
+        return false;
+    }
+
+    SDK::FString nativeDisplayString{};
+    reinterpret_cast<TextToStringFunction>(address)(&nativeDisplayString, text);
     wchar_t* displayBuffer = nativeDisplayString.CStr();
     if (displayBuffer == nullptr)
     {
@@ -521,7 +562,6 @@ void CompletionPresentation::ResolveTextLibrary()
 {
     _textLibraryDefaultObject = nullptr;
     _stringToTextFunction = nullptr;
-    _textToStringFunction = nullptr;
     if (_self == nullptr || _self->hooks == nullptr || _self->hooks->Engine == nullptr
         || !NativeApi::BindAssetLookup(*_self->hooks->Engine))
     {
@@ -544,16 +584,13 @@ void CompletionPresentation::ResolveTextLibrary()
 
     SDK::UFunction* stringToText = textLibraryClass->GetFunction(
         "KismetTextLibrary", "Conv_StringToText");
-    SDK::UFunction* textToString = textLibraryClass->GetFunction(
-        "KismetTextLibrary", "Conv_TextToString");
-    if (stringToText == nullptr || textToString == nullptr)
+    if (stringToText == nullptr)
     {
         return;
     }
 
     _textLibraryDefaultObject = textLibraryClass->ClassDefaultObject;
     _stringToTextFunction = stringToText;
-    _textToStringFunction = textToString;
 }
 
 /** Releases an engine-created text history through the matched ITextData Release slot. */
@@ -594,7 +631,8 @@ void __fastcall CompletionPresentation::FlowExecuteDetour(
     }
 
     const bool wasActive = *reinterpret_cast<const bool*>(
-        reinterpret_cast<const std::uint8_t*>(flow) + 0xAC);
+        reinterpret_cast<const std::uint8_t*>(flow)
+            + NativeApi::Functions().FlowActive.Offset);
     const bool candidateIsCurrent = candidate.World != nullptr
         && candidate.World == Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf());
     if (candidateIsCurrent && targetFlow && _pendingCompletionFlow.World == candidate.World
@@ -606,7 +644,8 @@ void __fastcall CompletionPresentation::FlowExecuteDetour(
     _originalFlowExecute(flow, flowName);
 
     const bool isActive = *reinterpret_cast<const bool*>(
-        reinterpret_cast<const std::uint8_t*>(flow) + 0xAC);
+        reinterpret_cast<const std::uint8_t*>(flow)
+            + NativeApi::Functions().FlowActive.Offset);
     if (targetFlow)
     {
         const bool accepted = candidateIsCurrent && !wasActive && isActive;
@@ -646,10 +685,12 @@ void __fastcall CompletionPresentation::WaitFlowEventExecuteDetour(
         ? _replayWaitFlow->CurrentFlowEvent : nullptr;
     const auto* currentIndex = _replayWaitFlow != nullptr
         ? reinterpret_cast<const std::int32_t*>(
-            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow) + 0xA8) : nullptr;
+            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow)
+                + NativeApi::Functions().FlowCurrentEventIndex.Offset) : nullptr;
     const auto* active = _replayWaitFlow != nullptr
         ? reinterpret_cast<const bool*>(
-            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow) + 0xAC) : nullptr;
+            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow)
+                + NativeApi::Functions().FlowActive.Offset) : nullptr;
     const bool exactReplayWait = event != nullptr && event == _replayWaitEvent
         && world == _replayWaitWorld && world != nullptr
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
@@ -715,7 +756,8 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
         ? _replayWaitFlow->CurrentFlowEvent : nullptr;
     const auto* replayFlowIndex = _replayWaitFlow != nullptr
         ? reinterpret_cast<const std::int32_t*>(
-            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow) + 0xA8) : nullptr;
+            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow)
+                + NativeApi::Functions().FlowCurrentEventIndex.Offset) : nullptr;
     if (matchingCompletionFlow && _replayWaitWorld == world
         && replayFlowEvent == event && replayFlowIndex != nullptr && *replayFlowIndex == 4)
     {

@@ -166,7 +166,6 @@ private:
     static bool _engineShutdownStarted;
     static SDK::UObject* _textLibraryDefaultObject;
     static SDK::UFunction* _stringToTextFunction;
-    static SDK::UFunction* _textToStringFunction;
 };
 #endif
 }

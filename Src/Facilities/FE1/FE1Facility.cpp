@@ -18,6 +18,7 @@
 #include "Services/Facility/FacilityRuntimeState.h"
 #include <algorithm>
 #include <cstdint>
+#include <new>
 #include <string>
 
 #pragma push_macro("min")
@@ -253,18 +254,55 @@ bool FE1Facility::ConvertResetCellNames(SDK::UObject* stringLibraryDefaultObject
         L"LI_FE_1_LD2"};
     for (std::size_t index = 0; index < comparisonIndices->size(); ++index)
     {
-        SDK::Params::KismetStringLibrary_Conv_StringToName parameters{};
-        parameters.InString = SDK::FString(cellNames[index]);
-        const auto originalFlags = stringToNameFunction->FunctionFlags;
-        stringToNameFunction->FunctionFlags |= 0x400;
-        stringLibraryDefaultObject->ProcessEvent(stringToNameFunction, &parameters);
-        stringToNameFunction->FunctionFlags = originalFlags;
-        if (parameters.ReturnValue.IsNone() || parameters.ReturnValue.Number != 0)
+        const auto& functions = NativeApi::Functions();
+        PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(
+            functions.StringToNameSize,
+            { &functions.StringToNameInput, &functions.StringToNameOutput });
+        if (!parameters || functions.StringToNameInput.resolvedSize != sizeof(SDK::FString)
+            || functions.StringToNameOutput.resolvedSize != sizeof(SDK::FName)
+            || functions.FunctionFlagsField.offset < 0
+            || functions.FunctionFlagsField.resolvedSize != sizeof(SDK::EFunctionFlags)
+            || functions.FunctionFlagsField.offset % alignof(SDK::EFunctionFlags) != 0)
+        {
+            return false;
+        }
+        auto* input = parameters.Param("InString");
+        auto* output = parameters.Param("ReturnValue");
+        const auto inputAddress = reinterpret_cast<std::uintptr_t>(input);
+        const auto outputAddress = reinterpret_cast<std::uintptr_t>(output);
+        const bool slotsOverlap = inputAddress <= outputAddress
+            ? outputAddress - inputAddress < functions.StringToNameInput.resolvedSize
+            : inputAddress - outputAddress < functions.StringToNameOutput.resolvedSize;
+        if (input == nullptr || output == nullptr
+            || slotsOverlap
+            || reinterpret_cast<std::uintptr_t>(input) % alignof(SDK::FString) != 0
+            || reinterpret_cast<std::uintptr_t>(output) % alignof(SDK::FName) != 0)
+        {
+            return false;
+        }
+        ::new (input) SDK::FString(cellNames[index]);
+        auto* convertedName = ::new (output) SDK::FName{};
+        auto* functionFlags = reinterpret_cast<SDK::EFunctionFlags*>(
+            reinterpret_cast<std::uint8_t*>(stringToNameFunction)
+                + functions.FunctionFlagsField.offset);
+        const auto originalFlags = *functionFlags;
+        *functionFlags |= static_cast<SDK::EFunctionFlags>(0x400);
+        try
+        {
+            stringLibraryDefaultObject->ProcessEvent(stringToNameFunction, parameters.Data());
+        }
+        catch (...)
+        {
+            *functionFlags = originalFlags;
+            return false;
+        }
+        *functionFlags = originalFlags;
+        if (convertedName->IsNone() || convertedName->Number != 0)
         {
             return false;
         }
 
-        (*comparisonIndices)[index] = parameters.ReturnValue.ComparisonIndex;
+        (*comparisonIndices)[index] = convertedName->ComparisonIndex;
     }
 
     return true;

@@ -1,10 +1,10 @@
 /** Resolves Replay's existing version-map, fingerprint and native field contracts. */
 #include "Fingerprints.h"
 #include "plugin.h"
+#include "plugin_map.h"
 
 #include <iterator>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #pragma push_macro("min")
@@ -17,8 +17,10 @@
 #include "Chimera_parameters.hpp"
 #include "Chimera_structs.hpp"
 #include "Engine_parameters.hpp"
+#include "CoreUObject_classes.hpp"
 #include "MassEntity_structs.hpp"
 #include "MassAIPrototypeEnemyRuntime_structs.hpp"
+#include "BP_Foundable_Base_parameters.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
@@ -34,10 +36,6 @@ namespace
     using OwnershipMap = SDK::TMap<SDK::FCrMassPersistentEntityID, SDK::FCrFoundableEntitySpawnData>;
     using ExecutedSet = SDK::TSet<SDK::FGuid>;
 
-    PluginFieldCandidate g_liveDoorWasOpenedRows[]{
-        { 130045, 0x32A, sizeof(bool), 0, nullptr },
-        { 131596, 0x32A, sizeof(bool), 0, nullptr }
-    };
     PluginFieldCandidate g_liveFinishedSpawnerGuidRows[]{
         { 130045, 0x90, 0x50, 0, nullptr },
         { 131596, 0x90, 0x50, 0, nullptr }
@@ -50,71 +48,119 @@ namespace
         { 130045, 0x30, sizeof(CrAISpawnRequestMap), 0, nullptr },
         { 131596, 0x30, 0x50, 0, nullptr }
     };
+    // PDB-qualified CL-131596 metadata fallbacks for the supported native-field resolver.
+    // A loader row for that changelist is cross-checked; newer changelists need loader rows.
+    PluginFieldCandidate g_levelActorsMetadataRows[]{ { 131596, 0xA0, 0x10, 0, nullptr } };
+    PluginFieldCandidate g_childPropertiesMetadataRows[]{ { 131596, 0x50, 0x08, 0, nullptr } };
+    PluginFieldCandidate g_functionFlagsMetadataRows[]{ { 131596, 0xB0, 0x04, 0, nullptr } };
+    PluginFieldCandidate g_parmsSizeMetadataRows[]{ { 131596, 0xB6, 0x02, 0, nullptr } };
     constexpr std::int32_t Build130045 = 130045;
     constexpr std::int32_t EntityRegistrationsCandidateOffset = 0x90;
     constexpr std::int32_t ExecutedSpawnerGuidsCandidateOffset = 0x1D0;
+    auto g_foundableVisibilitySize = SR_PARAMS_SIZE(
+        BP_Foundable_Base_C, UpdateFoundableVisibilityForStorageState);
+    auto g_foundableVisibilityInput = SR_PARAM(
+        BP_Foundable_Base_C, UpdateFoundableVisibilityForStorageState, BeginPlay);
+    PluginMap::Feature g_foundableVisibilityFeature{
+        "foundable-visibility-refresh", "Foundable visibility refresh",
+        PluginMap::KeysOf(g_foundableVisibilitySize, g_foundableVisibilityInput), {}};
+    // The SDK permits this scanner's late-field ResolveField call after OnPluginLoadHooks;
+    // IPluginSelf is passed by the invoking feature and is not retained.
+    IPluginHookScanner* g_lateFieldScanner = nullptr;
 
-    // Exact build 131596 rows from matching symbols and the retained entry bodies.
-    // Keep class-specific displacements where the normalized body matches other functions.
+    // Build-qualified scan candidates; runtime addresses always come from the loader.
+#ifdef MODLOADER_CLIENT_BUILD
+    constexpr std::uint32_t CandidateImageStamp = 0x6DEEC2A7;
+    constexpr std::uint32_t CandidateImageSize = 0x0F52E000;
+    constexpr char MassEnemySpawnSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 48 8B CE 48 89 44 24 68";
+    constexpr char StorageContainerStaticStructLocator[] =
+        "48 83 EC 28 48 8B 05 0D AD 4A 07 48 85 C0";
+#else
+    constexpr std::uint32_t CandidateImageStamp = 0x9434BD40;
+    constexpr std::uint32_t CandidateImageSize = 0x0E46E000;
+    constexpr char MassEnemySpawnSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 49 8B CE 48 89 45 C0";
+    constexpr char StorageContainerStaticStructLocator[] =
+        "48 83 EC 28 48 8B 05 CD 94 BE 06 48 85 C0";
+#endif
+
+    constexpr char FoundableFragmentLocator[] =
+        "E8 ?? ?? ?? ?? 4C 8B C0 48 8B D3 48 8B CF E8 ?? ?? ?? ?? 41 0F 10 87 D4 02 00 00";
+    constexpr char EnemySpawnerFragmentLocator[] =
+        "E8 ?? ?? ?? ?? 4C 8B C0 48 8D 53 38";
+    constexpr char ItemDataBaseSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 48 8B D7 48 8B C8 E8 ?? ?? ?? ?? 48 83 C3 20";
+    constexpr char AiSpawnRequestSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 8B 97 90 02 00 00";
+    constexpr char PersistentIdSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 0F 10 03 48 8B 6C 24 30";
+    constexpr char MassSaveSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 48 89 45 A0 48 85 FF";
+    constexpr char EnemyAiHandlerSubsystemLocator[] =
+        "E8 ?? ?? ?? ?? 48 8B F8 48 8B CB 48 85 C0 74 ?? E8 ?? ?? ?? ??";
+    constexpr char InventoryFragmentLocator[] =
+        "E8 ?? ?? ?? ?? 48 8B D0 48 8D 4D F8 E8 ?? ?? ?? ?? 4C 8B E8";
+    constexpr char WeakObjectValidLocator[] =
+        "A9 00 00 20 10 75 ?? 48 8B 5C 24 50";
+    constexpr char ExecutedGuidRemoveLocator[] =
+        "8B 3F 0F 1F 00 48 63 C2 48 8D 0C 40";
+    constexpr char FastArrayDirtyLocator[] =
+        "48 89 5C 24 08 57 48 83 EC 30 8B 41 08 33 FF 48 8B D9 3B 41 34 74 ?? E8 ?? ?? ?? ?? 8B 43 0C 48 8D 4B 0C 89 7B 08 85 C0 79 ?? 48 89 4C 24 28 8D 57 04 8D 4F 10 89 7C 24 20 4C 8B CB 45 33 C0 E8 ?? ?? ?? ?? C7 43 30 FF FF FF FF 89 7B 34 89 7B 28 8B 43 54 FF C0 48 C7 83 F8 00 00 00 FF FF FF";
+    constexpr char FindTimerLocator[] =
+        "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 E8 ?? ?? ?? ?? 84 C0 75 ?? 4C 8D";
+    constexpr char ClearTimerLocator[] =
+        "48 89 5C 24 08 48 89 54 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 E8 ?? ?? ?? ?? 84 C0 75 ?? 4C 8D";
+
     constexpr std::pair<std::string_view, PluginScanCandidate> HotfixBuild131596Locators[]{
         { "UMassEnemyAiHandlerSubsystem::GetActiveAiCount",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 EE DB 55 F8 4C 8B C3 48 8D 4E 30 8B D0 E8 80 F0 66 F8 83",
-                0, 0, -1, 0x8DCF400 } },
+            { 131596, CandidateImageStamp, CandidateImageSize,
+                "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 ?? ?? ?? ?? 4C 8B C3 48 8D 4E 30 8B D0 E8 ?? ?? ?? ?? 83 F8 FF 75 ?? 48 8D 05 ?? ?? ?? ?? 41 B9 A9 00 00",
+                0, 0, -1, 0 } },
         { "FMassEnemySpawnerFragment::StaticStruct",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 83 EC 28 48 8B 05 15 AE AA 05 48 85 C0 75 22 E8 FB FF FD FF 48 8B D0 4C 8D 05 59 C1 0A 04 48 8D 0D BA 3C 00 00 E8 65 6B AD F8 48 89 05 EE AD AA 05 48 83 C4 28 C3",
-                0, 0, -1, 0x8CDF820 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, EnemySpawnerFragmentLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
         { "UWorld::GetSubsystem<UMassEnemySpawnSubsystem>",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 DA ED FA FF 80 3D 85 05 7C 05 00 48 8B D8 74 0F 48 85 C0 74 33 48 8B C8 E8 71 36 91 F8 EB 05 48 85 DB 74 24 E8 B5 ED FA FF 48 85 C0 74 1A 48 8D 50 30 48 63 40 38 3B 43 38",
-                0, 0, -1, 0x8D36530 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, MassEnemySpawnSubsystemLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
 #ifdef _DEBUG
         { "FTimerManager::FindTimer",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 E8 E6 BB",
-                0, 0, -1, 0x52FC080 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, FindTimerLocator,
+                0, 0, -1, 0 } },
         { "FTimerManager::InternalClearTimer",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 48 89 54 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 E8 C6 42",
-                0, 0, -1, 0x53039A0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, ClearTimerLocator,
+                0, 0, -1, 0 } },
 #endif
         { "UWorld::GetSubsystem<UCrMassSaveSubsystem>",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 AA 49 EA FF 80 3D 15 24 08 07 00 48 8B D8",
-                0, 0, -1, 0x74746A0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, MassSaveSubsystemLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
         { "UWorld::GetSubsystem<UCrMassPersistentIDSubsystem>",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 1A E3 FF FF 80 3D 25 56 E7 07 00 48 8B D8",
-                0, 0, -1, 0x6681490 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, PersistentIdSubsystemLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
         { "FCrMassFoundableFragment::StaticStruct",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 83 EC 28 48 8B 05 BD BB 45 07 48 85 C0 75 22 E8 5B 2D EB FF 48 8B D0 4C 8D 05 39 AC 4C 05 48",
-                0, 0, -1, 0x72F2190 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, FoundableFragmentLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
         { "FWeakObjectPtr::IsValid",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 18 56 48 83 EC 30 83 79 04 00 48 8B F1 0F 84 43 01 00 00 8B 19 85 DB 0F 88 39 01 00 00 48 8B 05 FC 2A D3 0C",
-                0, 0, -1, 0x17D87B0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, WeakObjectValidLocator,
+                0, -372, -1, 0 } },
         { "FCrItemsStorageContainer::StaticStruct",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 83 EC 28 48 8B 05 0D AD 4A 07 48 85 C0 75 22 E8 1B 57 F0 FF 48 8B D0 4C 8D 05 61 A3 4C 05 48",
-                0, 0, -1, 0x729F7D0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, StorageContainerStaticStructLocator,
+                0, 0, -1, 0 } },
         { "FFastArraySerializer::MarkArrayDirty",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 57 48 83 EC 30 8B 41 08 33 FF 48 8B D9 3B 41 34 74 3A E8 14 31 76 FB 8B 43 0C 48",
-                0, 0, -1, 0x5B79F80 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, FastArrayDirtyLocator,
+                0, 0, -1, 0 } },
         { "UWorld::GetSubsystem<UAuItemDataBaseSubsystem>",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 FA 01 46 FF 80 3D E5 A3 11 07 00 48 8B D8",
-                0, 0, -1, 0x73DC6D0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, ItemDataBaseSubsystemLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
         { "TSet<FGuid,DefaultKeyFuncs<FGuid,0>,FDefaultSetAllocator>::Remove",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 18 57 48 83 EC 20 8B 41 08 48 8B FA 48 8B D9 3B 41 34 0F 84 C7 00 00 00 BA 10 00 00 00 48 8B CF E8 37 22 30 FA 4C 8B 43 40 48 8D 53 38 48 63 4B",
-                0, 0, -1, 0x702ADB0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, ExecutedGuidRemoveLocator,
+                0, -107, -1, 0 } },
         { "UWorld::GetSubsystem<UCrAISpawnRequestSubsystem>",
-            { 131596, 0x6DEEC2A7, 0x0F52E000,
-                "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 CA 9C AC FF 80 3D E5 33 E0 06 00 48 8B D8 74 0F 48 85 C0",
-                0, 0, -1, 0x76F36D0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, AiSpawnRequestSubsystemLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
+        { "FCrInventoryFragment::StaticStruct",
+            { 131596, CandidateImageStamp, CandidateImageSize, InventoryFragmentLocator,
+                PLUGIN_SCAN_FLAG_FOLLOW_REL32, 0, 0, 0 } },
     };
 
     constexpr char MainEngineCompletedPattern[] =
@@ -138,16 +184,20 @@ namespace
 void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, ResolvedAddresses& addresses)
 {
     addresses = {};
+    g_lateFieldScanner = nullptr;
+    g_foundableVisibilityFeature.on = false;
 #ifdef MODLOADER_SERVER_BUILD
     (void)self;
     (void)scanner;
     return;
+#else
+    g_lateFieldScanner = scanner;
 #endif
     addresses.RequiredReady = self != nullptr && scanner != nullptr
-        && VerifyCompiledWorldLayouts(self, scanner)
-        && VerifyCompiledFacilityLayouts(self, scanner)
-        && VerifyCompiledInventoryLayouts(self, scanner)
-        && VerifyNativeParameterLayouts(self, scanner)
+        && VerifyCompiledWorldLayouts(self, scanner, addresses)
+        && VerifyCompiledFacilityLayouts(self, scanner, addresses)
+        && VerifyCompiledInventoryLayouts(self, scanner, addresses)
+        && VerifyNativeParameterLayouts(self, scanner, addresses)
         && VerifyNativeAggregateLayouts(self, scanner)
         && ResolveRequired(self, scanner, addresses)
         && BindAddress(scanner, self, addresses.MainEngineCompleted,
@@ -158,9 +208,37 @@ void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, Resol
         ;
 }
 
+bool Fingerprints::ResolveFoundableVisibilityParameters(IPluginSelf* self,
+    PluginFieldSpec& size, PluginFieldSpec& input)
+{
+    if (self == nullptr || g_lateFieldScanner == nullptr)
+    {
+        return false;
+    }
+    if (!PluginMap::ResolveLateFields(g_lateFieldScanner, self,
+        g_foundableVisibilitySize, g_foundableVisibilityInput))
+    {
+        return false;
+    }
+    g_foundableVisibilityFeature.on = true;
+    static_cast<PluginFieldSpec&>(size) = g_foundableVisibilitySize;
+    static_cast<PluginFieldSpec&>(input) = g_foundableVisibilityInput;
+    return true;
+}
+
+void Fingerprints::RetireLateFields() noexcept
+{
+    g_lateFieldScanner = nullptr;
+    g_foundableVisibilityFeature.on = false;
+    g_foundableVisibilitySize.offset = -1;
+    g_foundableVisibilitySize.resolvedSize = 0;
+    g_foundableVisibilityInput.offset = -1;
+    g_foundableVisibilityInput.resolvedSize = 0;
+}
+
 std::uintptr_t Fingerprints::ResolveNativeAddress(IPluginHookScanner* scanner,
     const IPluginSelf* self, const char* key, const char* pattern, int kind,
-    std::int32_t followRel32At)
+    std::int32_t followRel32At, std::int32_t resultOffset)
 {
     if (scanner == nullptr || self == nullptr || key == nullptr)
     {
@@ -171,6 +249,7 @@ std::uintptr_t Fingerprints::ResolveNativeAddress(IPluginHookScanner* scanner,
     request.hookName = key;
     request.pattern = pattern;
     request.kind = kind;
+    request.resultOffset = resultOffset;
     request.flags = PLUGIN_SCAN_FLAG_MAP_KEY;
     if (followRel32At >= 0)
     {
@@ -231,7 +310,7 @@ bool Fingerprints::BindExactField(IPluginHookScanner* scanner, IPluginSelf* self
     ResolvedNativeField result{};
     if (!ResolveNativeField(scanner, self, key, type, member, PLUGIN_FIELD_NATIVE, size,
         expectedOffset, candidates, candidateCount, &result.Offset, &result.Size)
-        || result.Offset != expectedOffset || result.Size != size)
+        || result.Size != size)
     {
         return false;
     }
@@ -252,36 +331,19 @@ bool Fingerprints::VerifyNativeAggregateLayouts(IPluginSelf* self, IPluginHookSc
     static_assert(sizeof(SDK::FCrFoundableEntitySpawnData) <= (std::numeric_limits<std::uint32_t>::max)());
     static_assert(0x120 <= (std::numeric_limits<std::uint32_t>::max)());
 
-    const std::tuple<const char*, std::size_t, std::size_t> aggregates[]{
-        { "/Script/AuItems.FAuItemId", sizeof(SDK::FAuItemId), 0x10 },
-        { "/Script/AuItems.FAuSimpleItem", sizeof(SDK::FAuSimpleItem), 0x30 },
-        { "/Script/Chimera.FCrStorageItem", sizeof(SDK::FCrStorageItem), 0x68 },
-        { "/Script/Chimera.FCrItemsStorageContainer", sizeof(SDK::FCrItemsStorageContainer), 0x120 },
-        { "/Script/Chimera.FInfectionActorSaveData", sizeof(SDK::FInfectionActorSaveData), 0x01 },
-        { "/Script/Chimera.FCrAISpawnRequestData", sizeof(SDK::FCrAISpawnRequestData), 0x100 },
-        { "/Script/ChimeraMassCommon.FCrMassPersistentEntityID", sizeof(SDK::FCrMassPersistentEntityID), 0x10 },
-        { "/Script/Chimera.FCrEntitySpawnData", sizeof(SDK::FCrEntitySpawnData), 0x70 },
-        { "/Script/Chimera.FCrFoundableEntitySpawnData", sizeof(SDK::FCrFoundableEntitySpawnData), 0x70 }
-    };
-
-    for (const auto& [type, sdkSize, hotfixSize] : aggregates)
-    {
-        const auto sdkSize32 = static_cast<std::uint32_t>(sdkSize);
-        const auto hotfixSize32 = static_cast<std::uint32_t>(hotfixSize);
-        const PluginFieldCandidate candidates[]{
-            { 130045, 0, sdkSize32, 0, nullptr },
-            { 131596, 0, hotfixSize32, 0, nullptr }
-        };
-        std::int32_t offset = -1;
-        std::uint32_t resolvedSize = 0;
-        if (!ResolveNativeField(scanner, self, type, type, nullptr, PLUGIN_FIELD_CHECK, sdkSize32, -1,
-            candidates, static_cast<std::uint32_t>(std::size(candidates)), &offset, &resolvedSize)
-            || resolvedSize != sdkSize)
-        {
-            return false;
-        }
-    }
-    return true;
+    auto sizeFAuItemId = SR_SIZE_CHECK(FAuItemId);
+    auto sizeFAuSimpleItem = SR_SIZE_CHECK(FAuSimpleItem);
+    auto sizeFCrStorageItem = SR_SIZE_CHECK(FCrStorageItem);
+    auto sizeFCrItemsStorageContainer = SR_SIZE_CHECK(FCrItemsStorageContainer);
+    auto sizeFInfectionActorSaveData = SR_SIZE_CHECK(FInfectionActorSaveData);
+    auto sizeFCrAISpawnRequestData = SR_SIZE_CHECK(FCrAISpawnRequestData);
+    auto sizeFCrMassPersistentEntityID = SR_SIZE_CHECK(FCrMassPersistentEntityID);
+    auto sizeFCrEntitySpawnData = SR_SIZE_CHECK(FCrEntitySpawnData);
+    auto sizeFCrFoundableEntitySpawnData = SR_SIZE_CHECK(FCrFoundableEntitySpawnData);
+    return PluginMap::ResolveFields(scanner, self, sizeFAuItemId, sizeFAuSimpleItem,
+        sizeFCrStorageItem, sizeFCrItemsStorageContainer, sizeFInfectionActorSaveData,
+        sizeFCrAISpawnRequestData, sizeFCrMassPersistentEntityID, sizeFCrEntitySpawnData,
+        sizeFCrFoundableEntitySpawnData);
 }
 
 bool Fingerprints::VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* scanner,
@@ -313,11 +375,9 @@ bool Fingerprints::VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* s
     { #Class "::" #Member, "/Script/" #Module "." #Class, #Member, \
         static_cast<std::int32_t>(offsetof(SDK::Class, Member)), sizeof(SDK::Class::Member), false }
 
-bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner)
+bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
 {
-    static_assert(offsetof(SDK::ULevel, Actors) == 0xA0 && sizeof(SDK::ULevel::Actors) == 0x10);
-    static_assert(offsetof(SDK::UStruct, ChildProperties) == 0x50);
-    static_assert(offsetof(SDK::UFunction, FunctionFlags) == 0xB0);
     const CompiledFieldContract contracts[]{
         REPLAY_REFLECTED_FIELD(Engine, UWorld, AuthorityGameMode),
         REPLAY_REFLECTED_FIELD(Engine, UWorld, GameState),
@@ -325,7 +385,6 @@ bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScan
         REPLAY_REFLECTED_FIELD(Engine, UWorld, MakingVisibleLevels),
         REPLAY_REFLECTED_FIELD(Engine, UWorld, MakingInvisibleLevels),
         REPLAY_REFLECTED_FIELD(Engine, ULevel, OwningWorld),
-        {"ULevel::Actors", "/Script/Engine.ULevel", "Actors", 0xA0, 0x10, true},
         REPLAY_REFLECTED_FIELD(Engine, AGameStateBase, AuthorityGameMode),
         REPLAY_REFLECTED_FIELD(Engine, AGameStateBase, PlayerArray),
         REPLAY_REFLECTED_FIELD(Engine, AGameModeBase, GameState),
@@ -333,14 +392,36 @@ bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScan
         REPLAY_REFLECTED_FIELD(Engine, AActor, RootComponent),
         REPLAY_REFLECTED_FIELD(Engine, AController, Pawn),
         REPLAY_REFLECTED_FIELD(Engine, AController, PlayerState),
-        {"UStruct::ChildProperties", "/Script/CoreUObject.UStruct", "ChildProperties", 0x50, 8, true},
-        {"UFunction::FunctionFlags", "/Script/CoreUObject.UFunction", "FunctionFlags", 0xB0, 4, true},
-        {"UFunction::ParmsSize", "/Script/CoreUObject.UFunction", "ParmsSize", 0xB6, 2, true}
     };
-    return VerifyCompiledFields(self, scanner, contracts, std::size(contracts));
+    auto levelActors = SR_FIELD(SDK::TArray<SDK::AActor*>, ULevel, Actors, PLUGIN_FIELD_NATIVE);
+    auto childProperties = SR_FIELD(SDK::FField*, UStruct, ChildProperties, PLUGIN_FIELD_NATIVE);
+    auto functionFlags = SR_FIELD(SDK::EFunctionFlags, UFunction, FunctionFlags, PLUGIN_FIELD_NATIVE);
+    // ParmsSize is in the UFunction native ABI but omitted from generated SDK members.
+    // This is the built-SDK request offset only; all runtime reads use the loader result.
+    PluginFieldSpec parmsSize{
+        "UFunction::ParmsSize", "UFunction", "ParmsSize", PLUGIN_FIELD_NATIVE,
+        sizeof(std::uint16_t), 0xB6 };
+    if (!VerifyCompiledFields(self, scanner, contracts, std::size(contracts))
+        || !PluginMap::ResolveField(scanner, self, levelActors, g_levelActorsMetadataRows,
+            static_cast<std::uint32_t>(std::size(g_levelActorsMetadataRows)))
+        || !PluginMap::ResolveField(scanner, self, childProperties, g_childPropertiesMetadataRows,
+            static_cast<std::uint32_t>(std::size(g_childPropertiesMetadataRows)))
+        || !PluginMap::ResolveField(scanner, self, functionFlags, g_functionFlagsMetadataRows,
+            static_cast<std::uint32_t>(std::size(g_functionFlagsMetadataRows)))
+        || !PluginMap::ResolveField(scanner, self, parmsSize, g_parmsSizeMetadataRows,
+            static_cast<std::uint32_t>(std::size(g_parmsSizeMetadataRows))))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.LevelActorsField) = levelActors;
+    static_cast<PluginFieldSpec&>(addresses.ChildPropertiesField) = childProperties;
+    static_cast<PluginFieldSpec&>(addresses.FunctionFlagsField) = functionFlags;
+    static_cast<PluginFieldSpec&>(addresses.ParmsSizeField) = parmsSize;
+    return true;
 }
 
-bool Fingerprints::VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner)
+bool Fingerprints::VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
 {
     const CompiledFieldContract contracts[]{
         REPLAY_REFLECTED_FIELD(Chimera, ACrAISpawner, SpawnerGuid),
@@ -375,7 +456,8 @@ bool Fingerprints::VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookS
     return VerifyCompiledFields(self, scanner, contracts, std::size(contracts));
 }
 
-bool Fingerprints::VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner)
+bool Fingerprints::VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
 {
     const CompiledFieldContract contracts[]{
         REPLAY_REFLECTED_FIELD(Chimera, FCrInventoryFragment, InputInventoryContainer),
@@ -413,8 +495,54 @@ bool Fingerprints::VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHook
 #define REPLAY_NATIVE_PARAMS(Module, Block) \
     { #Block, "/Script/" #Module "." #Block, nullptr, -1, sizeof(SDK::Params::Block), false }
 
-bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner)
+bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
 {
+    auto stringToNameSize = SR_PARAMS_SIZE(KismetStringLibrary, Conv_StringToName);
+    auto stringToNameInput = SR_PARAM(KismetStringLibrary, Conv_StringToName, InString);
+    auto stringToNameOutput = SR_PARAM(KismetStringLibrary, Conv_StringToName, ReturnValue);
+#ifdef MODLOADER_CLIENT_BUILD
+    auto stringToTextSize = SR_PARAMS_SIZE(KismetTextLibrary, Conv_StringToText);
+    auto stringToTextInput = SR_PARAM(KismetTextLibrary, Conv_StringToText, InString);
+    auto stringToTextOutput = SR_PARAM(KismetTextLibrary, Conv_StringToText, ReturnValue);
+#endif
+#ifdef _DEBUG
+    auto storageEmptySize = SR_PARAMS_SIZE(CrStorageAsBuilding, IsStorageEmpty);
+    auto storageEmptyOutput = SR_PARAM(CrStorageAsBuilding, IsStorageEmpty, ReturnValue);
+#endif
+    if (!PluginMap::DeclareFeatures(scanner, self, g_foundableVisibilityFeature))
+    {
+        return false;
+    }
+    PluginMap::ResolveFields(scanner, self,
+        g_foundableVisibilitySize, g_foundableVisibilityInput);
+    const bool nativeParameterFieldsResolved = PluginMap::ResolveFields(scanner, self,
+        stringToNameSize, stringToNameInput, stringToNameOutput
+#ifdef MODLOADER_CLIENT_BUILD
+        , stringToTextSize, stringToTextInput, stringToTextOutput
+#endif
+#ifdef _DEBUG
+        , storageEmptySize, storageEmptyOutput
+#endif
+    );
+    if (!nativeParameterFieldsResolved)
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.StringToNameSize) = stringToNameSize;
+    static_cast<PluginFieldSpec&>(addresses.StringToNameInput) = stringToNameInput;
+    static_cast<PluginFieldSpec&>(addresses.StringToNameOutput) = stringToNameOutput;
+#ifdef MODLOADER_CLIENT_BUILD
+    static_cast<PluginFieldSpec&>(addresses.StringToTextSize) = stringToTextSize;
+    static_cast<PluginFieldSpec&>(addresses.StringToTextInput) = stringToTextInput;
+    static_cast<PluginFieldSpec&>(addresses.StringToTextOutput) = stringToTextOutput;
+#endif
+#ifdef _DEBUG
+    static_cast<PluginFieldSpec&>(addresses.StorageEmptySize) = storageEmptySize;
+    static_cast<PluginFieldSpec&>(addresses.StorageEmptyOutput) = storageEmptyOutput;
+#endif
+    static_cast<PluginFieldSpec&>(addresses.FoundableVisibilitySize) = g_foundableVisibilitySize;
+    static_cast<PluginFieldSpec&>(addresses.FoundableVisibilityInput) = g_foundableVisibilityInput;
     const CompiledFieldContract contracts[]{
         REPLAY_NATIVE_PARAMS(Engine, Actor_GetLevel),
         REPLAY_NATIVE_PARAM(Engine, Actor_GetLevel, ReturnValue),
@@ -422,17 +550,6 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
         REPLAY_NATIVE_PARAM(Engine, ActorComponent_GetOwner, ReturnValue),
         REPLAY_NATIVE_PARAMS(Engine, SceneComponent_K2_GetComponentLocation),
         REPLAY_NATIVE_PARAM(Engine, SceneComponent_K2_GetComponentLocation, ReturnValue),
-        REPLAY_NATIVE_PARAMS(Engine, KismetStringLibrary_Conv_StringToName),
-        REPLAY_NATIVE_PARAM(Engine, KismetStringLibrary_Conv_StringToName, InString),
-        REPLAY_NATIVE_PARAM(Engine, KismetStringLibrary_Conv_StringToName, ReturnValue),
-#ifdef MODLOADER_CLIENT_BUILD
-        REPLAY_NATIVE_PARAMS(Engine, KismetTextLibrary_Conv_StringToText),
-        REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_StringToText, InString),
-        REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_StringToText, ReturnValue),
-        REPLAY_NATIVE_PARAMS(Engine, KismetTextLibrary_Conv_TextToString),
-        REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_TextToString, InText),
-        REPLAY_NATIVE_PARAM(Engine, KismetTextLibrary_Conv_TextToString, ReturnValue),
-#endif
         REPLAY_NATIVE_PARAMS(Chimera, CrCharacterPlayerBase_GetCrAbilitySystemComponent),
         REPLAY_NATIVE_PARAM(Chimera, CrCharacterPlayerBase_GetCrAbilitySystemComponent, ReturnValue),
         REPLAY_NATIVE_PARAMS(Chimera, CrMegamachineDoor_GetState),
@@ -443,10 +560,6 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
         REPLAY_NATIVE_PARAM(Chimera, CrInfectionActor_GetGuid, ReturnValue),
         REPLAY_NATIVE_PARAMS(Chimera, CrInfectionAreaVolume_GetGuid),
         REPLAY_NATIVE_PARAM(Chimera, CrInfectionAreaVolume_GetGuid, ReturnValue),
-#ifdef _DEBUG
-        REPLAY_NATIVE_PARAMS(Chimera, CrStorageAsBuilding_IsStorageEmpty),
-        REPLAY_NATIVE_PARAM(Chimera, CrStorageAsBuilding_IsStorageEmpty, ReturnValue)
-#endif
     };
     return VerifyCompiledFields(self, scanner, contracts, std::size(contracts));
 }
@@ -461,9 +574,10 @@ bool Fingerprints::BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
 }
 
 bool Fingerprints::BindAddress(IPluginHookScanner* scanner, IPluginSelf* self,
-    std::uintptr_t& address, const char* key, const char* pattern, int kind)
+    std::uintptr_t& address, const char* key, const char* pattern, int kind,
+    std::int32_t resultOffset)
 {
-    address = ResolveNativeAddress(scanner, self, key, pattern, kind);
+    address = ResolveNativeAddress(scanner, self, key, pattern, kind, -1, resultOffset);
     return address != 0;
 }
 
@@ -475,14 +589,13 @@ bool Fingerprints::ResolveMassAdmission(IPluginSelf* self, IPluginHookScanner* s
         "48 89 54 24 10 53 56 57 41 54 41 55 41 56 41 57 48 83 EC 70 8B 41 68 48 8D")
         && BindAddress(scanner, self, addresses.GetSpawnerActiveAiCount,
             "UMassEnemyAiHandlerSubsystem::GetActiveAiCount",
-            "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 1E BD 56 F8 4C 8B C3 48 8D 4E 30 8B D0 E8 B0 D1 67 F8 83")
+            EnemyAiHandlerSubsystemLocator)
         && BindAddress(scanner, self, addresses.EnemySpawnerFragmentType,
             "FMassEnemySpawnerFragment::StaticStruct",
-            "48 83 EC 28 48 8B 05 BD 26 A1 05 48 85 C0 75 22 E8 4B 03 FE FF 48 8B D0 4C 8D 05 11 B7 03 04 48 8D 0D 0A 3F 00 00 E8 D5 42 AE F8 48 89 05 96 26 A1 05 48 83 C4 28 C3");
+            nullptr);
     addresses.GetMassEnemyAiHandlerSubsystem = ResolveNativeAddress(scanner, self,
             "UWorld::GetSubsystem<UMassEnemyAiHandlerSubsystem>",
-            "48 89 5C 24 10 56 48 83 EC 20 0F B6 F2 48 8B D9 E8 ?? ?? ?? ?? 83 F8 03 74 ?? 80 BB 38 04 00 00 0A 75 ?? 48 8B CB 48 89 7C 24 30 E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8B F8 48 85 C0 74 ?? 48 8B CB E8 ?? ?? ?? ?? 48 8B D0 44 0F B6 C6 48 8B CF E8",
-            PLUGIN_SCAN_FUNCTION_START, 0x33);
+            EnemyAiHandlerSubsystemLocator, PLUGIN_SCAN_FUNCTION_START, 0);
     addresses.GetMassEntitySubsystem = ResolveNativeAddress(scanner, self,
             "UWorld::GetSubsystem<UMassEntitySubsystem>", nullptr,
             PLUGIN_SCAN_FUNCTION_START);
@@ -511,8 +624,7 @@ bool Fingerprints::ResolvePendingRequest(IPluginSelf* self, IPluginHookScanner* 
 {
     addresses.GetCrAISpawnRequestSubsystem = ResolveNativeAddress(scanner, self,
             "UWorld::GetSubsystem<UCrAISpawnRequestSubsystem>",
-            "4C 89 4C 24 20 4C 89 44 24 18 48 89 54 24 10 55 53 56 57 41 54 41 56 41 57 48 8D AC 24 70 FC FF FF 48 81 EC 90 04 00 00 44 0F 29 B4 24 00 04 00 00 48 8B D9 F2 44 0F 10 B2 38 08 00 00 48 8B CA 66 45 0F 5A F6 4D 8B F9 49 8B F0 4C 8B F2 E8 ?? ?? ?? ?? 49 8B CE 48 8B F8 E8",
-            PLUGIN_SCAN_FUNCTION_START, 0x59);
+            AiSpawnRequestSubsystemLocator, PLUGIN_SCAN_FUNCTION_START, 0);
     const bool requestSetResolved = ResolveNativeField(scanner, self,
         "UCrAISpawnRequestSubsystem::Requests", "UCrAISpawnRequestSubsystem",
         "Requests", PLUGIN_FIELD_NATIVE, sizeof(CrAISpawnRequestMap), 0x30,
@@ -526,10 +638,8 @@ bool Fingerprints::ResolvePendingRequest(IPluginSelf* self, IPluginHookScanner* 
 bool Fingerprints::ResolveOrdinarySpawner(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    // Keep the first class-specific static-class call fixed; the generic template body matches 135 instantiations.
     addresses.GetMassEnemySpawnSubsystem = ResolveNativeAddress(scanner, self, "UWorld::GetSubsystem<UMassEnemySpawnSubsystem>",
-        "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 8A EF FA FF 80 3D ?? ?? ?? ?? 00 48 8B D8 74 ?? 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? EB ?? 48 85 DB 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 43 38",
-            PLUGIN_SCAN_FUNCTION_START);
+        MassEnemySpawnSubsystemLocator, PLUGIN_SCAN_FUNCTION_START, 0);
     addresses.UnregisterExecutedSpawnerGuid = ResolveNativeAddress(scanner, self,
             "UMassEnemySpawnSubsystem::UnregisterExecutedMassEnemySpawnerGuid",
         "48 89 5C 24 10 57 48 83 EC 20 8B 42 04 48 8B DA 0B 42 08 48 8B F9 0B 02 0B 42 0C 0F 84 ?? ?? ?? ?? BA 10 00 00 00 48 8B CB E8 ?? ?? ?? ?? 48 81 C7 90 00 00 00 4C 8B C3 48 8B CF 8B D0 E8 ?? ?? ?? ?? 83 F8 FF 0F 84 ?? ?? ?? ?? 8B 47 08 3B 47 34 0F 84 ?? ?? ?? ?? BA 10 00 00 00",
@@ -540,8 +650,29 @@ bool Fingerprints::ResolveOrdinarySpawner(IPluginSelf* self, IPluginHookScanner*
         g_liveFinishedSpawnerGuidRows, static_cast<std::uint32_t>(std::size(g_liveFinishedSpawnerGuidRows)),
         &addresses.LiveFinishedSpawnerGuids.Offset,
         &addresses.LiveFinishedSpawnerGuids.Size);
+    const PluginFieldCandidate finishedFlagCandidates[]{
+        { 131596, 0x15, sizeof(bool), 0, nullptr }
+    };
+    std::int32_t fragmentSizeOffset = -1;
+    std::uint32_t fragmentSize = 0;
+    const bool fragmentSizeResolved = ResolveNativeField(scanner, self,
+        "FMassEnemySpawnerFragment", "FMassEnemySpawnerFragment", nullptr,
+        PLUGIN_FIELD_FLAG_NONE, sizeof(SDK::FMassEnemySpawnerFragment), -1, nullptr, 0,
+        &fragmentSizeOffset, &fragmentSize);
+    const bool finishedFlagResolved = ResolveNativeField(scanner, self,
+        "FMassEnemySpawnerFragment::bIsSavedAsFinished", "FMassEnemySpawnerFragment",
+        "bIsSavedAsFinished", PLUGIN_FIELD_NATIVE, sizeof(bool), -1,
+        finishedFlagCandidates, static_cast<std::uint32_t>(std::size(finishedFlagCandidates)),
+        &addresses.SpawnerFinishedFlag.Offset, &addresses.SpawnerFinishedFlag.Size);
+    addresses.SpawnerFragmentSize = fragmentSize;
     return addresses.GetMassEnemySpawnSubsystem != 0
         && addresses.UnregisterExecutedSpawnerGuid != 0 && finishedSetResolved
+        && fragmentSizeResolved && fragmentSizeOffset == -1 && fragmentSize != 0 && finishedFlagResolved
+        && addresses.SpawnerFinishedFlag.Offset >= 0
+        && addresses.SpawnerFinishedFlag.Size == sizeof(bool)
+        && static_cast<std::uint32_t>(addresses.SpawnerFinishedFlag.Offset) <= fragmentSize
+        && addresses.SpawnerFinishedFlag.Size <= fragmentSize
+            - static_cast<std::uint32_t>(addresses.SpawnerFinishedFlag.Offset)
         && addresses.LiveFinishedSpawnerGuids.Offset >= 0
         && addresses.LiveFinishedSpawnerGuids.Size == sizeof(SDK::TSet<SDK::FGuid>);
 }
@@ -553,13 +684,19 @@ bool Fingerprints::ResolveLiveDoorField(IPluginSelf* self, IPluginHookScanner* s
     addresses.LiveDoorWasOpened.Size = 0;
     const bool fieldResolved = ResolveNativeField(scanner, self,
         "ACrMegamachineDoor::bWasOpened", "ACrMegamachineDoor", "bWasOpened",
-        PLUGIN_FIELD_NATIVE, sizeof(bool), 0x32A, g_liveDoorWasOpenedRows,
-        static_cast<std::uint32_t>(std::size(g_liveDoorWasOpenedRows)),
+        PLUGIN_FIELD_FLAG_NONE, sizeof(bool), -1, nullptr, 0,
         &addresses.LiveDoorWasOpened.Offset, &addresses.LiveDoorWasOpened.Size);
+    std::int32_t classSizeOffset = -1;
+    const bool classSizeResolved = ResolveNativeField(scanner, self,
+        "ACrMegamachineDoor", "ACrMegamachineDoor", nullptr,
+        PLUGIN_FIELD_FLAG_NONE, sizeof(SDK::ACrMegamachineDoor), -1, nullptr, 0,
+        &classSizeOffset, &addresses.LiveDoorClassSize);
     return fieldResolved && addresses.LiveDoorWasOpened.Offset >= 0
         && addresses.LiveDoorWasOpened.Size == sizeof(bool)
-        && static_cast<std::size_t>(addresses.LiveDoorWasOpened.Offset)
-            <= sizeof(SDK::ACrMegamachineDoor) - sizeof(bool);
+        && classSizeResolved && classSizeOffset == -1 && addresses.LiveDoorClassSize >= sizeof(bool)
+        && static_cast<std::uint32_t>(addresses.LiveDoorWasOpened.Offset) <= addresses.LiveDoorClassSize
+        && addresses.LiveDoorWasOpened.Size <= addresses.LiveDoorClassSize
+            - static_cast<std::uint32_t>(addresses.LiveDoorWasOpened.Offset);
 }
 
 #ifdef _DEBUG
@@ -570,10 +707,10 @@ bool Fingerprints::ResolveDebugTimers(IPluginSelf* self, IPluginHookScanner* sca
             "48 8B 81 30 02 00 00 48 85 C0 74 08 48 8B 80 20 01 00 00 C3 48 8B 81 28",
             PLUGIN_SCAN_CODE);
     addresses.FindTimer = ResolveNativeAddress(scanner, self, "FTimerManager::FindTimer",
-            "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 E8 A6 BD",
+            FindTimerLocator,
             PLUGIN_SCAN_FUNCTION_START);
     addresses.ClearTimer = ResolveNativeAddress(scanner, self, "FTimerManager::InternalClearTimer",
-            "48 89 5C 24 08 48 89 54 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 E8 86 44",
+            ClearTimerLocator,
             PLUGIN_SCAN_FUNCTION_START);
     return addresses.GetWorldTimerManager && addresses.FindTimer && addresses.ClearTimer;
 }
@@ -585,16 +722,17 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
     const bool liveDoorFieldResolved = ResolveLiveDoorField(self, scanner, addresses);
 
     addresses.IsPlayerInForgottenEngine = ResolveNativeAddress(scanner, self, "ACrCharacterPlayerBase::IsPlayerInForgottenEngine",
-            nullptr, PLUGIN_SCAN_FUNCTION_START);
+            "E8 ?? ?? ?? ?? 41 80 BE 60 0D 00 00 00", PLUGIN_SCAN_FUNCTION_START, 0);
     addresses.ReadActorNetMode = ResolveNativeAddress(scanner, self, "AActor::InternalGetNetMode",
-        nullptr, PLUGIN_SCAN_FUNCTION_START);
+        "48 89 5C 24 10 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 9B 60 01 00 00",
+        PLUGIN_SCAN_FUNCTION_START);
     addresses.GetGameplayTimeSeconds = ResolveNativeAddress(scanner, self,
         "UGameplayStatics::GetTimeSeconds",
         "48 83 EC 28 48 8B D1 41 B8 01 00 00 00 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? F2 0F 10 80 38 08 00 00 48 83 C4 28 C3 0F 57 C0 48 83 C4 28 C3",
         PLUGIN_SCAN_FUNCTION_START);
     addresses.GetWorldNumPlayerControllers = ResolveNativeAddress(scanner, self,
         "UWorld::GetNumPlayerControllers",
-        "8B 81 78 02 00 00 C3 CC CC CC CC CC CC CC CC CC 48 83 C1 58 E9 ?? ?? ?? ??",
+        "8B 81 78 02 00 00 C3 CC CC CC CC CC CC CC CC CC",
         PLUGIN_SCAN_CODE);
     addresses.GetWorldPlayerControllerIterator = ResolveNativeAddress(scanner, self,
         "UWorld::GetPlayerControllerIterator",
@@ -631,26 +769,29 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
 bool Fingerprints::ResolveFoundableMass(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    return BindAddress(scanner, self, addresses.GetMassSaveSubsystem, "UWorld::GetSubsystem<UCrMassSaveSubsystem>",
-            "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 0A 4B EA FF 80 3D 95 02 FE 06 00 48 8B D8")
-        && BindAddress(scanner, self, addresses.FoundableGetIds, "UWorld::GetSubsystem<UCrMassPersistentIDSubsystem>",
-            "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 1A E3 FF FF 80 3D 05 FC DC 07 00 48 8B D8")
+    addresses.GetMassSaveSubsystem = ResolveNativeAddress(scanner, self,
+        "UWorld::GetSubsystem<UCrMassSaveSubsystem>", MassSaveSubsystemLocator,
+        PLUGIN_SCAN_FUNCTION_START, 0);
+    addresses.FoundableGetIds = ResolveNativeAddress(scanner, self,
+        "UWorld::GetSubsystem<UCrMassPersistentIDSubsystem>", PersistentIdSubsystemLocator,
+        PLUGIN_SCAN_FUNCTION_START, 0);
+    return addresses.GetMassSaveSubsystem != 0 && addresses.FoundableGetIds != 0
         && BindAddress(scanner, self, addresses.FoundableBuilt, "FMassEntityManager::IsEntityBuilt",
             "48 89 5C 24 18 48 89 54 24 10 57 48 83 EC 40 48 8B DA 48 8B F9 E8 96 00 00 00 84 C0 75 4B 48 8D")
         && BindAddress(scanner, self, addresses.FoundableFragment, "FMassEntityManager::InternalGetFragmentDataPtr",
             "48 89 5C 24 18 48 89 74 24 20 48 89 54 24 10 57 48 83 EC 30 49 8B F0 48 8B DA 48 8B F9 E8 2E 04")
         && BindAddress(scanner, self, addresses.FoundableInventoryType, "FCrInventoryFragment::StaticStruct", nullptr)
         && BindAddress(scanner, self, addresses.FoundableFragmentType, "FCrMassFoundableFragment::StaticStruct",
-            "48 83 EC 28 48 8B 05 6D 97 3B 07 48 85 C0 75 22 E8 BB 3D EB FF 48 8B D0 4C 8D 05 01 09 45 05 48")
+            nullptr)
         && BindAddress(scanner, self, addresses.FoundableWeakValid, "FWeakObjectPtr::IsValid",
-            "48 89 5C 24 18 56 48 83 EC 30 83 79 04 00 48 8B F1 0F 84 43 01 00 00 8B 19 85 DB 0F 88 39 01 00 00 48 8B 05 9C CD C8 0C");
+            "A9 00 00 20 10 75 ?? 48 8B 5C 24 50", PLUGIN_SCAN_FUNCTION_START, -372);
 }
 
 bool Fingerprints::ResolveFoundableStorage(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
     return BindAddress(scanner, self, addresses.FoundableStorageType, "FCrItemsStorageContainer::StaticStruct",
-            "48 83 EC 28 48 8B 05 4D 88 40 07 48 85 C0 75 22 E8 CB 66 F0 FF 48 8B D0 4C 8D 05 39 02 45 05 48")
+            StorageContainerStaticStructLocator)
         && BindAddress(scanner, self, addresses.FoundableInitialize, "UScriptStruct::InitializeStruct",
             "40 53 55 56 57 41 54 41 55 48 81 EC 88 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 45")
         && BindAddress(scanner, self, addresses.FoundableCopy, "UScriptStruct::CopyScriptStruct",
@@ -658,18 +799,18 @@ bool Fingerprints::ResolveFoundableStorage(IPluginSelf* self, IPluginHookScanner
         && BindAddress(scanner, self, addresses.FoundableDestroy, "UScriptStruct::DestroyStruct",
             "4C 8B DC 55 56 41 55 48 81 EC B0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00")
         && BindAddress(scanner, self, addresses.FoundableRemove, "FCrItemsStorageContainer::RemoveItem",
-            "48 89 5C 24 18 48 89 6C 24 20 57 48 83 EC 60 41 8B E8 48 8B F9 E8 A6 65 FE FF 48 63 D8 83 FB FF")
+            "48 89 5C 24 18 48 89 6C 24 20 57 48 83 EC 60 41 8B E8")
         && BindAddress(scanner, self, addresses.FoundableMerge, "FCrItemsStorageContainer::MergeOrAddItem",
             "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 50 8B 81 10 01")
         && BindAddress(scanner, self, addresses.FoundableDirty, "FFastArraySerializer::MarkArrayDirty",
-            "48 89 5C 24 08 57 48 83 EC 30 8B 41 08 33 FF 48 8B D9 3B 41 34 74 3A E8 54 34 76 FB 8B 43 0C 48");
+            FastArrayDirtyLocator);
 }
 
 bool Fingerprints::ResolveFoundableItems(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
     return BindAddress(scanner, self, addresses.FoundableGetItems, "UWorld::GetSubsystem<UAuItemDataBaseSubsystem>",
-            "48 89 5C 24 08 57 48 83 EC 20 48 8D B9 F0 09 00 00 E8 DA 36 46 FF 80 3D D5 81 07 07 00 48 8B D8")
+            ItemDataBaseSubsystemLocator)
         && BindAddress(scanner, self, addresses.FoundableRegister, "UAuItemDataBaseSubsystem::AddItemDataBase",
             "40 53 48 83 EC 60 48 63 41 38 48 8D 59 30 48 8B 49 30 4C 8D 04 C1 49 3B C8 74 29 0F 1F 44 00 00")
         && BindAddress(scanner, self, addresses.FoundableGenerate, "FAuItemId::Generate",
@@ -726,8 +867,8 @@ bool Fingerprints::ResolveMassSpawnerFunctions(IPluginSelf* self, IPluginHookSca
 {
     addresses.RemoveExecutedGuid = ResolveNativeAddress(scanner, self,
         "TSet<FGuid,DefaultKeyFuncs<FGuid,0>,FDefaultSetAllocator>::Remove",
-        "48 89 5C 24 18 57 48 83 EC 20 8B 41 08 48 8B FA 48 8B D9 3B 41 34 0F 84 ?? ?? ?? ?? BA 10 00 00 00 48 8B CF E8 87 38 30 FA 4C 8B 43 40 48 8D 53 38 48 63 4B",
-        PLUGIN_SCAN_FUNCTION_START);
+        "8B 3F 0F 1F 00 48 63 C2 48 8D 0C 40",
+        PLUGIN_SCAN_FUNCTION_START, -1, -107);
     return addresses.RemoveExecutedGuid != 0 && addresses.GetMassSaveSubsystem != 0;
 }
 
@@ -771,7 +912,40 @@ bool Fingerprints::ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* sca
 bool Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    return BindAddress(scanner, self, addresses.FlowExecute,
+    const PluginFieldCandidate currentEventIndexRows[]{
+        { 131596, 0xA8, sizeof(std::int32_t), 0, nullptr }
+    };
+    const PluginFieldCandidate flowActiveRows[]{
+        { 131596, 0xAC, sizeof(bool), 0, nullptr }
+    };
+    std::int32_t flowSizeOffset = -1;
+    const bool flowSizeResolved = ResolveNativeField(scanner, self,
+        "UCrFlowSubsystem", "UCrFlowSubsystem", nullptr, PLUGIN_FIELD_FLAG_NONE,
+        sizeof(SDK::UCrFlowSubsystem), -1, nullptr, 0, &flowSizeOffset,
+        &addresses.FlowSubsystemSize);
+    const bool currentEventIndexResolved = ResolveNativeField(scanner, self,
+        "UCrFlowSubsystem::CurrentEventIndex", "UCrFlowSubsystem", "CurrentEventIndex",
+        PLUGIN_FIELD_NATIVE, sizeof(std::int32_t), -1, currentEventIndexRows,
+        static_cast<std::uint32_t>(std::size(currentEventIndexRows)),
+        &addresses.FlowCurrentEventIndex.Offset, &addresses.FlowCurrentEventIndex.Size);
+    const bool flowActiveResolved = ResolveNativeField(scanner, self,
+        "UCrFlowSubsystem::bFlowActive", "UCrFlowSubsystem", "bFlowActive",
+        PLUGIN_FIELD_NATIVE, sizeof(bool), -1, flowActiveRows,
+        static_cast<std::uint32_t>(std::size(flowActiveRows)),
+        &addresses.FlowActive.Offset, &addresses.FlowActive.Size);
+    const bool flowFieldsInBounds = flowSizeResolved && flowSizeOffset == -1
+        && addresses.FlowSubsystemSize != 0 && currentEventIndexResolved && flowActiveResolved
+        && addresses.FlowCurrentEventIndex.Offset >= 0
+        && addresses.FlowCurrentEventIndex.Size == sizeof(std::int32_t)
+        && static_cast<std::uint32_t>(addresses.FlowCurrentEventIndex.Offset)
+            <= addresses.FlowSubsystemSize
+        && addresses.FlowCurrentEventIndex.Size <= addresses.FlowSubsystemSize
+            - static_cast<std::uint32_t>(addresses.FlowCurrentEventIndex.Offset)
+        && addresses.FlowActive.Offset >= 0 && addresses.FlowActive.Size == sizeof(bool)
+        && static_cast<std::uint32_t>(addresses.FlowActive.Offset) <= addresses.FlowSubsystemSize
+        && addresses.FlowActive.Size <= addresses.FlowSubsystemSize
+            - static_cast<std::uint32_t>(addresses.FlowActive.Offset);
+    return flowFieldsInBounds && BindAddress(scanner, self, addresses.FlowExecute,
             "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern)
         && BindAddress(scanner, self, addresses.FlowDeactivate,
             "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern)

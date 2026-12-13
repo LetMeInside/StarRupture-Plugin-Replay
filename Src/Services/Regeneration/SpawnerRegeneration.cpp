@@ -375,8 +375,6 @@ bool SpawnerRegeneration::PrepareSpawnerRetirement(SDK::UWorld* world,
     using SpawnerMap = SDK::TMap<SDK::FGuid, SDK::FMassEntityHandle>;
     const auto& spawners = *reinterpret_cast<const SpawnerMap*>(
         reinterpret_cast<const std::uint8_t*>(handler) + api.HandlerSpawners.Offset);
-    // The native finished StateTree task sets this byte after publishing the fragment's GUID.
-    constexpr std::size_t SavedFinishedFlagOffset = 0x15;
     std::size_t activeAiOwners = 0;
     for (const auto& entry : spawners)
     {
@@ -395,8 +393,14 @@ bool SpawnerRegeneration::PrepareSpawnerRetirement(SDK::UWorld* world,
             : nullptr;
         const int32_t activeAiCount = fragment == nullptr
             ? -1 : api.GetSpawnerActiveAiCount(handler, guid);
+        const auto finishedFlagOffset = static_cast<std::uint32_t>(api.SpawnerFinishedFlag.Offset);
+        const bool finishedFlagInBounds = api.SpawnerFinishedFlag.Offset >= 0
+            && api.SpawnerFinishedFlag.Size == sizeof(bool)
+            && api.SpawnerFragmentSize != 0
+            && finishedFlagOffset <= api.SpawnerFragmentSize
+            && api.SpawnerFinishedFlag.Size <= api.SpawnerFragmentSize - finishedFlagOffset;
         if (fragment == nullptr || std::memcmp(fragment, &guid, sizeof(guid)) != 0
-            || (requireFinishedFlag && fragment[SavedFinishedFlagOffset] == 0)
+            || (requireFinishedFlag && (!finishedFlagInBounds || fragment[finishedFlagOffset] == 0))
             || activeAiCount < 0 || activeAiCount != 0)
         {
             LOG_WARN("Replay: selected retained spawner is stale, mismatched, unfinished where required, or active-AI count is nonzero/unknown=%d",
@@ -625,7 +629,8 @@ bool SpawnerRegeneration::InspectCatalogActorResidency(SDK::UWorld* world,
             continue;
         }
 
-        if (!InspectOneResidentLevelActors(&level->Actors, selectedGuids,
+        const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
+        if (actors == nullptr || !InspectOneResidentLevelActors(actors, selectedGuids,
             residentCatalogActors))
         {
             return false;
