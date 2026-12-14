@@ -52,6 +52,9 @@ namespace
         { 130045, 0x30, sizeof(CrAISpawnRequestMap), 0, nullptr },
         { 131596, 0x30, 0x50, 0, nullptr }
     };
+    PluginFieldCandidate g_liveDoorWasOpenedRows[]{
+        { 131596, 0x32A, sizeof(bool), 0, nullptr }
+    };
     // PDB-qualified CL-131596 metadata fallbacks for the supported native-field resolver.
     // A loader row for that changelist is cross-checked; newer changelists need loader rows.
     PluginFieldCandidate g_levelActorsMetadataRows[]{ { 131596, 0xA0, 0x10, 0, nullptr } };
@@ -190,21 +193,37 @@ void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, Resol
     addresses = {};
     g_lateFieldScanner = nullptr;
     g_foundableVisibilityFeature.on = false;
-#ifdef MODLOADER_SERVER_BUILD
-    const bool mappedContractsReady = ResolveMappedContracts(self, scanner, addresses);
-    addresses.RequiredReady = mappedContractsReady;
-    return;
-#else
+    if (self == nullptr || scanner == nullptr)
+    {
+        return;
+    }
     g_lateFieldScanner = scanner;
-    addresses.RequiredReady = ResolveMappedContracts(self, scanner, addresses)
-        && ResolveRequired(self, scanner, addresses)
-        && BindAddress(scanner, self, addresses.MainEngineCompleted,
-            "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern)
+
+    const bool mappedContractsReady = ResolveMappedContracts(self, scanner, addresses);
+    const bool requiredFunctionsReady = ResolveRequired(self, scanner, addresses);
+    const bool mainEngineCompletedReady = BindAddress(scanner, self, addresses.MainEngineCompleted,
+        "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern);
+    const bool flowExecuteReady = BindAddress(scanner, self, addresses.FlowExecute,
+        "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern);
+    const bool flowDeactivateReady = BindAddress(scanner, self, addresses.FlowDeactivate,
+        "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern);
+    const bool waitFlowExecuteReady = BindAddress(scanner, self, addresses.WaitFlowEventExecute,
+        "UCrWaitFlowEvent::Execute", WaitFlowEventExecutePattern);
+    const bool sharedFlowReady = flowExecuteReady && flowDeactivateReady && waitFlowExecuteReady;
+
+    bool presentationReady = true;
 #ifdef MODLOADER_CLIENT_BUILD
-        && ResolvePresentation(self, scanner, addresses)
+    presentationReady = ResolvePresentation(self, scanner, addresses);
 #endif
-        ;
-#endif
+    addresses.RequiredReady = mappedContractsReady && requiredFunctionsReady
+        && mainEngineCompletedReady && sharedFlowReady && presentationReady;
+    if (!mappedContractsReady) ReportResolutionFailure(self, "mapped fields or ABI");
+    if (!requiredFunctionsReady) ReportResolutionFailure(self, "required functions");
+    if (!mainEngineCompletedReady) ReportResolutionFailure(self, "ACrMegamachineMainEngine::OnCompleted");
+    if (!flowExecuteReady) ReportResolutionFailure(self, "UCrFlowSubsystem::ExecuteFlow");
+    if (!flowDeactivateReady) ReportResolutionFailure(self, "UCrFlowSubsystem::Deactivate");
+    if (!waitFlowExecuteReady) ReportResolutionFailure(self, "UCrWaitFlowEvent::Execute");
+    if (!presentationReady) ReportResolutionFailure(self, "Client presentation bindings");
 }
 
 bool Fingerprints::ResolveMappedContracts(IPluginSelf* self,
@@ -225,7 +244,19 @@ bool Fingerprints::ResolveMappedContracts(IPluginSelf* self,
     const bool liveDoorFieldResolved = ResolveLiveDoorField(self, scanner, addresses);
     const bool foundableFieldResolved = ResolveFoundableField(self, scanner, addresses);
     const bool massSpawnerFieldsResolved = ResolveMassSpawnerFields(self, scanner, addresses);
-    const bool mappedLayoutsValid = NativeApi::ValidateMappedFields(addresses);
+    const bool mappedLayoutsValid = NativeApi::ValidateMappedFields(addresses, self);
+    if (!worldFieldsResolved) ReportResolutionFailure(self, "world field mappings");
+    if (!facilityFieldsResolved) ReportResolutionFailure(self, "facility field mappings");
+    if (!inventoryFieldsResolved) ReportResolutionFailure(self, "inventory field mappings");
+    if (!parameterContractsResolved) ReportResolutionFailure(self, "native parameter mapping or ABI");
+    if (!aggregateContractsResolved) ReportResolutionFailure(self, "native aggregate size or ABI");
+    if (!massAdmissionFieldsResolved) ReportResolutionFailure(self, "Mass admission field mappings");
+    if (!pendingRequestFieldResolved) ReportResolutionFailure(self, "pending request field mapping");
+    if (!ordinarySpawnerFieldsResolved) ReportResolutionFailure(self, "ordinary spawner field mappings");
+    if (!liveDoorFieldResolved) ReportResolutionFailure(self, "ACrMegamachineDoor::bWasOpened");
+    if (!foundableFieldResolved) ReportResolutionFailure(self, "foundable ownership field mapping");
+    if (!massSpawnerFieldsResolved) ReportResolutionFailure(self, "Mass spawner field mappings");
+    if (!mappedLayoutsValid) ReportResolutionFailure(self, "mapped field ABI validation");
     return worldFieldsResolved && facilityFieldsResolved && inventoryFieldsResolved
         && parameterContractsResolved && aggregateContractsResolved
         && massAdmissionFieldsResolved && pendingRequestFieldResolved
@@ -261,8 +292,36 @@ void Fingerprints::RetireLateFields() noexcept
     g_foundableVisibilityInput.resolvedSize = 0;
 }
 
+void Fingerprints::ReportResolutionFailure(IPluginSelf* self, const char* contract)
+{
+    if (self && self->logger)
+    {
+        self->logger->Error(self, "Replay: required native contract group rejected name=%s", contract);
+    }
+}
+
+void Fingerprints::ReportUnresolvedFields(IPluginSelf* self,
+    const PluginFieldSpec* const* fields, std::size_t count)
+{
+    if (self == nullptr || self->logger == nullptr || fields == nullptr)
+    {
+        return;
+    }
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const auto& field = *fields[index];
+        if (!PluginMap::IsResolved(field))
+        {
+            self->logger->Error(self,
+                "Replay: required mapped field unresolved key=%s flags=0x%X expected-size=%u built-offset=%d actual-offset=%d actual-size=%u",
+                field.key, field.flags, field.size, field.builtOffset, field.offset,
+                field.resolvedSize);
+        }
+    }
+}
+
 std::uintptr_t Fingerprints::ResolveNativeAddress(IPluginHookScanner* scanner,
-    const IPluginSelf* self, const char* key, const char* pattern, int kind,
+    IPluginSelf* self, const char* key, const char* pattern, int kind,
     std::int32_t followRel32At, std::int32_t resultOffset)
 {
     if (scanner == nullptr || self == nullptr || key == nullptr)
@@ -292,11 +351,18 @@ std::uintptr_t Fingerprints::ResolveNativeAddress(IPluginHookScanner* scanner,
         }
     }
 
-    return scanner->Resolve(self, &request);
+    const auto address = scanner->Resolve(self, &request);
+    if (address == 0 && self->logger)
+    {
+        self->logger->Error(self,
+            "Replay: required native function resolution failed key=%s kind=%d result-offset=%d rel32=%d",
+            key, kind, resultOffset, followRel32At);
+    }
+    return address;
 }
 
 bool Fingerprints::ResolveNativeField(IPluginHookScanner* scanner,
-    const IPluginSelf* self, const char* key, const char* className, const char* member,
+    IPluginSelf* self, const char* key, const char* className, const char* member,
     std::uint32_t flags, std::uint32_t size, std::int32_t builtOffset,
     const PluginFieldCandidate* candidates, std::uint32_t candidateCount,
     std::int32_t* offset, std::uint32_t* resolvedSize)
@@ -313,6 +379,12 @@ bool Fingerprints::ResolveNativeField(IPluginHookScanner* scanner,
         : PluginMap::ResolveField(scanner, self, field, candidates, candidateCount);
     if (!fieldResolved)
     {
+        if (self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: required native field resolution failed key=%s flags=0x%X expected-size=%u built-offset=%d candidate-count=%u",
+                key, flags, size, builtOffset, candidateCount);
+        }
         return false;
     }
 
@@ -326,10 +398,18 @@ bool Fingerprints::BindExactField(IPluginHookScanner* scanner, IPluginSelf* self
     const PluginFieldCandidate* candidates, std::uint32_t candidateCount, ResolvedNativeField& field)
 {
     ResolvedNativeField result{};
-    if (!ResolveNativeField(scanner, self, key, type, member, PLUGIN_FIELD_NATIVE, size,
-        expectedOffset, candidates, candidateCount, &result.Offset, &result.Size)
-        || result.Size != size)
+    const bool fieldResolved = ResolveNativeField(scanner, self, key, type, member,
+        PLUGIN_FIELD_NATIVE, size, expectedOffset, candidates, candidateCount,
+        &result.Offset, &result.Size);
+    if (!fieldResolved || result.Size != size)
     {
+        if (self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: native field contract rejected key=%s resolved=%s offset=%d expected-offset=%d actual-size=%u expected-size=%u",
+                key, fieldResolved ? "yes" : "no", result.Offset, expectedOffset,
+                result.Size, size);
+        }
         return false;
     }
     field = result;
@@ -364,11 +444,24 @@ bool Fingerprints::VerifyNativeAggregateLayouts(IPluginSelf* self, IPluginHookSc
     auto sizeFCrFoundableEntitySpawnData = SR_SIZE_CHECK(FCrFoundableEntitySpawnData);
     auto sizeFMegamachineDoorSaveData = SR_SIZE_CHECK(FMegamachineDoorSaveData);
     auto sizeFMegamachineTimelineDeviceSaveData = SR_SIZE_CHECK(FMegamachineTimelineDeviceSaveData);
-    return PluginMap::ResolveFields(scanner, self, sizeFAuItemId, sizeFAuSimpleItem,
+    const bool layoutsResolved = PluginMap::ResolveFields(scanner, self, sizeFAuItemId, sizeFAuSimpleItem,
         sizeFCrStorageItem, sizeFCrItemsStorageContainer, sizeFInfectionActorSaveData,
         sizeFCrAISpawnRequestData, sizeFCrAISpawnRequestHandle, sizeFCrMassPersistentEntityID,
         sizeFCrEntitySpawnData, sizeFCrFoundableEntitySpawnData, sizeFMegamachineDoorSaveData,
         sizeFMegamachineTimelineDeviceSaveData);
+    if (!layoutsResolved)
+    {
+        const PluginFieldSpec* fields[]{
+            &sizeFAuItemId, &sizeFAuSimpleItem, &sizeFCrStorageItem,
+            &sizeFCrItemsStorageContainer, &sizeFInfectionActorSaveData,
+            &sizeFCrAISpawnRequestData, &sizeFCrAISpawnRequestHandle,
+            &sizeFCrMassPersistentEntityID, &sizeFCrEntitySpawnData,
+            &sizeFCrFoundableEntitySpawnData, &sizeFMegamachineDoorSaveData,
+            &sizeFMegamachineTimelineDeviceSaveData
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
+    }
+    return layoutsResolved;
 }
 
 bool Fingerprints::VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* scanner,
@@ -441,6 +534,15 @@ bool Fingerprints::ResolveMappedWorldContracts(IPluginSelf* self, IPluginHookSca
     if (!sdkFieldsResolved || !levelActorsResolved || !childPropertiesResolved
         || !functionFlagsResolved || !parmsSizeResolved)
     {
+        const PluginFieldSpec* sdkFields[]{
+            &worldGameState, &worldAuthorityGameMode, &worldLevels, &worldMakingVisibleLevels,
+            &worldMakingInvisibleLevels, &levelOwningWorld, &baseGameStateAuthorityGameMode,
+            &baseGameStatePlayerArray, &actorRole, &actorRootComponent, &controllerPawn,
+            &controllerPlayerState
+        };
+        const PluginFieldSpec* invocationFields[]{ &levelActors, &childProperties, &functionFlags, &parmsSize };
+        ReportUnresolvedFields(self, sdkFields, std::size(sdkFields));
+        ReportUnresolvedFields(self, invocationFields, std::size(invocationFields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.LevelActorsField) = levelActors;
@@ -472,6 +574,13 @@ bool Fingerprints::ResolveMappedFacilityContracts(IPluginSelf* self, IPluginHook
     const bool spawnerAndInfectionResolved = ResolveMappedSpawnerAndInfectionFields(self, scanner, addresses);
     const bool massActorFragmentResolved = ResolveMappedMassActorFragment(self, scanner, addresses);
     const bool flowPrivateFieldsResolved = ResolveFlowFields(self, scanner, addresses);
+    if (!gameStateResolved) ReportResolutionFailure(self, "ACrGameStateBase mapped fields");
+    if (!savedFacilityResolved) ReportResolutionFailure(self, "saved facility fields");
+    if (!timelineResolved) ReportResolutionFailure(self, "timeline event fields");
+    if (!publicFlowResolved) ReportResolutionFailure(self, "public Flow and popup fields");
+    if (!spawnerAndInfectionResolved) ReportResolutionFailure(self, "spawner and infection fields");
+    if (!massActorFragmentResolved) ReportResolutionFailure(self, "FMassActorFragment::Actor and size");
+    if (!flowPrivateFieldsResolved) ReportResolutionFailure(self, "private Flow fields or bounds");
     return gameStateResolved && savedFacilityResolved && timelineResolved && publicFlowResolved
         && spawnerAndInfectionResolved && massActorFragmentResolved && flowPrivateFieldsResolved;
 }
@@ -504,6 +613,12 @@ bool Fingerprints::ResolveMappedSpawnerAndInfectionFields(IPluginSelf* self,
         infectionActors, infectionDestroyed, spawnRequestGuid, entityConfigPath,
         foundableSpawnerGuid, foundableSpawnDataSpawnerGuid, persistentEntityId))
     {
+        const PluginFieldSpec* fields[]{
+            &timer, &simpleSpawnerGuid, &aiSpawnerGuid, &infectionActors, &infectionDestroyed,
+            &spawnRequestGuid, &entityConfigPath, &foundableSpawnerGuid,
+            &foundableSpawnDataSpawnerGuid, &persistentEntityId
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.SpawnerTimer) = timer;
@@ -530,11 +645,24 @@ bool Fingerprints::ResolveMappedMassActorFragment(IPluginSelf* self,
     const bool actorSizeResolved = ResolveNativeField(scanner, self,
         "FMassActorFragment", "FMassActorFragment", nullptr, PLUGIN_FIELD_FLAG_NONE,
         sizeof(SDK::FMassActorFragment), -1, nullptr, 0, &sizeOffset, &fragmentSize);
-    if (!PluginMap::ResolveFields(scanner, self, actor) || !actorSizeResolved || sizeOffset != -1
-        || fragmentSize == 0 || actor.offset < 0 || actor.resolvedSize != sizeof(SDK::FMassActorFragment::Actor)
-        || static_cast<std::uint32_t>(actor.offset) > fragmentSize
-        || actor.resolvedSize > fragmentSize - static_cast<std::uint32_t>(actor.offset))
+    const bool actorResolved = PluginMap::ResolveFields(scanner, self, actor);
+    const bool actorLayoutValid = actor.offset >= 0
+        && actor.resolvedSize == sizeof(SDK::FMassActorFragment::Actor);
+    const auto actorOffset = actor.offset >= 0 ? static_cast<std::uint32_t>(actor.offset) : 0U;
+    const bool actorInBounds = actorSizeResolved && fragmentSize != 0 && actorLayoutValid
+        && actorOffset <= fragmentSize
+        && actor.resolvedSize <= fragmentSize - actorOffset;
+    if (!actorResolved || !actorInBounds)
     {
+        if (self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: mapped field contract rejected key=FMassActorFragment::Actor resolved=%s offset=%d actual-size=%u expected-size=%u fragment-size=%u compiled-fragment-size=%u size-row-offset=%d in-bounds=%s",
+                actorResolved ? "yes" : "no", actor.offset, actor.resolvedSize,
+                static_cast<unsigned>(sizeof(SDK::FMassActorFragment::Actor)), fragmentSize,
+                static_cast<unsigned>(sizeof(SDK::FMassActorFragment)), sizeOffset,
+                actorInBounds ? "yes" : "no");
+        }
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.MassActorFragmentActor) = actor;
@@ -566,6 +694,11 @@ bool Fingerprints::ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookSc
     if (!PluginMap::ResolveFields(scanner, self, forgottenHelper, mapMenuHelper, doors,
         customData, timelineDevices, forgottenState, radiation, requiredCard))
     {
+        const PluginFieldSpec* fields[]{
+            &forgottenHelper, &mapMenuHelper, &doors, &customData, &timelineDevices,
+            &forgottenState, &radiation, &requiredCard
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.GameStateForgottenEngineHelper) = forgottenHelper;
@@ -601,6 +734,10 @@ bool Fingerprints::ResolveMappedSavedFacilityFields(IPluginSelf* self, IPluginHo
     if (!PluginMap::ResolveFields(scanner, self, inside, outside, opened, externalLock,
         unlocked, activated, state, time))
     {
+        const PluginFieldSpec* fields[]{
+            &inside, &outside, &opened, &externalLock, &unlocked, &activated, &state, &time
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.DoorInsideState) = inside;
@@ -625,6 +762,8 @@ bool Fingerprints::ResolveMappedTimelineFields(IPluginSelf* self, IPluginHookSca
         ACrTimelineEvent, CurrentState, 0);
     if (!PluginMap::ResolveFields(scanner, self, registered, active, state))
     {
+        const PluginFieldSpec* fields[]{ &registered, &active, &state };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.RegisteredSpawners) = registered;
@@ -653,6 +792,10 @@ bool Fingerprints::ResolveMappedPublicFlowFields(IPluginSelf* self, IPluginHookS
     if (!PluginMap::ResolveFields(scanner, self, current, currentEvent, events, image,
         context, contextValue, waitTime, waitWorld))
     {
+        const PluginFieldSpec* fields[]{
+            &current, &currentEvent, &events, &image, &context, &contextValue, &waitTime, &waitWorld
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.FlowCurrent) = current;
@@ -696,6 +839,14 @@ bool Fingerprints::ResolveFlowFields(IPluginSelf* self, IPluginHookScanner* scan
         &flowActive.resolvedSize);
     const auto currentEventIndexOffset = static_cast<std::uint32_t>(currentEventIndex.offset);
     const auto flowActiveOffset = static_cast<std::uint32_t>(flowActive.offset);
+    const bool eventIndexInBounds = flowClassSize.resolvedSize != 0 && currentEventIndex.offset >= 0
+        && currentEventIndex.resolvedSize == sizeof(std::int32_t)
+        && currentEventIndexOffset <= flowClassSize.resolvedSize
+        && currentEventIndex.resolvedSize <= flowClassSize.resolvedSize - currentEventIndexOffset;
+    const bool flowActiveInBounds = flowClassSize.resolvedSize != 0 && flowActive.offset >= 0
+        && flowActive.resolvedSize == sizeof(bool)
+        && flowActiveOffset <= flowClassSize.resolvedSize
+        && flowActive.resolvedSize <= flowClassSize.resolvedSize - flowActiveOffset;
     const bool fieldsInBounds = flowSizeResolved && flowClassSize.resolvedSize != 0
         && currentEventIndexResolved && currentEventIndex.offset >= 0
         && currentEventIndex.resolvedSize == sizeof(std::int32_t)
@@ -706,6 +857,19 @@ bool Fingerprints::ResolveFlowFields(IPluginSelf* self, IPluginHookScanner* scan
         && flowActive.resolvedSize <= flowClassSize.resolvedSize - flowActiveOffset;
     if (!fieldsInBounds)
     {
+        if (self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: native field bounds rejected key=UCrFlowSubsystem::CurrentEventIndex resolved=%s offset=%d actual-size=%u expected-size=%u class-size=%u in-bounds=%s",
+                currentEventIndexResolved ? "yes" : "no", currentEventIndex.offset,
+                currentEventIndex.resolvedSize, static_cast<unsigned>(sizeof(std::int32_t)),
+                flowClassSize.resolvedSize, eventIndexInBounds ? "yes" : "no");
+            self->logger->Error(self,
+                "Replay: native field bounds rejected key=UCrFlowSubsystem::bFlowActive resolved=%s offset=%d actual-size=%u expected-size=%u class-size=%u in-bounds=%s",
+                flowActiveResolved ? "yes" : "no", flowActive.offset, flowActive.resolvedSize,
+                static_cast<unsigned>(sizeof(bool)), flowClassSize.resolvedSize,
+                flowActiveInBounds ? "yes" : "no");
+        }
         return false;
     }
     addresses.Mapped.FlowCurrentEventIndex = currentEventIndex;
@@ -742,6 +906,10 @@ bool Fingerprints::ResolveMappedInventoryFields(IPluginSelf* self, IPluginHookSc
     if (!PluginMap::ResolveFields(scanner, self, input, main, items, inventoryType,
         massActorComponent, entityHandle))
     {
+        const PluginFieldSpec* fields[]{
+            &input, &main, &items, &inventoryType, &massActorComponent, &entityHandle
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.InventoryInput) = input;
@@ -773,6 +941,10 @@ bool Fingerprints::ResolveMappedStorageItemFields(IPluginSelf* self, IPluginHook
     if (!PluginMap::ResolveFields(scanner, self, slotId, item, column, row,
         ownerSlot, itemTypeFilter, disabled))
     {
+        const PluginFieldSpec* fields[]{
+            &slotId, &item, &column, &row, &ownerSlot, &itemTypeFilter, &disabled
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.StorageSlotId) = slotId;
@@ -803,6 +975,10 @@ bool Fingerprints::ResolveMappedItemDataFields(IPluginSelf* self, IPluginHookSca
     if (!PluginMap::ResolveFields(scanner, self, itemId, itemDataBase, count, itemIdHandle,
         stackingType, maxStack, uiItemType))
     {
+        const PluginFieldSpec* fields[]{
+            &itemId, &itemDataBase, &count, &itemIdHandle, &stackingType, &maxStack, &uiItemType
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.SimpleItemId) = itemId;
@@ -824,6 +1000,8 @@ bool Fingerprints::ResolveMappedPersistentIdFields(IPluginSelf* self, IPluginHoo
         UCrMassPersistentIDSubsystem, HandleIDMap, 0);
     if (!PluginMap::ResolveFields(scanner, self, idHandleMap, handleIdMap))
     {
+        const PluginFieldSpec* fields[]{ &idHandleMap, &handleIdMap };
+        ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
     static_cast<PluginFieldSpec&>(addresses.Mapped.PersistentIdMap) = idHandleMap;
@@ -1040,19 +1218,37 @@ bool Fingerprints::ResolveLiveDoorField(IPluginSelf* self, IPluginHookScanner* s
     addresses.LiveDoorWasOpened.Size = 0;
     const bool fieldResolved = ResolveNativeField(scanner, self,
         "ACrMegamachineDoor::bWasOpened", "ACrMegamachineDoor", "bWasOpened",
-        PLUGIN_FIELD_FLAG_NONE, sizeof(bool), -1, nullptr, 0,
+        PLUGIN_FIELD_NATIVE, sizeof(bool), -1,
+        g_liveDoorWasOpenedRows, static_cast<std::uint32_t>(std::size(g_liveDoorWasOpenedRows)),
         &addresses.LiveDoorWasOpened.Offset, &addresses.LiveDoorWasOpened.Size);
     std::int32_t classSizeOffset = -1;
     const bool classSizeResolved = ResolveNativeField(scanner, self,
         "ACrMegamachineDoor", "ACrMegamachineDoor", nullptr,
         PLUGIN_FIELD_FLAG_NONE, sizeof(SDK::ACrMegamachineDoor), -1, nullptr, 0,
         &classSizeOffset, &addresses.LiveDoorClassSize);
-    return fieldResolved && addresses.LiveDoorWasOpened.Offset >= 0
-        && addresses.LiveDoorWasOpened.Size == sizeof(bool)
-        && classSizeResolved && classSizeOffset == -1 && addresses.LiveDoorClassSize >= sizeof(bool)
-        && static_cast<std::uint32_t>(addresses.LiveDoorWasOpened.Offset) <= addresses.LiveDoorClassSize
-        && addresses.LiveDoorWasOpened.Size <= addresses.LiveDoorClassSize
-            - static_cast<std::uint32_t>(addresses.LiveDoorWasOpened.Offset);
+    const bool fieldLayoutValid = fieldResolved && addresses.LiveDoorWasOpened.Offset >= 0
+        && addresses.LiveDoorWasOpened.Size == sizeof(bool);
+    const auto fieldOffset = addresses.LiveDoorWasOpened.Offset >= 0
+        ? static_cast<std::uint32_t>(addresses.LiveDoorWasOpened.Offset) : 0U;
+    const bool classSizeValid = classSizeResolved && addresses.LiveDoorClassSize >= sizeof(bool);
+    const bool fieldInBounds = fieldLayoutValid && classSizeValid
+        && fieldOffset <= addresses.LiveDoorClassSize
+        && addresses.LiveDoorWasOpened.Size <= addresses.LiveDoorClassSize - fieldOffset;
+    if (!fieldLayoutValid || !classSizeValid || !fieldInBounds)
+    {
+        if (self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: native field contract rejected key=ACrMegamachineDoor::bWasOpened field-resolved=%s offset=%d actual-size=%u expected-size=%u class-size-resolved=%s class-size=%u compiled-class-size=%u size-row-offset=%d in-bounds=%s",
+                fieldResolved ? "yes" : "no", addresses.LiveDoorWasOpened.Offset,
+                addresses.LiveDoorWasOpened.Size, static_cast<unsigned>(sizeof(bool)),
+                classSizeResolved ? "yes" : "no", addresses.LiveDoorClassSize,
+                static_cast<unsigned>(sizeof(SDK::ACrMegamachineDoor)), classSizeOffset,
+                fieldInBounds ? "yes" : "no");
+        }
+        return false;
+    }
+    return true;
 }
 
 #ifdef _DEBUG
@@ -1113,6 +1309,14 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
         && timelineDeviceBindingsResolved && centralCoreSpawnerBindingsResolved;
+    if (!addresses.RequiredReady) ReportResolutionFailure(self, "ResolveRequired");
+    if (!massAdmissionBindingsResolved) ReportResolutionFailure(self, "Mass admission bindings");
+    if (!requestBindingsResolved) ReportResolutionFailure(self, "pending request bindings");
+    if (!spawnerBindingsResolved) ReportResolutionFailure(self, "ordinary spawner bindings");
+    if (!foundableBindingsResolved) ReportResolutionFailure(self, "foundable bindings");
+    if (!infectionBindingsResolved) ReportResolutionFailure(self, "infection bindings");
+    if (!timelineDeviceBindingsResolved) ReportResolutionFailure(self, "timeline device bindings");
+    if (!centralCoreSpawnerBindingsResolved) ReportResolutionFailure(self, "Mass spawner bindings");
 #ifdef _DEBUG
     addresses.RequiredReady = ResolveDebugTimers(self, scanner, addresses) && addresses.RequiredReady;
 #endif
@@ -1269,14 +1473,8 @@ bool Fingerprints::ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* sca
 bool Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    return BindAddress(scanner, self, addresses.FlowExecute,
-            "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern)
-        && BindAddress(scanner, self, addresses.FlowDeactivate,
-            "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern)
-        && BindAddress(scanner, self, addresses.PopupExecute,
+    return BindAddress(scanner, self, addresses.PopupExecute,
             "UCrPopupWindowFlowEvent::Execute", PopupExecutePattern)
-        && BindAddress(scanner, self, addresses.WaitFlowEventExecute,
-            "UCrWaitFlowEvent::Execute", WaitFlowEventExecutePattern)
         && BindAddress(scanner, self, addresses.ShowInfoPopupWindow,
             "ACrPlayerControllerBase::ShowInfoPopupWindow", ShowInfoPopupWindowPattern)
         && ResolveArtwork(self, scanner, addresses);

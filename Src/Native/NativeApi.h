@@ -61,7 +61,7 @@ public:
     static bool Initialize(const ResolvedAddresses& addresses);
 
     /** Validates every resolved field layout before a target may register as migrated. */
-    static bool ValidateMappedFields(const ResolvedAddresses& addresses);
+    static bool ValidateMappedFields(const ResolvedAddresses& addresses, IPluginSelf* self);
 
     /** True after the required bindings for this build have been published. */
     static bool IsReady();
@@ -270,6 +270,13 @@ public:
     static const AssetLookupFunctions& AssetLookup();
 
 private:
+    /** Identifies one required function binding and its current assignment state. */
+    struct NativeBindingCheck
+    {
+        const char* Key;
+        bool Resolved;
+    };
+
     /** Converts required gameplay and Debug functions from the validated scan contract. */
     static void BindGameplay(NativeFunctions& candidate, const ResolvedAddresses& addresses);
 
@@ -285,23 +292,46 @@ private:
     static bool IsCompleteNativeFunctions(const NativeFunctions& functions);
 
     /** Checks required gameplay, reflected-layout and applicable Client bindings. */
-    static bool AreNativeFunctionBindingsComplete(const NativeFunctions& functions);
+    static bool AreNativeFunctionBindingsComplete(const NativeFunctions& functions, IPluginSelf* self);
+
+    /** Logs every missing function in one required native binding group. */
+    static bool CheckNativeBindings(const NativeBindingCheck* bindings, std::size_t count);
+
+    /** Checks the common gameplay and Mass admission functions. */
+    static bool AreGameplayBindingsComplete(const NativeFunctions& functions);
+
+    /** Checks the foundable inventory and item functions. */
+    static bool AreFoundableBindingsComplete(const NativeFunctions& functions);
+
+    /** Checks shared flow, persistence and progression functions. */
+    static bool AreSharedBindingsComplete(const NativeFunctions& functions);
+
+    /** Checks the native parameter mapping contracts required at startup. */
+    static bool AreParameterMappingsComplete(const NativeFunctions& functions, IPluginSelf* self);
+
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Checks the presentation bindings required by Client startup. */
+    static bool ArePresentationBindingsComplete(const NativeFunctions& functions);
+#endif
+
+    /** Reports one unresolved reflected parameter field with its live layout values. */
+    static bool IsResolvedParameter(const PluginFieldSpec& field);
 
     /** Checks mapped FE1 progression, finale and completion-flow layouts. */
-    static bool AreMappedReplayFieldsComplete(const NativeFunctions& functions);
+    static bool AreMappedReplayFieldsComplete(const NativeFunctions& functions, IPluginSelf* self);
 
     /** Checks mapped spawner, infection, and saved-Mass member layouts. */
-    static bool AreMappedRegenerationFieldsComplete(const NativeFunctions& functions);
+    static bool AreMappedRegenerationFieldsComplete(const NativeFunctions& functions, IPluginSelf* self);
 
     /** Checks mapped inventory, storage-item, and item-data layouts. */
-    static bool AreMappedInventoryFieldsComplete(const NativeFunctions& functions);
+    static bool AreMappedInventoryFieldsComplete(const NativeFunctions& functions, IPluginSelf* self);
 
     /** Checks whether one native field has a resolved offset and nonzero layout size. */
-    static bool IsResolvedField(const ResolvedNativeField& field);
+    static bool IsResolvedField(const ResolvedNativeField& field, const char* key);
 
     /** Checks one mapped member against its native storage size and alignment. */
     template <typename T>
-    static bool IsMappedFieldLayout(const PluginFieldSpec& field);
+    static bool IsMappedFieldLayout(const PluginFieldSpec& field, IPluginSelf* self);
 
     static NativeFunctions _functions;
     static AssetLookupFunctions _assets;

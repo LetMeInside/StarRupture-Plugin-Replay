@@ -228,6 +228,13 @@ public:
     static void RetireLateFields() noexcept;
 
 private:
+    /** Emits one failure-only diagnostic for a rejected required contract group. */
+    static void ReportResolutionFailure(IPluginSelf* self, const char* contract);
+
+    /** Reports every unresolved field in a required batch with its requested and actual layout. */
+    static void ReportUnresolvedFields(IPluginSelf* self,
+        const PluginFieldSpec* const* fields, std::size_t count);
+
     /** Describes one compiled field or parameter layout that startup must verify. */
     struct CompiledFieldContract
     {
@@ -319,12 +326,12 @@ private:
 
     /** Resolves a map key or a verified fallback, following the caller when an offset is supplied. */
     static std::uintptr_t ResolveNativeAddress(IPluginHookScanner* scanner,
-        const IPluginSelf* self, const char* key, const char* pattern, int kind,
+        IPluginSelf* self, const char* key, const char* pattern, int kind,
         std::int32_t followRel32At = -1, std::int32_t resultOffset = 0);
 
     /** Resolves one field using its exact build, candidates and layout request. */
     static bool ResolveNativeField(IPluginHookScanner* scanner,
-        const IPluginSelf* self, const char* key, const char* className, const char* member,
+        IPluginSelf* self, const char* key, const char* className, const char* member,
         std::uint32_t flags, std::uint32_t size, std::int32_t builtOffset,
         const PluginFieldCandidate* candidates, std::uint32_t candidateCount,
         std::int32_t* offset, std::uint32_t* resolvedSize);

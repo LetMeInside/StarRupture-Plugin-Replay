@@ -294,7 +294,7 @@ void FacilityVacancyLifecycle::AdvanceRegenerationCooldown(FacilityRuntimeState&
     double cooldownDurationSeconds = 3600.0;
 #ifdef _DEBUG
     IPluginSelf* self = GetSelf();
-    if (self->config->ReadBool(self, "Debug", ReplayConfig::ShortRegenerationCooldownKey, false))
+    if (ReplayConfig::ReadEnableShortCooldown(self))
     {
         cooldownDurationSeconds = 60.0;
     }

@@ -20,8 +20,7 @@ namespace ReplayConfig
      * @return The current Debug value, defaulting to false when unavailable.
      */
     bool ReadDisableCommonAliens(IPluginSelf* self);
-#endif
-#ifdef _DEBUG
+
     inline constexpr char ShortRegenerationCooldownKey[] = "EnableShortCooldown";
 
     /** Reads whether door regeneration is disabled at the facility reset boundary.
@@ -29,5 +28,11 @@ namespace ReplayConfig
      * @return The current Debug value, defaulting to false when unavailable.
      */
     bool ReadDisableDoorResets(IPluginSelf* self);
+
+    /** Reads whether facility regeneration uses the short Debug cooldown.
+     * @param self Plugin identity whose current ModLoader configuration is read.
+     * @return Whether the cooldown is shortened, defaulting to false.
+     */
+    bool ReadEnableShortCooldown(IPluginSelf* self);
 #endif
 }

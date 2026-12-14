@@ -1,6 +1,7 @@
 /** Initializes and retires Replay's published native bindings. */
 #include "NativeApi.h"
 #include "plugin.h"
+#include "plugin_helpers.h"
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -19,6 +20,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 
 namespace Replay
 {
@@ -42,6 +44,11 @@ bool NativeApi::Initialize(const ResolvedAddresses& addresses)
     _functions = {};
     if (!addresses.RequiredReady)
     {
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: native binding initialization rejected because required native resolution, mapping, or ABI readiness is false");
+        }
         return false;
     }
 
@@ -70,6 +77,11 @@ bool NativeApi::Initialize(const ResolvedAddresses& addresses)
 #endif
     if (!IsCompleteNativeFunctions(candidate))
     {
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: native binding readiness rejected; see failure-only binding and field diagnostics above");
+        }
         return false;
     }
     _functions = candidate;
@@ -228,6 +240,9 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.ConstructMapHelper = reinterpret_cast<ConstructMapHelperFunction>(addresses.ConstructMapHelper);
     candidate.RemoveMapEntry = reinterpret_cast<RemoveMapEntryFunction>(addresses.RemoveMapEntry);
     candidate.RemoveExecutedGuid = reinterpret_cast<RemoveExecutedGuidFunction>(addresses.RemoveExecutedGuid);
+    candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
+    candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
+    candidate.WaitFlowEventExecute = reinterpret_cast<WaitFlowEventExecuteFunction>(addresses.WaitFlowEventExecute);
 #ifdef _DEBUG
     candidate.GetWorldTimerManager = reinterpret_cast<GetWorldTimerManagerFunction>(addresses.GetWorldTimerManager);
     candidate.FindTimer = reinterpret_cast<FindTimerFunction>(addresses.FindTimer);
@@ -270,10 +285,7 @@ void NativeApi::BindFoundables(NativeFunctions& candidate, const ResolvedAddress
 #ifdef MODLOADER_CLIENT_BUILD
 void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddresses& addresses)
 {
-    candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
-    candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
     candidate.PopupExecute = reinterpret_cast<PopupExecuteFunction>(addresses.PopupExecute);
-    candidate.WaitFlowEventExecute = reinterpret_cast<WaitFlowEventExecuteFunction>(addresses.WaitFlowEventExecute);
     candidate.ShowInfoPopupWindow = reinterpret_cast<ShowInfoPopupWindowFunction>(addresses.ShowInfoPopupWindow);
     candidate.CreateTransientTexture = reinterpret_cast<CreateTransientTextureFunction>(addresses.CreateTransientTexture);
     candidate.RetainObject = reinterpret_cast<RetainObjectFunction>(addresses.RetainObject);
@@ -282,188 +294,367 @@ void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddre
 #endif
 
 template <typename T>
-bool NativeApi::IsMappedFieldLayout(const PluginFieldSpec& field)
+bool NativeApi::IsMappedFieldLayout(const PluginFieldSpec& field, IPluginSelf* self)
 {
-    return field.offset >= 0 && field.resolvedSize == sizeof(T)
+    const bool valid = field.offset >= 0 && field.resolvedSize == sizeof(T)
         && field.offset % alignof(T) == 0;
+    if (!valid)
+    {
+        if (self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: mapped field ABI rejected key=%s offset=%d offset-remainder=%d actual-size=%u expected-size=%u alignment=%u",
+                field.key, field.offset,
+                field.offset % static_cast<std::int32_t>(alignof(T)), field.resolvedSize,
+                static_cast<unsigned>(sizeof(T)), static_cast<unsigned>(alignof(T)));
+        }
+    }
+    return valid;
 }
 
-bool NativeApi::ValidateMappedFields(const ResolvedAddresses& addresses)
+bool NativeApi::ValidateMappedFields(const ResolvedAddresses& addresses, IPluginSelf* self)
 {
     NativeFunctions fields{};
     fields.Mapped = addresses.Mapped;
     fields.MassActorFragmentSize = addresses.MassActorFragmentSize;
-    return AreMappedReplayFieldsComplete(fields)
-        && IsMappedFieldLayout<SDK::AGameStateBase*>(addresses.Mapped.WorldGameState)
-        && IsMappedFieldLayout<SDK::AGameModeBase*>(addresses.Mapped.WorldAuthorityGameMode)
-        && IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldLevels)
-        && IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldMakingVisibleLevels)
-        && IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldMakingInvisibleLevels)
-        && IsMappedFieldLayout<SDK::UWorld*>(addresses.Mapped.LevelOwningWorld)
-        && IsMappedFieldLayout<SDK::AGameModeBase*>(addresses.Mapped.BaseGameStateAuthorityGameMode)
-        && IsMappedFieldLayout<UC::TArray<SDK::APlayerState*>>(addresses.Mapped.BaseGameStatePlayerArray)
-        && IsMappedFieldLayout<SDK::ENetRole>(addresses.Mapped.ActorRole)
-        && IsMappedFieldLayout<SDK::USceneComponent*>(addresses.Mapped.ActorRootComponent)
-        && IsMappedFieldLayout<SDK::APawn*>(addresses.Mapped.ControllerPawn)
-        && IsMappedFieldLayout<SDK::APlayerState*>(addresses.Mapped.ControllerPlayerState)
-        && IsMappedFieldLayout<UC::TArray<SDK::AActor*>>(addresses.LevelActorsField)
-        && IsMappedFieldLayout<SDK::EFunctionFlags>(addresses.FunctionFlagsField)
-        && IsMappedFieldLayout<SDK::FField*>(addresses.ChildPropertiesField)
-        && IsMappedFieldLayout<std::uint16_t>(addresses.ParmsSizeField);
+    const bool replayFieldsValid = AreMappedReplayFieldsComplete(fields, self);
+    bool worldFieldsValid = true;
+    worldFieldsValid = IsMappedFieldLayout<SDK::AGameStateBase*>(addresses.Mapped.WorldGameState, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::AGameModeBase*>(addresses.Mapped.WorldAuthorityGameMode, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldLevels, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldMakingVisibleLevels, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldMakingInvisibleLevels, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::UWorld*>(addresses.Mapped.LevelOwningWorld, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::AGameModeBase*>(addresses.Mapped.BaseGameStateAuthorityGameMode, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<UC::TArray<SDK::APlayerState*>>(addresses.Mapped.BaseGameStatePlayerArray, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::ENetRole>(addresses.Mapped.ActorRole, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::USceneComponent*>(addresses.Mapped.ActorRootComponent, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::APawn*>(addresses.Mapped.ControllerPawn, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::APlayerState*>(addresses.Mapped.ControllerPlayerState, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<UC::TArray<SDK::AActor*>>(addresses.LevelActorsField, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::EFunctionFlags>(addresses.FunctionFlagsField, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::FField*>(addresses.ChildPropertiesField, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<std::uint16_t>(addresses.ParmsSizeField, self) && worldFieldsValid;
+    if (!replayFieldsValid && self && self->logger)
+    {
+        self->logger->Error(self, "Replay: mapped ABI validation rejected a Replay gameplay field contract");
+    }
+    if (!worldFieldsValid && self && self->logger)
+    {
+        self->logger->Error(self, "Replay: mapped ABI validation rejected a world, level, player, or invocation field contract");
+    }
+    return replayFieldsValid && worldFieldsValid;
 }
 
-bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions)
+bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
-    return IsMappedFieldLayout<SDK::ACrForgottenEngineReplicationHelper*>(functions.Mapped.GameStateForgottenEngineHelper)
-        && IsMappedFieldLayout<SDK::ACrMapMenuDataReplicationHelper*>(functions.Mapped.MapMenuDataReplicationHelper)
-        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDoors)>(functions.Mapped.MegamachineDoors)
-        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDevicesCustomData)>(functions.Mapped.MegamachineDevicesCustomData)
-        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices)>(functions.Mapped.MegamachineTimelineDevices)
-        && IsMappedFieldLayout<decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState)>(functions.Mapped.ForgottenEngineState)
-        && IsMappedFieldLayout<decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)>(functions.Mapped.RadiationLevel)
-        && IsMappedFieldLayout<decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)>(functions.Mapped.ItemNeededToUnlock)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Inside)>(functions.Mapped.DoorInsideState)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Outside)>(functions.Mapped.DoorOutsideState)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bWasOpened)>(functions.Mapped.DoorSaveWasOpened)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bExternalLock)>(functions.Mapped.DoorExternalLock)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bWasUnlocked)>(functions.Mapped.DoorUnlocked)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)>(functions.Mapped.TimelineDeviceActivated)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::State)>(functions.Mapped.TimelineDeviceState)
-        && IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)>(functions.Mapped.TimelineDeviceTime)
-        && IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::ActiveSpawners)>(functions.Mapped.ActiveSpawners)
-        && IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::RegisteredSpawners)>(functions.Mapped.RegisteredSpawners)
-        && IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::CurrentState)>(functions.Mapped.TimelineCurrentState)
-        && IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlow)>(functions.Mapped.FlowCurrent)
-        && IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)>(functions.Mapped.FlowCurrentEvent)
-        && IsMappedFieldLayout<std::int32_t>(functions.Mapped.FlowCurrentEventIndex)
-        && IsMappedFieldLayout<bool>(functions.Mapped.FlowActive)
-        && IsMappedFieldLayout<decltype(SDK::FCrFlowEventCombinedData::FlowEvents)>(functions.Mapped.FlowEvents)
-        && IsMappedFieldLayout<decltype(SDK::UCrWaitFlowEvent::Time)>(functions.Mapped.WaitTime)
-        && IsMappedFieldLayout<decltype(SDK::UCrWaitFlowEvent::World)>(functions.Mapped.WaitWorld)
-        && IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::Image)>(functions.Mapped.PopupImage)
-        && IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::Context)>(functions.Mapped.PopupContext)
-        && IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::ContextValue)>(functions.Mapped.PopupContextValue)
-        && AreMappedRegenerationFieldsComplete(functions)
-        && AreMappedInventoryFieldsComplete(functions);
+    bool fieldsValid = true;
+    fieldsValid = IsMappedFieldLayout<SDK::ACrForgottenEngineReplicationHelper*>(functions.Mapped.GameStateForgottenEngineHelper, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<SDK::ACrMapMenuDataReplicationHelper*>(functions.Mapped.MapMenuDataReplicationHelper, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDoors)>(functions.Mapped.MegamachineDoors, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDevicesCustomData)>(functions.Mapped.MegamachineDevicesCustomData, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices)>(functions.Mapped.MegamachineTimelineDevices, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState)>(functions.Mapped.ForgottenEngineState, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)>(functions.Mapped.RadiationLevel, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)>(functions.Mapped.ItemNeededToUnlock, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Inside)>(functions.Mapped.DoorInsideState, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Outside)>(functions.Mapped.DoorOutsideState, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bWasOpened)>(functions.Mapped.DoorSaveWasOpened, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bExternalLock)>(functions.Mapped.DoorExternalLock, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bWasUnlocked)>(functions.Mapped.DoorUnlocked, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)>(functions.Mapped.TimelineDeviceActivated, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::State)>(functions.Mapped.TimelineDeviceState, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)>(functions.Mapped.TimelineDeviceTime, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::ActiveSpawners)>(functions.Mapped.ActiveSpawners, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::RegisteredSpawners)>(functions.Mapped.RegisteredSpawners, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::CurrentState)>(functions.Mapped.TimelineCurrentState, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlow)>(functions.Mapped.FlowCurrent, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)>(functions.Mapped.FlowCurrentEvent, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<std::int32_t>(functions.Mapped.FlowCurrentEventIndex, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<bool>(functions.Mapped.FlowActive, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrFlowEventCombinedData::FlowEvents)>(functions.Mapped.FlowEvents, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrWaitFlowEvent::Time)>(functions.Mapped.WaitTime, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrWaitFlowEvent::World)>(functions.Mapped.WaitWorld, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::Image)>(functions.Mapped.PopupImage, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::Context)>(functions.Mapped.PopupContext, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::ContextValue)>(functions.Mapped.PopupContextValue, self) && fieldsValid;
+    fieldsValid = AreMappedRegenerationFieldsComplete(functions, self) && fieldsValid;
+    fieldsValid = AreMappedInventoryFieldsComplete(functions, self) && fieldsValid;
+    return fieldsValid;
 }
 
-bool NativeApi::AreMappedRegenerationFieldsComplete(const NativeFunctions& functions)
+bool NativeApi::AreMappedRegenerationFieldsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
-    return IsMappedFieldLayout<decltype(SDK::AAbstractMassEnemySpawner::CreateMassEntityTimer)>(functions.Mapped.SpawnerTimer)
-        && IsMappedFieldLayout<decltype(SDK::AAuAPSimpleMassSpawner::Guid)>(functions.Mapped.SimpleSpawnerGuid)
-        && IsMappedFieldLayout<decltype(SDK::ACrAISpawner::SpawnerGuid)>(functions.Mapped.AiSpawnerGuid)
-        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::InfectionActors)>(functions.Mapped.InfectionActors)
-        && IsMappedFieldLayout<decltype(SDK::FInfectionActorSaveData::bWasDestroyed)>(functions.Mapped.InfectionDestroyed)
-        && IsMappedFieldLayout<decltype(SDK::FCrAISpawnRequestData::SpawnerGuid)>(functions.Mapped.SpawnRequestGuid)
-        && IsMappedFieldLayout<decltype(SDK::FCrEntitySpawnData::EntityConfigDataPath)>(functions.Mapped.EntityConfigDataPath)
-        && IsMappedFieldLayout<decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnerGuid)
-        && IsMappedFieldLayout<decltype(SDK::FCrFoundableEntitySpawnData::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnDataSpawnerGuid)
-        && IsMappedFieldLayout<decltype(SDK::FCrMassPersistentEntityID::ID)>(functions.Mapped.PersistentEntityId)
-        && IsMappedFieldLayout<decltype(SDK::FMassActorFragment::Actor)>(functions.Mapped.MassActorFragmentActor)
-        && functions.MassActorFragmentSize != 0
-        && static_cast<std::uint32_t>(functions.Mapped.MassActorFragmentActor.offset)
-            <= functions.MassActorFragmentSize
-        && functions.Mapped.MassActorFragmentActor.resolvedSize
-            <= functions.MassActorFragmentSize
-                - static_cast<std::uint32_t>(functions.Mapped.MassActorFragmentActor.offset);
+    bool fieldLayoutsValid = true;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::AAbstractMassEnemySpawner::CreateMassEntityTimer)>(functions.Mapped.SpawnerTimer, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::AAuAPSimpleMassSpawner::Guid)>(functions.Mapped.SimpleSpawnerGuid, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::ACrAISpawner::SpawnerGuid)>(functions.Mapped.AiSpawnerGuid, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::InfectionActors)>(functions.Mapped.InfectionActors, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FInfectionActorSaveData::bWasDestroyed)>(functions.Mapped.InfectionDestroyed, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FCrAISpawnRequestData::SpawnerGuid)>(functions.Mapped.SpawnRequestGuid, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FCrEntitySpawnData::EntityConfigDataPath)>(functions.Mapped.EntityConfigDataPath, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnerGuid, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FCrFoundableEntitySpawnData::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnDataSpawnerGuid, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FCrMassPersistentEntityID::ID)>(functions.Mapped.PersistentEntityId, self) && fieldLayoutsValid;
+    fieldLayoutsValid = IsMappedFieldLayout<decltype(SDK::FMassActorFragment::Actor)>(functions.Mapped.MassActorFragmentActor, self) && fieldLayoutsValid;
+    if (!fieldLayoutsValid)
+    {
+        return false;
+    }
+    const auto actorOffset = static_cast<std::uint32_t>(functions.Mapped.MassActorFragmentActor.offset);
+    const auto actorSize = functions.Mapped.MassActorFragmentActor.resolvedSize;
+    const auto fragmentSize = functions.MassActorFragmentSize;
+    const bool actorInBounds = fragmentSize != 0 && actorOffset <= fragmentSize
+        && actorSize <= fragmentSize - actorOffset;
+    if (!actorInBounds && self && self->logger)
+    {
+        self->logger->Error(self,
+            "Replay: mapped field bounds rejected key=FMassActorFragment::Actor offset=%u actual-size=%u class-size=%u",
+            actorOffset, actorSize, fragmentSize);
+    }
+    return actorInBounds;
 }
 
-bool NativeApi::AreMappedInventoryFieldsComplete(const NativeFunctions& functions)
+bool NativeApi::AreMappedInventoryFieldsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
-    return IsMappedFieldLayout<decltype(SDK::FCrInventoryFragment::InputInventoryContainer)>(functions.Mapped.InventoryInput)
-        && IsMappedFieldLayout<decltype(SDK::FCrInventoryFragment::MainInventoryContainer)>(functions.Mapped.InventoryMain)
-        && IsMappedFieldLayout<decltype(SDK::FCrItemsStorageContainer::Items)>(functions.Mapped.StorageItems)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::SlotID)>(functions.Mapped.StorageSlotId)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Item)>(functions.Mapped.StorageItem)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Column)>(functions.Mapped.StorageColumn)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Row)>(functions.Mapped.StorageRow)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::OwnerSlot)>(functions.Mapped.StorageOwnerSlot)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::ItemTypeFilter)>(functions.Mapped.StorageItemTypeFilter)
-        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::bIsDisabled)>(functions.Mapped.StorageDisabled)
-        && IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::ItemId)>(functions.Mapped.SimpleItemId)
-        && IsMappedFieldLayout<decltype(SDK::FAuItemId::Handle)>(functions.Mapped.ItemIdHandle)
-        && IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::ItemDataBase)>(functions.Mapped.SimpleItemDataBase)
-        && IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::Count)>(functions.Mapped.SimpleItemCount)
-        && IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::StackingType)>(functions.Mapped.ItemStackingType)
-        && IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::MaxStack)>(functions.Mapped.ItemMaxStack)
-        && IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::UIItemType)>(functions.Mapped.ItemUiType)
-        && IsMappedFieldLayout<decltype(SDK::UCrBuildingItemStorageComponent::InventoryType)>(functions.Mapped.InventoryType)
-        && IsMappedFieldLayout<decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent)>(functions.Mapped.BuildingMassActorComponent)
-        && IsMappedFieldLayout<decltype(SDK::UCrMassActorComponent::EntityHandle)>(functions.Mapped.MassEntityHandle)
-        && IsMappedFieldLayout<decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap)>(functions.Mapped.PersistentIdMap)
-        && IsMappedFieldLayout<decltype(SDK::UCrMassPersistentIDSubsystem::HandleIDMap)>(functions.Mapped.PersistentHandleMap);
+    bool fieldsValid = true;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrInventoryFragment::InputInventoryContainer)>(functions.Mapped.InventoryInput, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrInventoryFragment::MainInventoryContainer)>(functions.Mapped.InventoryMain, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrItemsStorageContainer::Items)>(functions.Mapped.StorageItems, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::SlotID)>(functions.Mapped.StorageSlotId, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Item)>(functions.Mapped.StorageItem, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Column)>(functions.Mapped.StorageColumn, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Row)>(functions.Mapped.StorageRow, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::OwnerSlot)>(functions.Mapped.StorageOwnerSlot, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::ItemTypeFilter)>(functions.Mapped.StorageItemTypeFilter, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FCrStorageItem::bIsDisabled)>(functions.Mapped.StorageDisabled, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::ItemId)>(functions.Mapped.SimpleItemId, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FAuItemId::Handle)>(functions.Mapped.ItemIdHandle, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::ItemDataBase)>(functions.Mapped.SimpleItemDataBase, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::Count)>(functions.Mapped.SimpleItemCount, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::StackingType)>(functions.Mapped.ItemStackingType, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::MaxStack)>(functions.Mapped.ItemMaxStack, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::UIItemType)>(functions.Mapped.ItemUiType, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrBuildingItemStorageComponent::InventoryType)>(functions.Mapped.InventoryType, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent)>(functions.Mapped.BuildingMassActorComponent, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrMassActorComponent::EntityHandle)>(functions.Mapped.MassEntityHandle, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap)>(functions.Mapped.PersistentIdMap, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrMassPersistentIDSubsystem::HandleIDMap)>(functions.Mapped.PersistentHandleMap, self) && fieldsValid;
+    return fieldsValid;
 }
 
-/** Confirms every generally required binding and the applicable presentation bindings. */
-bool NativeApi::AreNativeFunctionBindingsComplete(const NativeFunctions& functions)
+/** Checks all common and build-applicable binding groups without short-circuiting diagnostics. */
+bool NativeApi::AreNativeFunctionBindingsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
-    return functions.IsPlayerInForgottenEngine && functions.ReadActorNetMode && functions.GetGameplayTimeSeconds
-        && functions.GetWorldNumPlayerControllers && functions.GetWorldPlayerControllerIterator
-        && functions.GetMassEnemySpawnSubsystem && functions.GetMassEnemyAiHandlerSubsystem
-        && functions.GetCrAISpawnRequestSubsystem && functions.GetMassEntitySubsystem
-        && functions.IsMassEntityValid && functions.UnregisterExecutedSpawnerGuid
-        && functions.BatchDestroyMassEntities && functions.GetSpawnerActiveAiCount && functions.EnemySpawnerFragmentType
-        && functions.HasRequiredCard && functions.GetMassSaveSubsystem
-        && functions.FoundableGetIds && functions.FoundableGetItems
-        && functions.FoundableBuilt && functions.FoundableFragment && functions.FoundableInventoryType
-        && functions.FoundableFragmentType && functions.FoundableStorageType
-        && functions.FoundableInitialize && functions.FoundableCopy && functions.FoundableDestroy
-        && functions.FoundableRemove && functions.FoundableMerge && functions.FoundableDirty
-        && functions.FoundableGenerate
-        && functions.FoundableRegister && functions.FoundableWeakValid
-        && PluginMap::IsResolved(functions.StringToNameSize)
-        && PluginMap::IsResolved(functions.StringToNameInput)
-        && PluginMap::IsResolved(functions.StringToNameOutput)
-        && PluginMap::IsResolved(functions.LevelActorsField)
-        && functions.LevelActorsField.resolvedSize == sizeof(UC::TArray<SDK::AActor*>)
-        && functions.LevelActorsField.offset % alignof(UC::TArray<SDK::AActor*>) == 0
-        && PluginMap::IsResolved(functions.FunctionFlagsField)
-        && functions.FunctionFlagsField.resolvedSize == sizeof(SDK::EFunctionFlags)
-        && functions.FunctionFlagsField.offset % alignof(SDK::EFunctionFlags) == 0
-        && PluginMap::IsResolved(functions.ChildPropertiesField)
-        && functions.ChildPropertiesField.resolvedSize == sizeof(SDK::FField*)
-        && functions.ChildPropertiesField.offset % alignof(SDK::FField*) == 0
-        && PluginMap::IsResolved(functions.ParmsSizeField)
-        && functions.ParmsSizeField.resolvedSize == sizeof(std::uint16_t)
-        && functions.ParmsSizeField.offset % alignof(std::uint16_t) == 0
-        && functions.SaveInfectionActorRawData && functions.ConstructMapHelper
-        && functions.RemoveMapEntry && functions.RemoveExecutedGuid && functions.MainEngineCompleted
+    bool complete = AreGameplayBindingsComplete(functions);
+    complete = AreFoundableBindingsComplete(functions) && complete;
+    complete = AreSharedBindingsComplete(functions) && complete;
+    complete = AreParameterMappingsComplete(functions, self) && complete;
 #ifdef MODLOADER_CLIENT_BUILD
-        && PluginMap::IsResolved(functions.StringToTextSize)
-        && PluginMap::IsResolved(functions.StringToTextInput)
-        && PluginMap::IsResolved(functions.StringToTextOutput)
-        && functions.FlowExecute && functions.FlowDeactivate && functions.PopupExecute
-        && functions.WaitFlowEventExecute
-        && functions.ShowInfoPopupWindow
-        && functions.CreateTransientTexture && functions.RetainObject && functions.ReleaseObject
+    complete = ArePresentationBindingsComplete(functions) && complete;
 #endif
-        ;
+    return complete;
+}
+
+/** Logs every missing binding in a supplied group and returns whether all are assigned. */
+bool NativeApi::CheckNativeBindings(const NativeBindingCheck* bindings, std::size_t count)
+{
+    bool complete = true;
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        if (!bindings[index].Resolved)
+        {
+            complete = false;
+            if (auto* self = GetSelf(); self && self->logger)
+            {
+                self->logger->Error(self, "Replay: required native binding missing key=%s", bindings[index].Key);
+            }
+        }
+    }
+    return complete;
+}
+
+/** Checks common world, player, Mass admission and door functions. */
+bool NativeApi::AreGameplayBindingsComplete(const NativeFunctions& functions)
+{
+    const NativeBindingCheck bindings[]{
+        { "ACrCharacterPlayerBase::IsPlayerInForgottenEngine", functions.IsPlayerInForgottenEngine != nullptr },
+        { "AActor::InternalGetNetMode", functions.ReadActorNetMode != nullptr },
+        { "UGameplayStatics::GetTimeSeconds", functions.GetGameplayTimeSeconds != nullptr },
+        { "UWorld::GetNumPlayerControllers", functions.GetWorldNumPlayerControllers != nullptr },
+        { "UWorld::GetPlayerControllerIterator", functions.GetWorldPlayerControllerIterator != nullptr },
+        { "UWorld::GetSubsystem<UMassEnemySpawnSubsystem>", functions.GetMassEnemySpawnSubsystem != nullptr },
+        { "UWorld::GetSubsystem<UMassEnemyAiHandlerSubsystem>", functions.GetMassEnemyAiHandlerSubsystem != nullptr },
+        { "UWorld::GetSubsystem<UCrAISpawnRequestSubsystem>", functions.GetCrAISpawnRequestSubsystem != nullptr },
+        { "UWorld::GetSubsystem<UMassEntitySubsystem>", functions.GetMassEntitySubsystem != nullptr },
+        { "FMassEntityManager::IsEntityValid", functions.IsMassEntityValid != nullptr },
+        { "FMassEntityManager::BatchDestroyEntities", functions.BatchDestroyMassEntities != nullptr },
+        { "UMassEnemyAiHandlerSubsystem::GetActiveAiCount", functions.GetSpawnerActiveAiCount != nullptr },
+        { "FMassEnemySpawnerFragment::StaticStruct", functions.EnemySpawnerFragmentType != nullptr },
+        { "UMassEnemySpawnSubsystem::UnregisterExecutedMassEnemySpawnerGuid", functions.UnregisterExecutedSpawnerGuid != nullptr },
+        { "ACrMegamachineDoor::HasRequiredCard", functions.HasRequiredCard != nullptr }
+    };
+    return CheckNativeBindings(bindings, std::size(bindings));
+}
+
+/** Checks the required foundable subsystem, inventory and item functions. */
+bool NativeApi::AreFoundableBindingsComplete(const NativeFunctions& functions)
+{
+    const NativeBindingCheck bindings[]{
+        { "UWorld::GetSubsystem<UCrMassSaveSubsystem>", functions.GetMassSaveSubsystem != nullptr },
+        { "UWorld::GetSubsystem<UCrMassPersistentIDSubsystem>", functions.FoundableGetIds != nullptr },
+        { "UWorld::GetSubsystem<UAuItemDataBaseSubsystem>", functions.FoundableGetItems != nullptr },
+        { "FMassEntityManager::IsEntityBuilt", functions.FoundableBuilt != nullptr },
+        { "FMassEntityManager::InternalGetFragmentDataPtr", functions.FoundableFragment != nullptr },
+        { "FCrInventoryFragment::StaticStruct", functions.FoundableInventoryType != nullptr },
+        { "FCrMassFoundableFragment::StaticStruct", functions.FoundableFragmentType != nullptr },
+        { "FCrItemsStorageContainer::StaticStruct", functions.FoundableStorageType != nullptr },
+        { "UScriptStruct::InitializeStruct", functions.FoundableInitialize != nullptr },
+        { "UScriptStruct::CopyScriptStruct", functions.FoundableCopy != nullptr },
+        { "UScriptStruct::DestroyStruct", functions.FoundableDestroy != nullptr },
+        { "FCrItemsStorageContainer::RemoveItem", functions.FoundableRemove != nullptr },
+        { "FCrItemsStorageContainer::MergeOrAddItem", functions.FoundableMerge != nullptr },
+        { "FFastArraySerializer::MarkArrayDirty", functions.FoundableDirty != nullptr },
+        { "FAuItemId::Generate", functions.FoundableGenerate != nullptr },
+        { "UAuItemDataBaseSubsystem::AddItemDataBase", functions.FoundableRegister != nullptr },
+        { "FWeakObjectPtr::IsValid", functions.FoundableWeakValid != nullptr }
+    };
+    return CheckNativeBindings(bindings, std::size(bindings));
+}
+
+/** Checks shared flow, persistence and progression functions. */
+bool NativeApi::AreSharedBindingsComplete(const NativeFunctions& functions)
+{
+    const NativeBindingCheck bindings[]{
+        { "UCrFlowSubsystem::ExecuteFlow", functions.FlowExecute != nullptr },
+        { "UCrFlowSubsystem::Deactivate", functions.FlowDeactivate != nullptr },
+        { "UCrWaitFlowEvent::Execute", functions.WaitFlowEventExecute != nullptr },
+        { "ACrGameStateBase::SaveInfectionActorRawData", functions.SaveInfectionActorRawData != nullptr },
+        { "FScriptMapHelper::FScriptMapHelper", functions.ConstructMapHelper != nullptr },
+        { "FScriptMapHelper::RemoveAt", functions.RemoveMapEntry != nullptr },
+        { "TSet<FGuid>::Remove", functions.RemoveExecutedGuid != nullptr },
+        { "ACrMegamachineMainEngine::OnCompleted", functions.MainEngineCompleted != nullptr }
+    };
+    return CheckNativeBindings(bindings, std::size(bindings));
+}
+
+/** Checks required StringToName and reflected invocation mappings and layouts. */
+bool NativeApi::AreParameterMappingsComplete(const NativeFunctions& functions, IPluginSelf* self)
+{
+    const bool nameSize = IsResolvedParameter(functions.StringToNameSize);
+    const bool nameInput = IsResolvedParameter(functions.StringToNameInput);
+    const bool nameOutput = IsResolvedParameter(functions.StringToNameOutput);
+    const bool levelActors = IsMappedFieldLayout<UC::TArray<SDK::AActor*>>(functions.LevelActorsField, self);
+    const bool functionFlags = IsMappedFieldLayout<SDK::EFunctionFlags>(functions.FunctionFlagsField, self);
+    const bool childProperties = IsMappedFieldLayout<SDK::FField*>(functions.ChildPropertiesField, self);
+    const bool parameterSize = IsMappedFieldLayout<std::uint16_t>(functions.ParmsSizeField, self);
+    return nameSize && nameInput && nameOutput && levelActors && functionFlags
+        && childProperties && parameterSize;
+}
+
+#ifdef MODLOADER_CLIENT_BUILD
+/** Checks Client presentation addresses and its required StringToText mappings. */
+bool NativeApi::ArePresentationBindingsComplete(const NativeFunctions& functions)
+{
+    const NativeBindingCheck bindings[]{
+        { "UCrPopupWindowFlowEvent::Execute", functions.PopupExecute != nullptr },
+        { "ACrPlayerControllerBase::ShowInfoPopupWindow", functions.ShowInfoPopupWindow != nullptr },
+        { "UTexture2D::CreateTransient", functions.CreateTransientTexture != nullptr },
+        { "UObject::AddRef", functions.RetainObject != nullptr },
+        { "UEStrongObjectPtr_Private::ReleaseUObject", functions.ReleaseObject != nullptr }
+    };
+    const bool resolved = CheckNativeBindings(bindings, std::size(bindings));
+    const bool textSize = IsResolvedParameter(functions.StringToTextSize);
+    const bool textInput = IsResolvedParameter(functions.StringToTextInput);
+    const bool textOutput = IsResolvedParameter(functions.StringToTextOutput);
+    return resolved && textSize && textInput && textOutput;
+}
+#endif
+
+/** Logs an unresolved required parameter mapping with its current offset and size. */
+bool NativeApi::IsResolvedParameter(const PluginFieldSpec& field)
+{
+    const bool resolved = PluginMap::IsResolved(field);
+    if (!resolved)
+    {
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: required parameter mapping unresolved key=%s offset=%d size=%u",
+                field.key, field.offset, field.resolvedSize);
+        }
+    }
+    return resolved;
 }
 
 /** Confirms every generally required binding and the applicable presentation bindings. */
 bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
 {
-    return AreNativeFunctionBindingsComplete(functions)
-        && IsResolvedField(functions.LiveDoorWasOpened) && functions.LiveDoorClassSize != 0
-        && AreMappedReplayFieldsComplete(functions)
-        && IsResolvedField(functions.LiveFinishedSpawnerGuids)
-        && IsResolvedField(functions.SpawnerFinishedFlag) && functions.SpawnerFragmentSize != 0
-        && functions.MassActorFragmentSize != 0
-        && IsResolvedField(functions.HandlerSpawners) && IsResolvedField(functions.MassEntityManager)
-        && IsResolvedField(functions.SpawnRequests) && IsResolvedField(functions.FoundableOwnership)
-        && IsResolvedField(functions.MassEntities) && IsResolvedField(functions.ExecutedSpawnerGuids)
+    bool complete = AreNativeFunctionBindingsComplete(functions, GetSelf());
+    complete = IsResolvedField(functions.LiveDoorWasOpened, "ACrMegamachineDoor::bWasOpened") && complete;
+    if (functions.LiveDoorClassSize == 0)
+    {
+        complete = false;
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self, "Replay: native class-size validation failed key=ACrMegamachineDoor actual-size=0");
+        }
+    }
+    complete = AreMappedReplayFieldsComplete(functions, GetSelf()) && complete;
+    complete = IsResolvedField(functions.LiveFinishedSpawnerGuids, "UMassEnemySpawnSubsystem::FinishedSpawnerGuids") && complete;
+    complete = IsResolvedField(functions.SpawnerFinishedFlag, "FMassEnemySpawnerFragment::bIsSavedAsFinished") && complete;
+    if (functions.SpawnerFragmentSize == 0)
+    {
+        complete = false;
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self, "Replay: native class-size validation failed key=FMassEnemySpawnerFragment actual-size=0");
+        }
+    }
+    if (functions.MassActorFragmentSize == 0)
+    {
+        complete = false;
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self, "Replay: native class-size validation failed key=FMassActorFragment actual-size=0");
+        }
+    }
+    complete = IsResolvedField(functions.HandlerSpawners, "UMassEnemyAiHandlerSubsystem::Spawners") && complete;
+    complete = IsResolvedField(functions.MassEntityManager, "UMassEntitySubsystem::EntityManager") && complete;
+    complete = IsResolvedField(functions.SpawnRequests, "UCrAISpawnRequestSubsystem::Requests") && complete;
+    complete = IsResolvedField(functions.FoundableOwnership, "UCrMassSaveSubsystem::FoundableEntitiesSpawnData") && complete;
+    complete = IsResolvedField(functions.MassEntities, "UCrMassSaveSubsystem::EntitiesSpawnData") && complete;
+    complete = IsResolvedField(functions.ExecutedSpawnerGuids, "UCrMassSaveSubsystem::ExecutedSpawnersGuids") && complete;
 #ifdef _DEBUG
-        && PluginMap::IsResolved(functions.StorageEmptySize)
-        && PluginMap::IsResolved(functions.StorageEmptyOutput)
-        && functions.GetWorldTimerManager && functions.FindTimer && functions.ClearTimer
+    const bool storageSize = IsResolvedParameter(functions.StorageEmptySize);
+    const bool storageOutput = IsResolvedParameter(functions.StorageEmptyOutput);
+    const NativeBindingCheck timerBindings[]{
+        { "UWorld::GetTimerManager", functions.GetWorldTimerManager != nullptr },
+        { "FTimerManager::FindTimer", functions.FindTimer != nullptr },
+        { "FTimerManager::InternalClearTimer", functions.ClearTimer != nullptr }
+    };
+    if (!storageSize || !storageOutput || !CheckNativeBindings(timerBindings, std::size(timerBindings)))
+    {
+        complete = false;
+    }
 #endif
-        ;
+    return complete;
 }
 
 /** Confirms a scanned native field has a usable address offset and storage size. */
-bool NativeApi::IsResolvedField(const ResolvedNativeField& field)
+bool NativeApi::IsResolvedField(const ResolvedNativeField& field, const char* key)
 {
-    return field.Offset >= 0 && field.Size > 0;
+    const bool resolved = field.Offset >= 0 && field.Size > 0;
+    if (!resolved)
+    {
+        if (auto* self = GetSelf(); self && self->logger)
+        {
+            self->logger->Error(self,
+                "Replay: required native field binding invalid key=%s offset=%d size=%u",
+                key, field.Offset, field.Size);
+        }
+    }
+    return resolved;
 }
 
 }

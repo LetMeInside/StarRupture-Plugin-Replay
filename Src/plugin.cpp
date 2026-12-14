@@ -82,14 +82,6 @@ extern "C"
             return false;
         }
         (void)PluginSdkRuntime::GetWorld();
-#ifdef MODLOADER_SERVER_BUILD
-        if (self && self->logger)
-        {
-            self->logger->Error(self, "Replay: Server runtime is inactive pending native qualification");
-        }
-        s_resolvedAddresses = {};
-        return false;
-#endif
         g_self = self;
         if (g_self == nullptr || g_self->hooks == nullptr)
         {
@@ -101,11 +93,29 @@ extern "C"
             return false;
         }
 
+        if (!s_resolvedAddresses.RequiredReady)
+        {
+#ifdef MODLOADER_SERVER_BUILD
+            LOG_ERROR("Replay: Server admission failed at stage: required native resolution, mapping, or ABI validation");
+#else
+            LOG_ERROR("Replay: initialization failed at stage: required native resolution, mapping, or ABI validation");
+#endif
+            s_resolvedAddresses = {};
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
+        }
+
         const bool nativeBindingsReady = Replay::NativeApi::Initialize(s_resolvedAddresses);
         s_resolvedAddresses = {};
         if (!nativeBindingsReady)
         {
+#ifdef MODLOADER_SERVER_BUILD
+            LOG_ERROR("Replay: Server admission failed at stage: native binding or readiness validation");
+#else
             LOG_ERROR("Replay: initialization failed at stage: native binding readiness");
+#endif
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
@@ -120,6 +130,10 @@ extern "C"
             return false;
         }
 
+#ifdef MODLOADER_SERVER_BUILD
+        LOG_INFO("Replay: Server native admission complete; field mappings, native bindings, and ABI validation passed; gameplay remains inactive");
+        return true;
+#else
         if (!ReplayConfig::IsEnabled())
         {
             LOG_INFO("Replay: disabled by configuration; gameplay and presentation services inactive");
@@ -207,6 +221,7 @@ extern "C"
 
         LOG_INFO("Replay: initialization complete");
         return true;
+#endif
     }
 
     /**
@@ -215,6 +230,13 @@ extern "C"
     __declspec(dllexport)
     void PluginShutdown()
     {
+#ifdef MODLOADER_SERVER_BUILD
+        // Temporary admission-only boundary; remove when Server gameplay is activated in 7B.4B.
+        Replay::NativeApi::Shutdown();
+        s_resolvedAddresses = {};
+        LOG_INFO("Replay: Server admission state retired; gameplay remained inactive");
+        g_self = nullptr;
+#else
 #ifdef _DEBUG
         LOG_INFO("Replay: PluginShutdown entered enabled=%s",
             ReplayConfig::IsEnabled() ? "yes" : "no");
@@ -258,5 +280,6 @@ extern "C"
 #endif
         LOG_INFO("Replay: shutting down");
         g_self = nullptr;
+#endif
     }
 }

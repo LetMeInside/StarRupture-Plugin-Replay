@@ -25,8 +25,6 @@ namespace
             "false",
             "Suppress non-finale aliens inside Forgotten Engine facilities when they load"
         },
-#endif
-#ifdef _DEBUG
         {
             "Debug",
             "DisableDoorResets",
@@ -111,9 +109,7 @@ namespace ReplayConfig
         return self != nullptr && self->config != nullptr
             && self->config->ReadBool(self, "Debug", "DisableCommonAliens", false);
     }
-#endif
 
-#ifdef _DEBUG
     /** Reads the current Debug Boolean without caching it during PluginInit.
      * @param self Plugin identity whose live configuration is queried.
      * @return Whether door regeneration is disabled, defaulting to false.
@@ -122,6 +118,16 @@ namespace ReplayConfig
     {
         return self != nullptr && self->config != nullptr
             && self->config->ReadBool(self, "Debug", "DisableDoorResets", false);
+    }
+
+    /** Reads the current Debug Boolean without caching it during PluginInit.
+     * @param self Plugin identity whose live configuration is queried.
+     * @return Whether facility regeneration uses the short cooldown.
+     */
+    bool ReadEnableShortCooldown(IPluginSelf* self)
+    {
+        return self != nullptr && self->config != nullptr
+            && self->config->ReadBool(self, "Debug", ShortRegenerationCooldownKey, false);
     }
 #endif
 
