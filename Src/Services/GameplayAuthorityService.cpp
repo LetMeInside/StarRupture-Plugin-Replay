@@ -109,25 +109,25 @@ bool GameplayAuthorityService::IsCurrentGameThreadWorld(SDK::UWorld* world)
         return false;
     }
 
-    return IsActorInWorld(world->GameState, world)
-        && (world->AuthorityGameMode == nullptr
-            || IsActorInWorld(world->AuthorityGameMode, world));
+    return IsActorInWorld((*NativeApi::Functions().Mapped.WorldGameState.In(world)), world)
+        && ((*NativeApi::Functions().Mapped.WorldAuthorityGameMode.In(world)) == nullptr
+            || IsActorInWorld((*NativeApi::Functions().Mapped.WorldAuthorityGameMode.In(world)), world));
 }
 
 /** Confirms GameMode and GameState form the live authority pair owned by this world. */
 bool GameplayAuthorityService::HasAuthoritativeGameModePair(SDK::UWorld* world)
 {
-    if (world == nullptr || world->AuthorityGameMode == nullptr || world->GameState == nullptr)
+    if (world == nullptr || (*NativeApi::Functions().Mapped.WorldAuthorityGameMode.In(world)) == nullptr || (*NativeApi::Functions().Mapped.WorldGameState.In(world)) == nullptr)
     {
         return false;
     }
 
-    SDK::AGameModeBase* gameMode = world->AuthorityGameMode;
-    SDK::AGameStateBase* gameState = world->GameState;
+    SDK::AGameModeBase* gameMode = (*NativeApi::Functions().Mapped.WorldAuthorityGameMode.In(world));
+    SDK::AGameStateBase* gameState = (*NativeApi::Functions().Mapped.WorldGameState.In(world));
     return IsActorInWorld(gameMode, world) && IsActorInWorld(gameState, world)
-        && gameState->AuthorityGameMode == gameMode
-        && gameMode->Role == SDK::ENetRole::ROLE_Authority
-        && gameState->Role == SDK::ENetRole::ROLE_Authority;
+        && (*NativeApi::Functions().Mapped.BaseGameStateAuthorityGameMode.In(gameState)) == gameMode
+        && (*NativeApi::Functions().Mapped.ActorRole.In(gameMode)) == SDK::ENetRole::ROLE_Authority
+        && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority;
 }
 
 /** Confirms the actor's current level belongs to the supplied world. */
@@ -139,7 +139,7 @@ bool GameplayAuthorityService::IsActorInWorld(const SDK::AActor* actor, SDK::UWo
     }
 
     const SDK::ULevel* level = actor->GetLevel();
-    return level != nullptr && level->OwningWorld == world;
+    return level != nullptr && (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) == world;
 }
 
 /** Classifies only the current initialized world and checks authority ownership for server modes. */
@@ -150,7 +150,7 @@ GameplayAuthorityMode GameplayAuthorityService::ReadMode(SDK::UWorld* world)
         return GameplayAuthorityMode::Unknown;
     }
 
-    const int nativeMode = NativeApi::Functions().ReadActorNetMode(world->GameState);
+    const int nativeMode = NativeApi::Functions().ReadActorNetMode((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (nativeMode == static_cast<int>(EPluginNetMode::Client))
     {
         return GameplayAuthorityMode::Client;

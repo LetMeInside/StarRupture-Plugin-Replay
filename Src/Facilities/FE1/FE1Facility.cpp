@@ -157,12 +157,12 @@ void FE1Facility::OnSaveLoaded()
 /** Tests the actor root's world location against the exact configured 3D bounds. */
 bool FE1Facility::ContainsActor(const SDK::AActor* actor)
 {
-    if (actor == nullptr || actor->RootComponent == nullptr)
+    if (actor == nullptr || (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor)) == nullptr)
     {
         return false;
     }
 
-    const SDK::FVector location = actor->RootComponent->K2_GetComponentLocation();
+    const SDK::FVector location = (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor))->K2_GetComponentLocation();
     return location.X >= FE1FacilityBounds::MinimumX
         && location.X < FE1FacilityBounds::MaximumX
         && location.Y >= FE1FacilityBounds::MinimumY

@@ -16,8 +16,11 @@
 #include "ChimeraMassCommon_classes.hpp"
 #include "Chimera_parameters.hpp"
 #include "Chimera_structs.hpp"
+#include "AuActorPlacement_classes.hpp"
+#include "MassAIPrototypeEnemyRuntime_classes.hpp"
 #include "Engine_parameters.hpp"
 #include "CoreUObject_classes.hpp"
+#include "MassActors_structs.hpp"
 #include "MassEntity_structs.hpp"
 #include "MassAIPrototypeEnemyRuntime_structs.hpp"
 #include "BP_Foundable_Base_parameters.hpp"
@@ -378,21 +381,25 @@ bool Fingerprints::VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* s
 bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    const CompiledFieldContract contracts[]{
-        REPLAY_REFLECTED_FIELD(Engine, UWorld, AuthorityGameMode),
-        REPLAY_REFLECTED_FIELD(Engine, UWorld, GameState),
-        REPLAY_REFLECTED_FIELD(Engine, UWorld, Levels),
-        REPLAY_REFLECTED_FIELD(Engine, UWorld, MakingVisibleLevels),
-        REPLAY_REFLECTED_FIELD(Engine, UWorld, MakingInvisibleLevels),
-        REPLAY_REFLECTED_FIELD(Engine, ULevel, OwningWorld),
-        REPLAY_REFLECTED_FIELD(Engine, AGameStateBase, AuthorityGameMode),
-        REPLAY_REFLECTED_FIELD(Engine, AGameStateBase, PlayerArray),
-        REPLAY_REFLECTED_FIELD(Engine, AGameModeBase, GameState),
-        REPLAY_REFLECTED_FIELD(Engine, AActor, Role),
-        REPLAY_REFLECTED_FIELD(Engine, AActor, RootComponent),
-        REPLAY_REFLECTED_FIELD(Engine, AController, Pawn),
-        REPLAY_REFLECTED_FIELD(Engine, AController, PlayerState),
-    };
+    auto worldGameState = SR_FIELD(decltype(SDK::UWorld::GameState), UWorld, GameState, 0);
+    auto worldAuthorityGameMode = SR_FIELD(
+        decltype(SDK::UWorld::AuthorityGameMode), UWorld, AuthorityGameMode, 0);
+    auto worldLevels = SR_FIELD(decltype(SDK::UWorld::Levels), UWorld, Levels, 0);
+    auto worldMakingVisibleLevels = SR_FIELD(
+        decltype(SDK::UWorld::MakingVisibleLevels), UWorld, MakingVisibleLevels, 0);
+    auto worldMakingInvisibleLevels = SR_FIELD(
+        decltype(SDK::UWorld::MakingInvisibleLevels), UWorld, MakingInvisibleLevels, 0);
+    auto levelOwningWorld = SR_FIELD(decltype(SDK::ULevel::OwningWorld), ULevel, OwningWorld, 0);
+    auto baseGameStateAuthorityGameMode = SR_FIELD(
+        decltype(SDK::AGameStateBase::AuthorityGameMode), AGameStateBase, AuthorityGameMode, 0);
+    auto baseGameStatePlayerArray = SR_FIELD(
+        decltype(SDK::AGameStateBase::PlayerArray), AGameStateBase, PlayerArray, 0);
+    auto actorRole = SR_FIELD(decltype(SDK::AActor::Role), AActor, Role, 0);
+    auto actorRootComponent = SR_FIELD(
+        decltype(SDK::AActor::RootComponent), AActor, RootComponent, 0);
+    auto controllerPawn = SR_FIELD(decltype(SDK::AController::Pawn), AController, Pawn, 0);
+    auto controllerPlayerState = SR_FIELD(
+        decltype(SDK::AController::PlayerState), AController, PlayerState, 0);
     auto levelActors = SR_FIELD(SDK::TArray<SDK::AActor*>, ULevel, Actors, PLUGIN_FIELD_NATIVE);
     auto childProperties = SR_FIELD(SDK::FField*, UStruct, ChildProperties, PLUGIN_FIELD_NATIVE);
     auto functionFlags = SR_FIELD(SDK::EFunctionFlags, UFunction, FunctionFlags, PLUGIN_FIELD_NATIVE);
@@ -401,7 +408,11 @@ bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScan
     PluginFieldSpec parmsSize{
         "UFunction::ParmsSize", "UFunction", "ParmsSize", PLUGIN_FIELD_NATIVE,
         sizeof(std::uint16_t), 0xB6 };
-    if (!VerifyCompiledFields(self, scanner, contracts, std::size(contracts))
+    if (!PluginMap::ResolveFields(scanner, self,
+        worldGameState, worldAuthorityGameMode, worldLevels,
+        worldMakingVisibleLevels, worldMakingInvisibleLevels, levelOwningWorld,
+        baseGameStateAuthorityGameMode, baseGameStatePlayerArray,
+        actorRole, actorRootComponent, controllerPawn, controllerPlayerState)
         || !PluginMap::ResolveField(scanner, self, levelActors, g_levelActorsMetadataRows,
             static_cast<std::uint32_t>(std::size(g_levelActorsMetadataRows)))
         || !PluginMap::ResolveField(scanner, self, childProperties, g_childPropertiesMetadataRows,
@@ -417,73 +428,390 @@ bool Fingerprints::VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScan
     static_cast<PluginFieldSpec&>(addresses.ChildPropertiesField) = childProperties;
     static_cast<PluginFieldSpec&>(addresses.FunctionFlagsField) = functionFlags;
     static_cast<PluginFieldSpec&>(addresses.ParmsSizeField) = parmsSize;
+    addresses.Mapped.WorldGameState = worldGameState;
+    addresses.Mapped.WorldAuthorityGameMode = worldAuthorityGameMode;
+    addresses.Mapped.WorldLevels = worldLevels;
+    addresses.Mapped.WorldMakingVisibleLevels = worldMakingVisibleLevels;
+    addresses.Mapped.WorldMakingInvisibleLevels = worldMakingInvisibleLevels;
+    addresses.Mapped.LevelOwningWorld = levelOwningWorld;
+    addresses.Mapped.BaseGameStateAuthorityGameMode = baseGameStateAuthorityGameMode;
+    addresses.Mapped.BaseGameStatePlayerArray = baseGameStatePlayerArray;
+    addresses.Mapped.ActorRole = actorRole;
+    addresses.Mapped.ActorRootComponent = actorRootComponent;
+    addresses.Mapped.ControllerPawn = controllerPawn;
+    addresses.Mapped.ControllerPlayerState = controllerPlayerState;
     return true;
 }
 
 bool Fingerprints::VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    const CompiledFieldContract contracts[]{
-        REPLAY_REFLECTED_FIELD(Chimera, ACrAISpawner, SpawnerGuid),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrGameStateBase, ForgottenEngineReplicationHelper),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrGameStateBase, MapMenuDataReplicationHelper),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrGameStateBase, MegamachineDoors),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrGameStateBase, MegamachineDevicesCustomData),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrGameStateBase, MegamachineTimelineDevices),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrGameStateBase, InfectionActors),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineDoorSaveData, State_Inside),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineDoorSaveData, State_Outside),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineDoorSaveData, bWasOpened),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineDoorSaveData, bExternalLock),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineDoorSaveData, bWasUnlocked),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineTimelineDeviceSaveData, bWasActivated),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineTimelineDeviceSaveData, State),
-        REPLAY_REFLECTED_FIELD(Chimera, FMegamachineTimelineDeviceSaveData, CurrentTime),
-        REPLAY_REFLECTED_FIELD(Chimera, FInfectionActorSaveData, bWasDestroyed),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrTimelineEvent, RegisteredSpawners),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrTimelineEvent, ActiveSpawners),
-        REPLAY_REFLECTED_FIELD(Chimera, ACrTimelineEvent, CurrentState),
-#ifdef MODLOADER_CLIENT_BUILD
-        REPLAY_REFLECTED_FIELD(Chimera, UCrFlowSubsystem, CurrentFlow),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrFlowSubsystem, CurrentFlowEvent),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrFlowEventCombinedData, FlowEvents),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrPopupWindowFlowEvent, Image),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrPopupWindowFlowEvent, Context),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrPopupWindowFlowEvent, ContextValue),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrWaitFlowEvent, Time)
-#endif
+    return ResolveMappedGameStateFields(self, scanner, addresses)
+        && ResolveMappedSavedFacilityFields(self, scanner, addresses)
+        && ResolveMappedTimelineFields(self, scanner, addresses)
+        && ResolveMappedPublicFlowFields(self, scanner, addresses)
+        && ResolveMappedSpawnerAndInfectionFields(self, scanner, addresses)
+        && ResolveMappedMassActorFragment(self, scanner, addresses)
+        && ResolveFlowFields(self, scanner, addresses);
+}
+
+bool Fingerprints::ResolveMappedSpawnerAndInfectionFields(IPluginSelf* self,
+    IPluginHookScanner* scanner, ResolvedAddresses& addresses)
+{
+    auto timer = SR_FIELD(decltype(SDK::AAbstractMassEnemySpawner::CreateMassEntityTimer),
+        AAbstractMassEnemySpawner, CreateMassEntityTimer, 0);
+    auto simpleSpawnerGuid = SR_FIELD(decltype(SDK::AAuAPSimpleMassSpawner::Guid),
+        AAuAPSimpleMassSpawner, Guid, 0);
+    auto aiSpawnerGuid = SR_FIELD(decltype(SDK::ACrAISpawner::SpawnerGuid),
+        ACrAISpawner, SpawnerGuid, 0);
+    auto infectionActors = SR_FIELD(decltype(SDK::ACrGameStateBase::InfectionActors),
+        ACrGameStateBase, InfectionActors, 0);
+    auto infectionDestroyed = SR_FIELD(decltype(SDK::FInfectionActorSaveData::bWasDestroyed),
+        FInfectionActorSaveData, bWasDestroyed, PLUGIN_FIELD_NATIVE);
+    auto spawnRequestGuid = SR_FIELD(decltype(SDK::FCrAISpawnRequestData::SpawnerGuid),
+        FCrAISpawnRequestData, SpawnerGuid, PLUGIN_FIELD_NATIVE);
+    auto entityConfigPath = SR_FIELD(decltype(SDK::FCrEntitySpawnData::EntityConfigDataPath),
+        FCrEntitySpawnData, EntityConfigDataPath, PLUGIN_FIELD_NATIVE);
+    auto foundableSpawnerGuid = SR_FIELD(decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid),
+        FCrMassFoundableFragment, OwningSpawnerGuid, PLUGIN_FIELD_NATIVE);
+    auto persistentEntityId = SR_FIELD(decltype(SDK::FCrMassPersistentEntityID::ID),
+        FCrMassPersistentEntityID, ID, PLUGIN_FIELD_NATIVE);
+    if (!PluginMap::ResolveFields(scanner, self, timer, simpleSpawnerGuid, aiSpawnerGuid,
+        infectionActors, infectionDestroyed, spawnRequestGuid, entityConfigPath,
+        foundableSpawnerGuid, persistentEntityId))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.SpawnerTimer) = timer;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.SimpleSpawnerGuid) = simpleSpawnerGuid;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.AiSpawnerGuid) = aiSpawnerGuid;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.InfectionActors) = infectionActors;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.InfectionDestroyed) = infectionDestroyed;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.SpawnRequestGuid) = spawnRequestGuid;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.EntityConfigDataPath) = entityConfigPath;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.FoundableSpawnerGuid) = foundableSpawnerGuid;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PersistentEntityId) = persistentEntityId;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedMassActorFragment(IPluginSelf* self,
+    IPluginHookScanner* scanner, ResolvedAddresses& addresses)
+{
+    auto actor = SR_FIELD(decltype(SDK::FMassActorFragment::Actor),
+        FMassActorFragment, Actor, PLUGIN_FIELD_NATIVE);
+    std::int32_t sizeOffset = -1;
+    std::uint32_t fragmentSize = 0;
+    const bool actorSizeResolved = ResolveNativeField(scanner, self,
+        "FMassActorFragment", "FMassActorFragment", nullptr, PLUGIN_FIELD_FLAG_NONE,
+        sizeof(SDK::FMassActorFragment), -1, nullptr, 0, &sizeOffset, &fragmentSize);
+    if (!PluginMap::ResolveFields(scanner, self, actor) || !actorSizeResolved || sizeOffset != -1
+        || fragmentSize == 0 || actor.offset < 0 || actor.resolvedSize != sizeof(SDK::FMassActorFragment::Actor)
+        || static_cast<std::uint32_t>(actor.offset) > fragmentSize
+        || actor.resolvedSize > fragmentSize - static_cast<std::uint32_t>(actor.offset))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MassActorFragmentActor) = actor;
+    addresses.MassActorFragmentSize = fragmentSize;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto forgottenHelper = SR_FIELD(decltype(SDK::ACrGameStateBase::ForgottenEngineReplicationHelper),
+        ACrGameStateBase, ForgottenEngineReplicationHelper, 0);
+    auto mapMenuHelper = SR_FIELD(decltype(SDK::ACrGameStateBase::MapMenuDataReplicationHelper),
+        ACrGameStateBase, MapMenuDataReplicationHelper, 0);
+    auto doors = SR_FIELD(decltype(SDK::ACrGameStateBase::MegamachineDoors), ACrGameStateBase,
+        MegamachineDoors, 0);
+    auto customData = SR_FIELD(decltype(SDK::ACrGameStateBase::MegamachineDevicesCustomData),
+        ACrGameStateBase, MegamachineDevicesCustomData, 0);
+    auto timelineDevices = SR_FIELD(decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices),
+        ACrGameStateBase, MegamachineTimelineDevices, 0);
+    auto forgottenState = SR_FIELD(
+        decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState),
+        ACrForgottenEngineReplicationHelper, ForgottenEngineState, 0);
+    auto radiation = SR_FIELD(
+        decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated),
+        ACrMapMenuDataReplicationHelper, CurrentRadiationLevelReplicated, 0);
+    auto requiredCard = SR_FIELD(decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock),
+        ACrMegamachineMainEngine, ItemNeededToUnlock, 0);
+    if (!PluginMap::ResolveFields(scanner, self, forgottenHelper, mapMenuHelper, doors,
+        customData, timelineDevices, forgottenState, radiation, requiredCard))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.GameStateForgottenEngineHelper) = forgottenHelper;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MapMenuDataReplicationHelper) = mapMenuHelper;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineDoors) = doors;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineDevicesCustomData) = customData;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineTimelineDevices) = timelineDevices;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ForgottenEngineState) = forgottenState;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.RadiationLevel) = radiation;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ItemNeededToUnlock) = requiredCard;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedSavedFacilityFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto inside = SR_FIELD(decltype(SDK::FMegamachineDoorSaveData::State_Inside),
+        FMegamachineDoorSaveData, State_Inside, 0);
+    auto outside = SR_FIELD(decltype(SDK::FMegamachineDoorSaveData::State_Outside),
+        FMegamachineDoorSaveData, State_Outside, 0);
+    auto opened = SR_FIELD(decltype(SDK::FMegamachineDoorSaveData::bWasOpened),
+        FMegamachineDoorSaveData, bWasOpened, 0);
+    auto externalLock = SR_FIELD(decltype(SDK::FMegamachineDoorSaveData::bExternalLock),
+        FMegamachineDoorSaveData, bExternalLock, 0);
+    auto unlocked = SR_FIELD(decltype(SDK::FMegamachineDoorSaveData::bWasUnlocked),
+        FMegamachineDoorSaveData, bWasUnlocked, 0);
+    auto activated = SR_FIELD(decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated),
+        FMegamachineTimelineDeviceSaveData, bWasActivated, 0);
+    auto state = SR_FIELD(decltype(SDK::FMegamachineTimelineDeviceSaveData::State),
+        FMegamachineTimelineDeviceSaveData, State, 0);
+    auto time = SR_FIELD(decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime),
+        FMegamachineTimelineDeviceSaveData, CurrentTime, 0);
+    if (!PluginMap::ResolveFields(scanner, self, inside, outside, opened, externalLock,
+        unlocked, activated, state, time))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.DoorInsideState) = inside;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.DoorOutsideState) = outside;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.DoorSaveWasOpened) = opened;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.DoorExternalLock) = externalLock;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.DoorUnlocked) = unlocked;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.TimelineDeviceActivated) = activated;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.TimelineDeviceState) = state;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.TimelineDeviceTime) = time;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedTimelineFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto registered = SR_FIELD(decltype(SDK::ACrTimelineEvent::RegisteredSpawners),
+        ACrTimelineEvent, RegisteredSpawners, 0);
+    auto active = SR_FIELD(decltype(SDK::ACrTimelineEvent::ActiveSpawners),
+        ACrTimelineEvent, ActiveSpawners, 0);
+    auto state = SR_FIELD(decltype(SDK::ACrTimelineEvent::CurrentState),
+        ACrTimelineEvent, CurrentState, 0);
+    if (!PluginMap::ResolveFields(scanner, self, registered, active, state))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.RegisteredSpawners) = registered;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ActiveSpawners) = active;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.TimelineCurrentState) = state;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedPublicFlowFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto current = SR_FIELD(decltype(SDK::UCrFlowSubsystem::CurrentFlow), UCrFlowSubsystem,
+        CurrentFlow, 0);
+    auto currentEvent = SR_FIELD(decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent),
+        UCrFlowSubsystem, CurrentFlowEvent, 0);
+    auto events = SR_FIELD(decltype(SDK::FCrFlowEventCombinedData::FlowEvents),
+        FCrFlowEventCombinedData, FlowEvents, 0);
+    auto image = SR_FIELD(decltype(SDK::UCrPopupWindowFlowEvent::Image),
+        UCrPopupWindowFlowEvent, Image, 0);
+    auto context = SR_FIELD(decltype(SDK::UCrPopupWindowFlowEvent::Context),
+        UCrPopupWindowFlowEvent, Context, 0);
+    auto contextValue = SR_FIELD(decltype(SDK::UCrPopupWindowFlowEvent::ContextValue),
+        UCrPopupWindowFlowEvent, ContextValue, 0);
+    auto waitTime = SR_FIELD(decltype(SDK::UCrWaitFlowEvent::Time), UCrWaitFlowEvent, Time, 0);
+    auto waitWorld = SR_FIELD(decltype(SDK::UCrWaitFlowEvent::World), UCrWaitFlowEvent, World, 0);
+    if (!PluginMap::ResolveFields(scanner, self, current, currentEvent, events, image,
+        context, contextValue, waitTime, waitWorld))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.FlowCurrent) = current;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.FlowCurrentEvent) = currentEvent;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.FlowEvents) = events;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PopupImage) = image;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PopupContext) = context;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PopupContextValue) = contextValue;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.WaitTime) = waitTime;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.WaitWorld) = waitWorld;
+    return true;
+}
+bool Fingerprints::ResolveFlowFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    const PluginFieldCandidate currentEventIndexRows[]{
+        { 131596, 0xA8, sizeof(std::int32_t), 0, nullptr }
     };
-    return VerifyCompiledFields(self, scanner, contracts, std::size(contracts));
+    const PluginFieldCandidate flowActiveRows[]{
+        { 131596, 0xAC, sizeof(bool), 0, nullptr }
+    };
+    PluginField<void> currentEventIndex{{
+        "UCrFlowSubsystem::CurrentEventIndex", "UCrFlowSubsystem", "CurrentEventIndex",
+        PLUGIN_FIELD_NATIVE, sizeof(std::int32_t), -1
+    }};
+    PluginField<void> flowActive{{
+        "UCrFlowSubsystem::bFlowActive", "UCrFlowSubsystem", "bFlowActive",
+        PLUGIN_FIELD_NATIVE, sizeof(bool), -1
+    }};
+    std::int32_t flowSizeOffset = -1;
+    std::uint32_t flowClassSize = 0;
+    const bool flowSizeResolved = ResolveNativeField(scanner, self,
+        "UCrFlowSubsystem", "UCrFlowSubsystem", nullptr, PLUGIN_FIELD_FLAG_NONE,
+        sizeof(SDK::UCrFlowSubsystem), -1, nullptr, 0, &flowSizeOffset, &flowClassSize);
+    const bool currentEventIndexResolved = ResolveNativeField(scanner, self,
+        currentEventIndex.key, currentEventIndex.className, currentEventIndex.member,
+        currentEventIndex.flags, currentEventIndex.size, currentEventIndex.builtOffset,
+        currentEventIndexRows, static_cast<std::uint32_t>(std::size(currentEventIndexRows)),
+        &currentEventIndex.offset, &currentEventIndex.resolvedSize);
+    const bool flowActiveResolved = ResolveNativeField(scanner, self,
+        flowActive.key, flowActive.className, flowActive.member, flowActive.flags,
+        flowActive.size, flowActive.builtOffset, flowActiveRows,
+        static_cast<std::uint32_t>(std::size(flowActiveRows)), &flowActive.offset,
+        &flowActive.resolvedSize);
+    const auto currentEventIndexOffset = static_cast<std::uint32_t>(currentEventIndex.offset);
+    const auto flowActiveOffset = static_cast<std::uint32_t>(flowActive.offset);
+    const bool fieldsInBounds = flowSizeResolved && flowSizeOffset == -1 && flowClassSize != 0
+        && currentEventIndexResolved && currentEventIndex.offset >= 0
+        && currentEventIndex.resolvedSize == sizeof(std::int32_t)
+        && currentEventIndexOffset <= flowClassSize
+        && currentEventIndex.resolvedSize <= flowClassSize - currentEventIndexOffset
+        && flowActiveResolved && flowActive.offset >= 0
+        && flowActive.resolvedSize == sizeof(bool) && flowActiveOffset <= flowClassSize
+        && flowActive.resolvedSize <= flowClassSize - flowActiveOffset;
+    if (!fieldsInBounds)
+    {
+        return false;
+    }
+    addresses.Mapped.FlowCurrentEventIndex = currentEventIndex;
+    addresses.Mapped.FlowActive = flowActive;
+    return true;
 }
 
 bool Fingerprints::VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    const CompiledFieldContract contracts[]{
-        REPLAY_REFLECTED_FIELD(Chimera, FCrInventoryFragment, InputInventoryContainer),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrInventoryFragment, MainInventoryContainer),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrMassFoundableFragment, OwningSpawnerGuid),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrItemsStorageContainer, Items),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, SlotID),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, Item),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, Column),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, Row),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, OwnerSlot),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, ItemTypeFilter),
-        REPLAY_REFLECTED_FIELD(Chimera, FCrStorageItem, bIsDisabled),
+    const CompiledFieldContract nativeByValueFields[]{
+        REPLAY_REFLECTED_FIELD(Chimera, FInfectionActorSaveData, bWasDestroyed),
         REPLAY_REFLECTED_FIELD(AuItems, FAuSimpleItem, ItemId),
         REPLAY_REFLECTED_FIELD(AuItems, FAuSimpleItem, ItemDataBase),
         REPLAY_REFLECTED_FIELD(AuItems, FAuSimpleItem, Count),
-        REPLAY_REFLECTED_FIELD(AuItems, UAuItemDataBase, StackingType),
-        REPLAY_REFLECTED_FIELD(AuItems, UAuItemDataBase, MaxStack),
-        REPLAY_REFLECTED_FIELD(AuItems, UAuItemDataBase, UIItemType),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrBuildingItemStorageComponent, InventoryType),
-        REPLAY_REFLECTED_FIELD(Chimera, UCrBuildingItemStorageComponent, MassActorComponent),
-        REPLAY_REFLECTED_FIELD(ChimeraMassCommon, UCrMassActorComponent, EntityHandle),
-        REPLAY_REFLECTED_FIELD(ChimeraMassCommon, UCrMassPersistentIDSubsystem, IDHandleMap),
-        REPLAY_REFLECTED_FIELD(ChimeraMassCommon, UCrMassPersistentIDSubsystem, HandleIDMap)
+        REPLAY_REFLECTED_FIELD(Chimera, FCrFoundableEntitySpawnData, OwningSpawnerGuid)
     };
-    return VerifyCompiledFields(self, scanner, contracts, std::size(contracts));
+    return VerifyCompiledFields(self, scanner, nativeByValueFields, std::size(nativeByValueFields))
+        && ResolveMappedInventoryFields(self, scanner, addresses)
+        && ResolveMappedStorageItemFields(self, scanner, addresses)
+        && ResolveMappedItemDataFields(self, scanner, addresses)
+        && ResolveMappedPersistentIdFields(self, scanner, addresses);
+}
+
+bool Fingerprints::ResolveMappedInventoryFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto input = SR_FIELD(decltype(SDK::FCrInventoryFragment::InputInventoryContainer),
+        FCrInventoryFragment, InputInventoryContainer, PLUGIN_FIELD_NATIVE);
+    auto main = SR_FIELD(decltype(SDK::FCrInventoryFragment::MainInventoryContainer),
+        FCrInventoryFragment, MainInventoryContainer, PLUGIN_FIELD_NATIVE);
+    auto items = SR_FIELD(decltype(SDK::FCrItemsStorageContainer::Items),
+        FCrItemsStorageContainer, Items, PLUGIN_FIELD_NATIVE);
+    auto inventoryType = SR_FIELD(decltype(SDK::UCrBuildingItemStorageComponent::InventoryType),
+        UCrBuildingItemStorageComponent, InventoryType, 0);
+    auto massActorComponent = SR_FIELD(decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent),
+        UCrBuildingItemStorageComponent, MassActorComponent, 0);
+    auto entityHandle = SR_FIELD(decltype(SDK::UCrMassActorComponent::EntityHandle),
+        UCrMassActorComponent, EntityHandle, 0);
+    if (!PluginMap::ResolveFields(scanner, self, input, main, items, inventoryType,
+        massActorComponent, entityHandle))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.InventoryInput) = input;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.InventoryMain) = main;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageItems) = items;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.InventoryType) = inventoryType;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.BuildingMassActorComponent) = massActorComponent;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MassEntityHandle) = entityHandle;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedStorageItemFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto slotId = SR_FIELD(decltype(SDK::FCrStorageItem::SlotID), FCrStorageItem,
+        SlotID, PLUGIN_FIELD_NATIVE);
+    auto item = SR_FIELD(decltype(SDK::FCrStorageItem::Item), FCrStorageItem,
+        Item, PLUGIN_FIELD_NATIVE);
+    auto column = SR_FIELD(decltype(SDK::FCrStorageItem::Column), FCrStorageItem,
+        Column, PLUGIN_FIELD_NATIVE);
+    auto row = SR_FIELD(decltype(SDK::FCrStorageItem::Row), FCrStorageItem,
+        Row, PLUGIN_FIELD_NATIVE);
+    auto ownerSlot = SR_FIELD(decltype(SDK::FCrStorageItem::OwnerSlot), FCrStorageItem,
+        OwnerSlot, PLUGIN_FIELD_NATIVE);
+    auto itemTypeFilter = SR_FIELD(decltype(SDK::FCrStorageItem::ItemTypeFilter),
+        FCrStorageItem, ItemTypeFilter, PLUGIN_FIELD_NATIVE);
+    auto disabled = SR_FIELD(decltype(SDK::FCrStorageItem::bIsDisabled), FCrStorageItem,
+        bIsDisabled, PLUGIN_FIELD_NATIVE);
+    if (!PluginMap::ResolveFields(scanner, self, slotId, item, column, row,
+        ownerSlot, itemTypeFilter, disabled))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageSlotId) = slotId;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageItem) = item;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageColumn) = column;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageRow) = row;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageOwnerSlot) = ownerSlot;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageItemTypeFilter) = itemTypeFilter;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.StorageDisabled) = disabled;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedItemDataFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto itemId = SR_FIELD(decltype(SDK::FAuSimpleItem::ItemId), FAuSimpleItem,
+        ItemId, PLUGIN_FIELD_NATIVE);
+    auto itemDataBase = SR_FIELD(decltype(SDK::FAuSimpleItem::ItemDataBase),
+        FAuSimpleItem, ItemDataBase, PLUGIN_FIELD_NATIVE);
+    auto count = SR_FIELD(decltype(SDK::FAuSimpleItem::Count), FAuSimpleItem,
+        Count, PLUGIN_FIELD_NATIVE);
+    auto itemIdHandle = SR_FIELD(decltype(SDK::FAuItemId::Handle), FAuItemId,
+        Handle, PLUGIN_FIELD_NATIVE);
+    auto stackingType = SR_FIELD(decltype(SDK::UAuItemDataBase::StackingType),
+        UAuItemDataBase, StackingType, 0);
+    auto maxStack = SR_FIELD(decltype(SDK::UAuItemDataBase::MaxStack), UAuItemDataBase, MaxStack, 0);
+    auto uiItemType = SR_FIELD(decltype(SDK::UAuItemDataBase::UIItemType), UAuItemDataBase, UIItemType, 0);
+    if (!PluginMap::ResolveFields(scanner, self, itemId, itemDataBase, count, itemIdHandle,
+        stackingType, maxStack, uiItemType))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.SimpleItemId) = itemId;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ItemIdHandle) = itemIdHandle;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.SimpleItemDataBase) = itemDataBase;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.SimpleItemCount) = count;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ItemStackingType) = stackingType;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ItemMaxStack) = maxStack;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.ItemUiType) = uiItemType;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedPersistentIdFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    auto idHandleMap = SR_FIELD(decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap),
+        UCrMassPersistentIDSubsystem, IDHandleMap, 0);
+    auto handleIdMap = SR_FIELD(decltype(SDK::UCrMassPersistentIDSubsystem::HandleIDMap),
+        UCrMassPersistentIDSubsystem, HandleIDMap, 0);
+    if (!PluginMap::ResolveFields(scanner, self, idHandleMap, handleIdMap))
+    {
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PersistentIdMap) = idHandleMap;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PersistentHandleMap) = handleIdMap;
+    return true;
 }
 
 #undef REPLAY_REFLECTED_FIELD
@@ -912,40 +1240,7 @@ bool Fingerprints::ResolveMassSpawner(IPluginSelf* self, IPluginHookScanner* sca
 bool Fingerprints::ResolvePresentation(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    const PluginFieldCandidate currentEventIndexRows[]{
-        { 131596, 0xA8, sizeof(std::int32_t), 0, nullptr }
-    };
-    const PluginFieldCandidate flowActiveRows[]{
-        { 131596, 0xAC, sizeof(bool), 0, nullptr }
-    };
-    std::int32_t flowSizeOffset = -1;
-    const bool flowSizeResolved = ResolveNativeField(scanner, self,
-        "UCrFlowSubsystem", "UCrFlowSubsystem", nullptr, PLUGIN_FIELD_FLAG_NONE,
-        sizeof(SDK::UCrFlowSubsystem), -1, nullptr, 0, &flowSizeOffset,
-        &addresses.FlowSubsystemSize);
-    const bool currentEventIndexResolved = ResolveNativeField(scanner, self,
-        "UCrFlowSubsystem::CurrentEventIndex", "UCrFlowSubsystem", "CurrentEventIndex",
-        PLUGIN_FIELD_NATIVE, sizeof(std::int32_t), -1, currentEventIndexRows,
-        static_cast<std::uint32_t>(std::size(currentEventIndexRows)),
-        &addresses.FlowCurrentEventIndex.Offset, &addresses.FlowCurrentEventIndex.Size);
-    const bool flowActiveResolved = ResolveNativeField(scanner, self,
-        "UCrFlowSubsystem::bFlowActive", "UCrFlowSubsystem", "bFlowActive",
-        PLUGIN_FIELD_NATIVE, sizeof(bool), -1, flowActiveRows,
-        static_cast<std::uint32_t>(std::size(flowActiveRows)),
-        &addresses.FlowActive.Offset, &addresses.FlowActive.Size);
-    const bool flowFieldsInBounds = flowSizeResolved && flowSizeOffset == -1
-        && addresses.FlowSubsystemSize != 0 && currentEventIndexResolved && flowActiveResolved
-        && addresses.FlowCurrentEventIndex.Offset >= 0
-        && addresses.FlowCurrentEventIndex.Size == sizeof(std::int32_t)
-        && static_cast<std::uint32_t>(addresses.FlowCurrentEventIndex.Offset)
-            <= addresses.FlowSubsystemSize
-        && addresses.FlowCurrentEventIndex.Size <= addresses.FlowSubsystemSize
-            - static_cast<std::uint32_t>(addresses.FlowCurrentEventIndex.Offset)
-        && addresses.FlowActive.Offset >= 0 && addresses.FlowActive.Size == sizeof(bool)
-        && static_cast<std::uint32_t>(addresses.FlowActive.Offset) <= addresses.FlowSubsystemSize
-        && addresses.FlowActive.Size <= addresses.FlowSubsystemSize
-            - static_cast<std::uint32_t>(addresses.FlowActive.Offset);
-    return flowFieldsInBounds && BindAddress(scanner, self, addresses.FlowExecute,
+    return BindAddress(scanner, self, addresses.FlowExecute,
             "UCrFlowSubsystem::ExecuteFlow", FlowExecutePattern)
         && BindAddress(scanner, self, addresses.FlowDeactivate,
             "UCrFlowSubsystem::Deactivate", FlowDeactivatePattern)

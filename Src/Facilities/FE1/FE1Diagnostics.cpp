@@ -5,6 +5,8 @@
  * The implementation never searches or iterates the global UObject array.
  */
 #include "FE1Diagnostics.h"
+
+#include "Native/NativeApi.h"
 #include "Services/Facility/FacilityInspection.h"
 
 #pragma push_macro("min")
@@ -170,7 +172,7 @@ void FE1Diagnostics::ObserveSpawnerArray(SDK::AActor* timeline, const char* prop
     }
 }
 
-/** Resolves an actor's world using its native level relationship and a direct reflected property. */
+/** Resolves an actor's world through the mapped native level relationship. */
 SDK::UWorld* FE1Diagnostics::ResolveActorWorld(SDK::AActor* actor) const
 {
     if (actor == nullptr)
@@ -179,13 +181,12 @@ SDK::UWorld* FE1Diagnostics::ResolveActorWorld(SDK::AActor* actor) const
     }
 
     SDK::ULevel* level = actor->GetLevel();
-    void* world = nullptr;
-    if (level == nullptr || !ReadObject(level, "OwningWorld", &world))
+    if (level == nullptr)
     {
         return nullptr;
     }
 
-    return static_cast<SDK::UWorld*>(world);
+    return *NativeApi::Functions().Mapped.LevelOwningWorld.In(level);
 }
 
 /** Compares the supplied actor's world with GWorld without invoking net-mode discovery. */

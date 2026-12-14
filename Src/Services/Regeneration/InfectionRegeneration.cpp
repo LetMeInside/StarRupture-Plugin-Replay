@@ -8,6 +8,7 @@
 #include "plugin_helpers.h"
 
 #include <algorithm>
+#include <type_traits>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -22,6 +23,9 @@
 #include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -75,13 +79,13 @@ InfectionRegeneration::~InfectionRegeneration()
 bool InfectionRegeneration::Prepare(SDK::UWorld* world,
     bool includeDoorProgressionVolumes)
 {
-    if (world == nullptr || world->GameState == nullptr)
+    if (world == nullptr || (*NativeApi::Functions().Mapped.WorldGameState.In(world)) == nullptr)
     {
         return Fail("world or GameState is unavailable");
     }
 
     _world = world;
-    _gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    _gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     _includeDoorProgressionVolumes = includeDoorProgressionVolumes;
     std::size_t residentTargets = 0;
     if (!ConfirmNoResidentTargets(world, &residentTargets))
@@ -103,7 +107,7 @@ bool InfectionRegeneration::Prepare(SDK::UWorld* world,
 bool InfectionRegeneration::ValidatePreparedState() const
 {
     std::size_t residentTargets = 0;
-    return _prepared && _world != nullptr && _world->GameState == _gameState
+    return _prepared && _world != nullptr && (*NativeApi::Functions().Mapped.WorldGameState.In(_world)) == _gameState
         && ConfirmNoResidentTargets(_world, &residentTargets)
         && MatchesPreparedRecords(_gameState, false);
 }
@@ -113,7 +117,7 @@ InfectionRegeneration::CommitResult InfectionRegeneration::Commit()
 {
     CommitResult result{};
     if (!_prepared || _world == nullptr || _gameState == nullptr
-        || _world->GameState != _gameState)
+        || (*NativeApi::Functions().Mapped.WorldGameState.In(_world)) != _gameState)
     {
         ++_failures;
         LOG_ERROR("Replay: infection commit skipped because its prepared world or save map changed");
@@ -148,7 +152,8 @@ InfectionRegeneration::CommitResult InfectionRegeneration::Commit()
 /** Copies native records and associates each known GUID without changing the map. */
 bool InfectionRegeneration::CaptureRecords(SDK::ACrGameStateBase* gameState)
 {
-    auto& infectionRecords = gameState->InfectionActors;
+    auto& infectionRecords = REPLAY_MAPPED_VALUE(InfectionActors, gameState,
+        decltype(SDK::ACrGameStateBase::InfectionActors));
     if (!infectionRecords.IsValid())
     {
         return false;
@@ -199,7 +204,8 @@ bool InfectionRegeneration::AssociateRecord(const SDK::FGuid& nativeGuid,
     const SDK::FInfectionActorSaveData& saveData)
 {
     const auto guid = CopyGuid(nativeGuid);
-    const bool wasDestroyed = saveData.bWasDestroyed;
+    const bool wasDestroyed = REPLAY_MAPPED_VALUE(InfectionDestroyed, &saveData,
+        decltype(SDK::FInfectionActorSaveData::bWasDestroyed));
     _records.push_back({guid, wasDestroyed});
     bool isAreaVolume = false;
     const std::size_t targetIndex = FindTargetIndex(guid, &isAreaVolume);
@@ -275,15 +281,15 @@ void InfectionRegeneration::CountCapturedTargets()
 bool InfectionRegeneration::ConfirmNoResidentTargets(SDK::UWorld* world,
     std::size_t* residentTargets) const
 {
-    if (world == nullptr || residentTargets == nullptr || world->Levels.Num() == 0)
+    if (world == nullptr || residentTargets == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(world)).Num() == 0)
     {
         return false;
     }
 
     *residentTargets = 0;
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
-        if (level == nullptr || level->OwningWorld != world)
+        if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world)
         {
             return false;
         }
@@ -330,7 +336,8 @@ bool InfectionRegeneration::ConfirmNoResidentTargets(SDK::UWorld* world,
 bool InfectionRegeneration::MatchesPreparedRecords(
     SDK::ACrGameStateBase* gameState, bool afterCommit) const
 {
-    const auto& infectionRecords = gameState->InfectionActors;
+    const auto& infectionRecords = REPLAY_MAPPED_VALUE(InfectionActors, gameState,
+        decltype(SDK::ACrGameStateBase::InfectionActors));
     if (!infectionRecords.IsValid()
         || static_cast<std::size_t>(infectionRecords.Num()) != _recordsBefore)
     {
@@ -340,7 +347,8 @@ bool InfectionRegeneration::MatchesPreparedRecords(
     for (const auto& entry : infectionRecords)
     {
         const auto guid = CopyGuid(entry.Key());
-        const bool wasDestroyed = entry.Value().bWasDestroyed;
+        const bool wasDestroyed = REPLAY_MAPPED_VALUE(InfectionDestroyed, &entry.Value(),
+            decltype(SDK::FInfectionActorSaveData::bWasDestroyed));
         bool expectedWasDestroyed = false;
         if (!FindExpectedRecord(guid, afterCommit, &expectedWasDestroyed)
             || wasDestroyed != expectedWasDestroyed)
@@ -355,18 +363,21 @@ bool InfectionRegeneration::MatchesPreparedRecords(
 /** Counts restored cyst records whose true destruction bit was cleared during commit. */
 std::size_t InfectionRegeneration::CountRestoredRecords() const
 {
-    if (_gameState == nullptr || !_gameState->InfectionActors.IsValid())
+    if (_gameState == nullptr || !REPLAY_MAPPED_VALUE(InfectionActors, _gameState,
+        decltype(SDK::ACrGameStateBase::InfectionActors)).IsValid())
     {
         return 0;
     }
 
     std::size_t restoredRecords = 0;
-    for (const auto& entry : _gameState->InfectionActors)
+    for (const auto& entry : REPLAY_MAPPED_VALUE(InfectionActors, _gameState,
+        decltype(SDK::ACrGameStateBase::InfectionActors)))
     {
         const auto guid = CopyGuid(entry.Key());
         const std::size_t targetIndex = FindIndex(_targets, guid);
         if (targetIndex != _targets.size() && _targets[targetIndex].WasDestroyed
-            && !entry.Value().bWasDestroyed)
+            && !REPLAY_MAPPED_VALUE(InfectionDestroyed, &entry.Value(),
+                decltype(SDK::FInfectionActorSaveData::bWasDestroyed)))
         {
             ++restoredRecords;
         }
@@ -379,19 +390,22 @@ std::size_t InfectionRegeneration::CountRestoredRecords() const
 std::size_t InfectionRegeneration::CountRestoredAreaVolumeRecords() const
 {
     if (!_includeDoorProgressionVolumes || _gameState == nullptr
-        || !_gameState->InfectionActors.IsValid())
+        || !REPLAY_MAPPED_VALUE(InfectionActors, _gameState,
+            decltype(SDK::ACrGameStateBase::InfectionActors)).IsValid())
     {
         return 0;
     }
 
     std::size_t restoredRecords = 0;
-    for (const auto& entry : _gameState->InfectionActors)
+    for (const auto& entry : REPLAY_MAPPED_VALUE(InfectionActors, _gameState,
+        decltype(SDK::ACrGameStateBase::InfectionActors)))
     {
         const auto guid = CopyGuid(entry.Key());
         const std::size_t targetIndex = FindIndex(_areaVolumeTargets, guid);
         if (targetIndex != _areaVolumeTargets.size()
             && _areaVolumeTargets[targetIndex].WasDestroyed
-            && !entry.Value().bWasDestroyed)
+            && !REPLAY_MAPPED_VALUE(InfectionDestroyed, &entry.Value(),
+                decltype(SDK::FInfectionActorSaveData::bWasDestroyed)))
         {
             ++restoredRecords;
         }

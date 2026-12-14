@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <new>
 #include <string>
+#include <type_traits>
 
 #include "plugin_interface.h"
 
@@ -27,6 +28,9 @@
 #include "BP_Foundable_Base_parameters.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -55,13 +59,17 @@ struct FoundableRegeneration::Native
     static bool SamePersistentId(const SDK::FCrMassPersistentEntityID& first,
         const SDK::FCrMassPersistentEntityID& second)
     {
-        return first.ID == second.ID;
+        return REPLAY_MAPPED_VALUE(PersistentEntityId, &first,
+            decltype(SDK::FCrMassPersistentEntityID::ID))
+            == REPLAY_MAPPED_VALUE(PersistentEntityId, &second,
+                decltype(SDK::FCrMassPersistentEntityID::ID));
     }
 
     /** Tests whether a native item ID contains a generated identity. */
     static bool HasItemId(const SDK::FAuItemId& itemId)
     {
-        const auto& guid = itemId.Handle;
+        const auto& guid = REPLAY_MAPPED_VALUE(ItemIdHandle, &itemId,
+            decltype(SDK::FAuItemId::Handle));
         return guid.A != 0 || guid.B != 0 || guid.C != 0 || guid.D != 0;
     }
 
@@ -104,7 +112,8 @@ struct FoundableRegeneration::Native
         const auto* actor = static_cast<const SDK::FMassActorFragment*>(NativeApi::Functions().FoundableFragment(manager, entity, actorType));
         const bool ownerValid = NativeApi::Functions().FoundableWeakValid(&storage.Owner);
         const bool actorValid = actor != nullptr
-            && NativeApi::Functions().FoundableWeakValid(&actor->Actor);
+            && NativeApi::Functions().FoundableWeakValid(&REPLAY_MAPPED_VALUE(
+                MassActorFragmentActor, actor, decltype(SDK::FMassActorFragment::Actor)));
         if (storageOwnerValid != nullptr)
         {
             *storageOwnerValid = ownerValid;
@@ -166,9 +175,12 @@ struct FoundableRegeneration::Native
         }
 
         SDK::FCrMassPersistentEntityID persistentKey{};
-        persistentKey.ID = persistentId;
-        auto persistentEntry = ids->IDHandleMap.Find(persistentKey, SamePersistentId);
-        if (persistentEntry == end(ids->IDHandleMap))
+        REPLAY_MAPPED_VALUE(PersistentEntityId, &persistentKey,
+            decltype(SDK::FCrMassPersistentEntityID::ID)) = persistentId;
+        auto& idHandleMap = REPLAY_MAPPED_VALUE(PersistentIdMap, ids,
+            decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap));
+        auto persistentEntry = idHandleMap.Find(persistentKey, SamePersistentId);
+        if (persistentEntry == end(idHandleMap))
         {
             return false;
         }
@@ -184,14 +196,18 @@ struct FoundableRegeneration::Native
         auto* inventory = static_cast<SDK::FCrInventoryFragment*>(
             NativeApi::Functions().FoundableFragment(*entityManager, *targetEntity, inventoryType));
         if (foundable == nullptr || inventory == nullptr
-            || !Matches(foundable->OwningSpawnerGuid, spawnerGuid))
+            || !Matches(REPLAY_MAPPED_VALUE(FoundableSpawnerGuid, foundable,
+                decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)), spawnerGuid))
         {
             return false;
         }
 
         *actorType = resolvedActorType;
         *storage = usesInputContainer
-            ? &inventory->InputInventoryContainer : &inventory->MainInventoryContainer;
+            ? &REPLAY_MAPPED_VALUE(InventoryInput, inventory,
+                decltype(SDK::FCrInventoryFragment::InputInventoryContainer))
+            : &REPLAY_MAPPED_VALUE(InventoryMain, inventory,
+                decltype(SDK::FCrInventoryFragment::MainInventoryContainer));
         return true;
     }
 
@@ -222,7 +238,9 @@ struct FoundableRegeneration::Native
         const Storage* inputStorage = nullptr;
         const SDK::UScriptStruct* resolvedActorType = nullptr;
         if (ResolveResidentStorage(world, rewardGuid, *persistentId, true,
-            entityManager, &resolvedActorType, &inputStorage, entity) && inputStorage->Items.Num() > 0)
+            entityManager, &resolvedActorType, &inputStorage, entity)
+            && REPLAY_MAPPED_VALUE(StorageItems, inputStorage,
+                decltype(SDK::FCrItemsStorageContainer::Items)).Num() > 0)
         {
             *storage = const_cast<Storage*>(inputStorage);
             *actorType = resolvedActorType;
@@ -261,7 +279,8 @@ struct FoundableRegeneration::Native
             {
                 return false;
             }
-            *persistentId = entry.Key().ID;
+            *persistentId = REPLAY_MAPPED_VALUE(PersistentEntityId, &entry.Key(),
+                decltype(SDK::FCrMassPersistentEntityID::ID));
         }
 
         return *persistentId != 0;
@@ -279,15 +298,19 @@ struct FoundableRegeneration::Native
         }
 
         using StorageType = SDK::ECrBuildingItemStorageType;
-        const auto inventoryType = storageComponent->InventoryType;
+        const auto inventoryType = REPLAY_MAPPED_VALUE(InventoryType, storageComponent,
+            decltype(SDK::UCrBuildingItemStorageComponent::InventoryType));
         // The native inventory view maps Drone to Input and DroppedItems to Main.
         const bool matchesInventory = usesInputContainer
             ? inventoryType == StorageType::Input || inventoryType == StorageType::Drone
             : inventoryType == StorageType::Main || inventoryType == StorageType::DroppedItems;
-        const auto* massActorComponent = storageComponent->MassActorComponent;
+        const auto* massActorComponent = REPLAY_MAPPED_VALUE(BuildingMassActorComponent,
+            storageComponent, decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent));
         return matchesInventory
             && massActorComponent != nullptr
-            && SameHandle(massActorComponent->EntityHandle, entity);
+            && SameHandle(REPLAY_MAPPED_VALUE(MassEntityHandle,
+                massActorComponent,
+                decltype(SDK::UCrMassActorComponent::EntityHandle)), entity);
     }
 
     /** Confirms the reward Blueprint represents the selected native storage and Mass entity. */
@@ -302,10 +325,13 @@ struct FoundableRegeneration::Native
         }
 
         auto* storageActor = static_cast<SDK::ACrStorageAsBuilding*>(actor);
-        const auto* massActorComponent = storageActor->MassActorComponent;
+        const auto* massActorComponent = REPLAY_MAPPED_VALUE(BuildingMassActorComponent,
+            storageActor, decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent));
         return storageActor->Storage == storageComponent
             && massActorComponent != nullptr
-            && SameHandle(massActorComponent->EntityHandle, entity);
+            && SameHandle(REPLAY_MAPPED_VALUE(MassEntityHandle,
+                massActorComponent,
+                decltype(SDK::UCrMassActorComponent::EntityHandle)), entity);
     }
 
     /** Resolves a resident reward actor through the selected container's validated weak storage owner. */
@@ -370,7 +396,9 @@ struct FoundableRegeneration::Native
             }
             return nullptr;
         }
-        if (!NativeApi::Functions().FoundableWeakValid(&actorFragment->Actor))
+        auto& weakActor = REPLAY_MAPPED_VALUE(MassActorFragmentActor,
+            actorFragment, decltype(SDK::FMassActorFragment::Actor));
+        if (!NativeApi::Functions().FoundableWeakValid(&weakActor))
         {
             if (resolutionStatus != nullptr)
             {
@@ -379,7 +407,7 @@ struct FoundableRegeneration::Native
             return nullptr;
         }
 
-        auto* fragmentActor = actorFragment->Actor.Get();
+        auto* fragmentActor = weakActor.Get();
         if (fragmentActor != nullptr && fragmentActor->Class != nullptr
             && fragmentActor->Class->GetName() == "BP_Foundable_RewardLootbox_C")
         {
@@ -500,17 +528,23 @@ struct FoundableRegeneration::Native
         SDK::UCrBuildingItemStorageComponent* storageComponent = storageActor != nullptr
             ? storageActor->Storage : nullptr;
         SDK::UCrMassActorComponent* actorMassComponent = storageActor != nullptr
-            ? storageActor->MassActorComponent : nullptr;
+            ? REPLAY_MAPPED_VALUE(BuildingMassActorComponent, storageActor,
+                decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent)) : nullptr;
         SDK::UCrMassActorComponent* storageMassComponent = storageComponent != nullptr
-            ? storageComponent->MassActorComponent : nullptr;
+            ? REPLAY_MAPPED_VALUE(BuildingMassActorComponent, storageComponent,
+                decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent)) : nullptr;
         SDK::UFunction* occupancyFunction = storageActorCompatible
             ? actor->Class->GetFunction("CrStorageAsBuilding", "IsStorageEmpty") : nullptr;
         const bool actorMassEntityMatches = actorMassComponent != nullptr
-            && actorMassComponent->EntityHandle.Index == entity.Index
-            && actorMassComponent->EntityHandle.SerialNumber == entity.SerialNumber;
+            && REPLAY_MAPPED_VALUE(MassEntityHandle, actorMassComponent,
+                decltype(SDK::UCrMassActorComponent::EntityHandle)).Index == entity.Index
+            && REPLAY_MAPPED_VALUE(MassEntityHandle, actorMassComponent,
+                decltype(SDK::UCrMassActorComponent::EntityHandle)).SerialNumber == entity.SerialNumber;
         const bool storageMassEntityMatches = storageMassComponent != nullptr
-            && storageMassComponent->EntityHandle.Index == entity.Index
-            && storageMassComponent->EntityHandle.SerialNumber == entity.SerialNumber;
+            && REPLAY_MAPPED_VALUE(MassEntityHandle, storageMassComponent,
+                decltype(SDK::UCrMassActorComponent::EntityHandle)).Index == entity.Index
+            && REPLAY_MAPPED_VALUE(MassEntityHandle, storageMassComponent,
+                decltype(SDK::UCrMassActorComponent::EntityHandle)).SerialNumber == entity.SerialNumber;
         LogRewardVisualReceiverIdentity(self, actor, persistentId, entity,
             expectedRewardClass, storageActorCompatible, storageComponent,
             actorMassComponent, actorMassEntityMatches, storageMassComponent,
@@ -550,12 +584,18 @@ struct FoundableRegeneration::Native
             actorMassComponent != nullptr ? actorMassComponent->GetName().c_str() : "<null>",
             storageMassComponent,
             storageMassComponent != nullptr ? storageMassComponent->GetName().c_str() : "<null>",
-            storageComponent != nullptr ? static_cast<unsigned int>(storageComponent->InventoryType) : 0U,
-            actorMassComponent != nullptr ? actorMassComponent->EntityHandle.Index : -1,
-            actorMassComponent != nullptr ? actorMassComponent->EntityHandle.SerialNumber : -1,
+            storageComponent != nullptr ? static_cast<unsigned int>(REPLAY_MAPPED_VALUE(
+                InventoryType, storageComponent,
+                decltype(SDK::UCrBuildingItemStorageComponent::InventoryType))) : 0U,
+            actorMassComponent != nullptr ? REPLAY_MAPPED_VALUE(MassEntityHandle,
+                actorMassComponent, decltype(SDK::UCrMassActorComponent::EntityHandle)).Index : -1,
+            actorMassComponent != nullptr ? REPLAY_MAPPED_VALUE(MassEntityHandle,
+                actorMassComponent, decltype(SDK::UCrMassActorComponent::EntityHandle)).SerialNumber : -1,
             actorMassEntityMatches ? "yes" : "no",
-            storageMassComponent != nullptr ? storageMassComponent->EntityHandle.Index : -1,
-            storageMassComponent != nullptr ? storageMassComponent->EntityHandle.SerialNumber : -1,
+            storageMassComponent != nullptr ? REPLAY_MAPPED_VALUE(MassEntityHandle,
+                storageMassComponent, decltype(SDK::UCrMassActorComponent::EntityHandle)).Index : -1,
+            storageMassComponent != nullptr ? REPLAY_MAPPED_VALUE(MassEntityHandle,
+                storageMassComponent, decltype(SDK::UCrMassActorComponent::EntityHandle)).SerialNumber : -1,
             storageMassEntityMatches ? "yes" : "no");
         self->logger->Info(self,
             "Replay: reward crate refresh lookups visibility=%p/%s materials=%p/%s native-IsStorageEmpty=%p",
@@ -661,22 +701,31 @@ struct FoundableRegeneration::Native
             : -1;
         const std::int32_t minimumRewardSlots = warbondStackSlots >= 0
             ? static_cast<std::int32_t>(participantCount) + warbondStackSlots : -1;
-        for (std::int32_t index = 0; index < storage.Items.Num(); ++index)
+        const auto& items = REPLAY_MAPPED_VALUE(StorageItems, &storage,
+            decltype(SDK::FCrItemsStorageContainer::Items));
+        for (std::int32_t index = 0; index < items.Num(); ++index)
         {
-            const auto& item = storage.Items[index].Item;
-            if (item.ItemDataBase != nullptr && Native::HasItemId(item.ItemId))
+            const auto& slot = items[index];
+            const auto& item = REPLAY_MAPPED_VALUE(StorageItem, &slot,
+                decltype(SDK::FCrStorageItem::Item));
+            if (REPLAY_MAPPED_VALUE(SimpleItemDataBase, &item,
+                    decltype(SDK::FAuSimpleItem::ItemDataBase)) != nullptr
+                && Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId, &item,
+                    decltype(SDK::FAuSimpleItem::ItemId))))
             {
                 ++occupiedStacks;
-                if (item.Count > 0)
+                const auto count = REPLAY_MAPPED_VALUE(SimpleItemCount, &item,
+                    decltype(SDK::FAuSimpleItem::Count));
+                if (count > 0)
                 {
-                    itemUnits += static_cast<std::uint32_t>(item.Count);
+                    itemUnits += static_cast<std::uint32_t>(count);
                 }
             }
         }
 
         self->logger->Info(self,
             "Replay: reward crate diagnostic stage=%s persistent-id=%u inventory=%s array-rows=%d occupied-stacks=%u item-units=%llu intended-LEMs=%u actual-LEMs=%u intended-Warbonds=%u actual-Warbonds=%u effective-Warbond-CDO-MaxStack=%d Warbond-stack-slots-required=%d minimum-reward-slots-assuming-one-slot-per-LEM=%d",
-            stage, static_cast<unsigned int>(persistentId), inventoryName, storage.Items.Num(),
+            stage, static_cast<unsigned int>(persistentId), inventoryName, items.Num(),
             static_cast<unsigned int>(occupiedStacks),
             static_cast<unsigned long long>(itemUnits),
             static_cast<unsigned int>(participantCount), static_cast<unsigned int>(insertedLems),
@@ -773,13 +822,20 @@ struct FoundableRegeneration::Native
         const SDK::FCrMassPersistentEntityID& key,
         const SDK::FMassEntityHandle& mappedHandle, const void* manager, Entity& handle)
     {
-        if (key.ID == 0)
+        if (REPLAY_MAPPED_VALUE(PersistentEntityId, &key,
+            decltype(SDK::FCrMassPersistentEntityID::ID)) == 0)
         {
             return false;
         }
         handle = mappedHandle;
-        auto reverse = ids.HandleIDMap.Find(handle, SameHandle);
-        return reverse != end(ids.HandleIDMap) && (*reverse).Value().ID == key.ID
+        auto& handleIdMap = REPLAY_MAPPED_VALUE(PersistentHandleMap, &ids,
+            decltype(SDK::UCrMassPersistentIDSubsystem::HandleIDMap));
+        auto reverse = handleIdMap.Find(handle, SameHandle);
+        return reverse != end(handleIdMap)
+            && REPLAY_MAPPED_VALUE(PersistentEntityId, &(*reverse).Value(),
+                decltype(SDK::FCrMassPersistentEntityID::ID))
+                == REPLAY_MAPPED_VALUE(PersistentEntityId, &key,
+                    decltype(SDK::FCrMassPersistentEntityID::ID))
             && NativeApi::Functions().IsMassEntityValid(manager, handle)
             && NativeApi::Functions().FoundableBuilt(manager, handle);
     }
@@ -787,12 +843,19 @@ struct FoundableRegeneration::Native
     /** Retains the native replication identities and dirty keys of the copied slot elements. */
     static void CopySlotReplicationState(Storage& destination, const Storage& source)
     {
-        for (int32_t index = 0; index < source.Items.Num(); ++index)
+        const auto& sourceItems = REPLAY_MAPPED_VALUE(StorageItems, &source,
+            decltype(SDK::FCrItemsStorageContainer::Items));
+        auto& destinationItems = REPLAY_MAPPED_VALUE(StorageItems, &destination,
+            decltype(SDK::FCrItemsStorageContainer::Items));
+        for (int32_t index = 0; index < sourceItems.Num(); ++index)
         {
-            auto& destinationSlot = destination.Items[index];
-            const auto& sourceSlot = source.Items[index];
+            auto& destinationSlot = destinationItems[index];
+            const auto& sourceSlot = sourceItems[index];
             static_cast<SDK::FFastArraySerializerItem&>(destinationSlot) = sourceSlot;
-            static_cast<SDK::FFastArraySerializerItem&>(destinationSlot.Item) = sourceSlot.Item;
+            static_cast<SDK::FFastArraySerializerItem&>(REPLAY_MAPPED_VALUE(StorageItem,
+                &destinationSlot, decltype(SDK::FCrStorageItem::Item)))
+                = REPLAY_MAPPED_VALUE(StorageItem, &sourceSlot,
+                    decltype(SDK::FCrStorageItem::Item));
         }
     }
 
@@ -809,21 +872,34 @@ struct FoundableRegeneration::Native
     /** Validates the existing authored or previously expanded layout without changing any slot. */
     static bool HasPreservedCapacityLayout(const Storage& storage)
     {
-        const auto count = storage.Items.Num();
+        const auto& items = REPLAY_MAPPED_VALUE(StorageItems, &storage,
+            decltype(SDK::FCrItemsStorageContainer::Items));
+        const auto count = items.Num();
         if (count != 1 && count != 2)
         {
             return false;
         }
         for (int32_t index = 0; index < count; ++index)
         {
-            const auto& slot = storage.Items[index];
-            if (slot.Column != index || slot.Row != 0 || slot.OwnerSlot.ID != -1
-                || slot.bIsDisabled || slot.ItemTypeFilter.Num() != 0)
+            const auto& slot = items[index];
+            if (REPLAY_MAPPED_VALUE(StorageColumn, &slot,
+                    decltype(SDK::FCrStorageItem::Column)) != index
+                || REPLAY_MAPPED_VALUE(StorageRow, &slot,
+                    decltype(SDK::FCrStorageItem::Row)) != 0
+                || REPLAY_MAPPED_VALUE(StorageOwnerSlot, &slot,
+                    decltype(SDK::FCrStorageItem::OwnerSlot)).ID != -1
+                || REPLAY_MAPPED_VALUE(StorageDisabled, &slot,
+                    decltype(SDK::FCrStorageItem::bIsDisabled))
+                || REPLAY_MAPPED_VALUE(StorageItemTypeFilter, &slot,
+                    decltype(SDK::FCrStorageItem::ItemTypeFilter)).Num() != 0)
             {
                 return false;
             }
         }
-        return count == 1 || storage.Items[0].SlotID.ID != storage.Items[1].SlotID.ID;
+        return count == 1 || REPLAY_MAPPED_VALUE(StorageSlotId, &items[0],
+            decltype(SDK::FCrStorageItem::SlotID)).ID
+            != REPLAY_MAPPED_VALUE(StorageSlotId, &items[1],
+                decltype(SDK::FCrStorageItem::SlotID)).ID;
     }
 
     /** Copies reflected contents while retaining live serializer internals and its transient owner. */
@@ -1091,7 +1167,7 @@ void FoundableRegeneration::ResolveReplayRewardItems(SDK::UWorld* world,
     {
         *warbond = Native::GetItemDefault(warbondClass, itemBase);
     }
-    if (*warbond != nullptr && (*warbond)->StackingType != SDK::ENxItemStackType::StackByType)
+    if (*warbond != nullptr && REPLAY_MAPPED_VALUE(ItemStackingType, *warbond, decltype(SDK::UAuItemDataBase::StackingType)) != SDK::ENxItemStackType::StackByType)
     {
         *warbond = nullptr;
     }
@@ -1124,14 +1200,14 @@ void FoundableRegeneration::InsertReplayReward(SDK::FCrItemsStorageContainer& li
     *insertedWarbonds = 0;
     for (SDK::UAuItemDataBase* item : lemItems)
     {
-        if (item != nullptr && item->MaxStack > 0
+        if (item != nullptr && REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) > 0
             && InsertReplayRewardStack(live, item, 1) == 0)
         {
             ++*insertedLems;
         }
     }
 
-    if (warbond == nullptr || warbond->MaxStack <= 0)
+    if (warbond == nullptr || REPLAY_MAPPED_VALUE(ItemMaxStack, warbond, decltype(SDK::UAuItemDataBase::MaxStack)) <= 0)
     {
         return;
     }
@@ -1139,7 +1215,7 @@ void FoundableRegeneration::InsertReplayReward(SDK::FCrItemsStorageContainer& li
     while (warbondQuantity > 0)
     {
         const std::uint32_t stackQuantity = (std::min)(warbondQuantity,
-            static_cast<std::uint32_t>(warbond->MaxStack));
+            static_cast<std::uint32_t>(REPLAY_MAPPED_VALUE(ItemMaxStack, warbond, decltype(SDK::UAuItemDataBase::MaxStack))));
         const std::uint32_t uninserted = InsertReplayRewardStack(live, warbond, stackQuantity);
         *insertedWarbonds += stackQuantity - uninserted;
         warbondQuantity -= stackQuantity;
@@ -1156,7 +1232,7 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
     std::uint32_t* insertedWarbonds)
 {
 #ifdef _DEBUG
-    const std::int32_t warbondMaxStack = warbond != nullptr ? warbond->MaxStack : 0;
+    const std::int32_t warbondMaxStack = warbond != nullptr ? REPLAY_MAPPED_VALUE(ItemMaxStack, warbond, decltype(SDK::UAuItemDataBase::MaxStack)) : 0;
     const char* inventoryName = usesInputContainer ? "Input" : "Main";
     Native::LogReplayRewardContainer(self, "before-insertion", persistentId,
         inventoryName, live,
@@ -1204,7 +1280,7 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
     if (!Native::RefreshRewardVisualState(self, actorRepresentation, persistentId,
         usesInputContainer ? "Input" : "Main", live, participantCount,
         *insertedLems, *insertedWarbonds,
-        warbond != nullptr ? warbond->MaxStack : 0, entity))
+        warbond != nullptr ? REPLAY_MAPPED_VALUE(ItemMaxStack, warbond, decltype(SDK::UAuItemDataBase::MaxStack)) : 0, entity))
     {
         self->logger->Warn(self,
             "Replay: reward crate occupancy visual refresh was unavailable; inventory delivery is unchanged");
@@ -1223,7 +1299,7 @@ std::uint32_t FoundableRegeneration::InsertReplayRewardStack(
     stack.ItemId = NativeApi::Functions().FoundableGenerate();
     stack.ItemDataBase = item;
     stack.Count = static_cast<std::int32_t>(quantity);
-    if (item == nullptr || item->MaxStack < static_cast<std::int32_t>(quantity)
+    if (item == nullptr || REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) < static_cast<std::int32_t>(quantity)
         || !Native::HasItemId(stack.ItemId))
     {
         return quantity;
@@ -1293,8 +1369,8 @@ bool FoundableRegeneration::ResolveItems(SDK::UWorld* world)
     {
         auto* itemClass = Native::LoadItemClass(_definition.ItemClassPaths[index], classClass);
         _items[index] = Native::GetItemDefault(itemClass, itemBase);
-        if (!_items[index] || _items[index]->UIItemType == SDK::EUIItemType::BlueprintItem
-            || _items[index]->MaxStack <= 0)
+        if (!_items[index] || REPLAY_MAPPED_VALUE(ItemUiType, _items[index], decltype(SDK::UAuItemDataBase::UIItemType)) == SDK::EUIItemType::BlueprintItem
+            || REPLAY_MAPPED_VALUE(ItemMaxStack, _items[index], decltype(SDK::UAuItemDataBase::MaxStack)) <= 0)
         {
             return Fail("authored item CDO or effective native MaxStack failed validation");
         }
@@ -1427,8 +1503,8 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     const auto& expectedGuid = placement.SpawnerGuid;
     auto& target = _targets[targetIndex];
     SDK::FMassEntityHandle handle{};
-    auto persistentEntry = ids.IDHandleMap.Find(persistentId, Native::SamePersistentId);
-    if (target.Live || persistentEntry == end(ids.IDHandleMap)
+    auto persistentEntry = REPLAY_MAPPED_VALUE(PersistentIdMap, &ids, decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap)).Find(persistentId, Native::SamePersistentId);
+    if (target.Live || persistentEntry == end(REPLAY_MAPPED_VALUE(PersistentIdMap, &ids, decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap)))
         || !Native::ResolveHandle(ids, (*persistentEntry).Key(),
             (*persistentEntry).Value(), entityManager, handle))
     {
@@ -1439,32 +1515,38 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     auto* inventory = static_cast<SDK::FCrInventoryFragment*>(
         NativeApi::Functions().FoundableFragment(entityManager, handle, inventoryType));
     const auto& executed = *static_cast<const Native::ExecutedSet*>(executedSet);
-    if (!foundable || !inventory || !Native::Matches(foundable->OwningSpawnerGuid, expectedGuid)
+    if (!foundable || !inventory || !Native::Matches(REPLAY_MAPPED_VALUE(FoundableSpawnerGuid, foundable, decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)), expectedGuid)
         || !Native::WasExecuted(executed, expectedGuid))
     {
         return Fail("foundable template ownership, executed marker or inventory validation failed");
     }
     target.UsesInputContainer = placement.Inventory == FoundableInventorySelection::PreferPopulatedInput
-        && inventory->InputInventoryContainer.Items.Num() > 0;
+        && REPLAY_MAPPED_VALUE(StorageItems,
+            &REPLAY_MAPPED_VALUE(InventoryInput, inventory,
+                decltype(SDK::FCrInventoryFragment::InputInventoryContainer)),
+            decltype(SDK::FCrItemsStorageContainer::Items)).Num() > 0;
     auto& storage = target.UsesInputContainer
-        ? inventory->InputInventoryContainer : inventory->MainInventoryContainer;
+        ? REPLAY_MAPPED_VALUE(InventoryInput, inventory,
+            decltype(SDK::FCrInventoryFragment::InputInventoryContainer))
+        : REPLAY_MAPPED_VALUE(InventoryMain, inventory,
+            decltype(SDK::FCrInventoryFragment::MainInventoryContainer));
     bool storageOwnerValid = false;
     bool actorRepresentationValid = false;
     if (Native::HasResidentRepresentation(entityManager, handle, actorType, storage,
         &storageOwnerValid, &actorRepresentationValid))
     {
         _residentDeferral = true;
-        _residentDeferralPersistentId = persistentId.ID;
+        _residentDeferralPersistentId = REPLAY_MAPPED_VALUE(PersistentEntityId, &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID));
         _residentDeferralSpawnerGuid = expectedGuid;
         _residentDeferralUsesInputContainer = target.UsesInputContainer;
         _self->logger->Warn(_self,
             "Replay: foundable resident representation details persistent-id=%u storage-owner-valid=%s mass-actor-valid=%s",
-            persistentId.ID, storageOwnerValid ? "yes" : "no",
+            REPLAY_MAPPED_VALUE(PersistentEntityId, &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID)), storageOwnerValid ? "yes" : "no",
             actorRepresentationValid ? "yes" : "no");
         return Fail("foundable still has a resident storage representation");
     }
     target.Live = &storage;
-    target.PersistentId = persistentId.ID;
+    target.PersistentId = REPLAY_MAPPED_VALUE(PersistentEntityId, &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID));
     target.SpawnerGuid = expectedGuid;
     ++_resolved;
     return true;
@@ -1504,9 +1586,12 @@ bool FoundableRegeneration::PrepareTarget(Target& target, const FoundablePlaceme
         }
     }
     _presetPlacementsApplied += !presetRows.empty();
-    for (const auto& slot : target.Staged->Items)
+    for (const auto& slot : REPLAY_MAPPED_VALUE(StorageItems, target.Staged, decltype(SDK::FCrItemsStorageContainer::Items)))
     {
-        _generatedStacks += slot.Item.Count > 0;
+        const auto& item = REPLAY_MAPPED_VALUE(StorageItem, &slot,
+            decltype(SDK::FCrStorageItem::Item));
+        _generatedStacks += REPLAY_MAPPED_VALUE(SimpleItemCount, &item,
+            decltype(SDK::FAuSimpleItem::Count)) > 0;
     }
     return true;
 }
@@ -1534,7 +1619,7 @@ bool FoundableRegeneration::StageTargetInventory(Target& target)
 bool FoundableRegeneration::InsertNativeStack(Target& target, SDK::UAuItemDataBase* item,
     int quantity, std::int32_t& uninserted)
 {
-    if (!item || item->MaxStack <= 0 || quantity <= 0 || quantity > item->MaxStack)
+    if (!item || REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) <= 0 || quantity <= 0 || quantity > REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)))
     {
         return false;
     }
@@ -1560,7 +1645,7 @@ bool FoundableRegeneration::HasAuthoredLootShortfall(const SDK::FCrItemsStorageC
     std::vector<std::int64_t> required(_definition.ItemClassPaths.size());
     const auto authoredRows = _definition.GetLootRows(placement);
     const bool nativeOneSlotCapacity = Native::IsKnownCapacityLimitedPlacement(placement)
-        && storage.Items.Num() == 1 && Native::HasPreservedCapacityLayout(storage);
+        && REPLAY_MAPPED_VALUE(StorageItems, &storage, decltype(SDK::FCrItemsStorageContainer::Items)).Num() == 1 && Native::HasPreservedCapacityLayout(storage);
     const auto expectedAuthoredRows = nativeOneSlotCapacity
         ? std::min<std::size_t>(authoredRows.size(), 1) : authoredRows.size();
     for (std::size_t rowIndex = 0; rowIndex < expectedAuthoredRows; ++rowIndex)
@@ -1578,12 +1663,17 @@ bool FoundableRegeneration::HasAuthoredLootShortfall(const SDK::FCrItemsStorageC
             required[row.ItemClassIndex] += row.MinimumQuantity;
         }
     }
-    for (const auto& slot : storage.Items)
+    for (const auto& slot : REPLAY_MAPPED_VALUE(StorageItems, &storage, decltype(SDK::FCrItemsStorageContainer::Items)))
     {
-        const auto item = std::ranges::find(_items, slot.Item.ItemDataBase);
+        const auto& storedItem = REPLAY_MAPPED_VALUE(StorageItem, &slot,
+            decltype(SDK::FCrStorageItem::Item));
+        const auto itemDataBase = REPLAY_MAPPED_VALUE(SimpleItemDataBase, &storedItem,
+            decltype(SDK::FAuSimpleItem::ItemDataBase));
+        const auto item = std::ranges::find(_items, itemDataBase);
         if (item != _items.end())
         {
-            required[item - _items.begin()] -= slot.Item.Count;
+            required[item - _items.begin()] -= REPLAY_MAPPED_VALUE(SimpleItemCount,
+                &storedItem, decltype(SDK::FAuSimpleItem::Count));
         }
     }
     return std::ranges::any_of(required, [](std::int64_t count) { return count > 0; });
@@ -1593,19 +1683,32 @@ bool FoundableRegeneration::HasAuthoredLootShortfall(const SDK::FCrItemsStorageC
 bool FoundableRegeneration::RemoveStoredItems(SDK::FCrItemsStorageContainer& storage)
 {
     bool hadLoot = false;
-    for (auto& slot : storage.Items)
+    for (auto& slot : REPLAY_MAPPED_VALUE(StorageItems, &storage, decltype(SDK::FCrItemsStorageContainer::Items)))
     {
-        if (slot.Item.Count == 0 && !slot.Item.ItemDataBase && !Native::HasItemId(slot.Item.ItemId))
+        auto& item = REPLAY_MAPPED_VALUE(StorageItem, &slot,
+            decltype(SDK::FCrStorageItem::Item));
+        const auto itemCount = REPLAY_MAPPED_VALUE(SimpleItemCount, &item,
+            decltype(SDK::FAuSimpleItem::Count));
+        const auto itemDataBase = REPLAY_MAPPED_VALUE(SimpleItemDataBase, &item,
+            decltype(SDK::FAuSimpleItem::ItemDataBase));
+        const auto& itemId = REPLAY_MAPPED_VALUE(SimpleItemId, &item,
+            decltype(SDK::FAuSimpleItem::ItemId));
+        if (itemCount == 0 && !itemDataBase && !Native::HasItemId(itemId))
         {
             continue;
         }
-        if (slot.Item.Count <= 0 || !slot.Item.ItemDataBase || !Native::HasItemId(slot.Item.ItemId))
+        if (itemCount <= 0 || !itemDataBase || !Native::HasItemId(itemId))
         {
             return false;
         }
         hadLoot = true;
-        NativeApi::Functions().FoundableRemove(&storage, slot.Item.ItemId, slot.Item.Count);
-        if (slot.Item.Count || slot.Item.ItemDataBase || Native::HasItemId(slot.Item.ItemId))
+        NativeApi::Functions().FoundableRemove(&storage, itemId, itemCount);
+        if (REPLAY_MAPPED_VALUE(SimpleItemCount, &item,
+                decltype(SDK::FAuSimpleItem::Count))
+            || REPLAY_MAPPED_VALUE(SimpleItemDataBase, &item,
+                decltype(SDK::FAuSimpleItem::ItemDataBase))
+            || Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId, &item,
+                decltype(SDK::FAuSimpleItem::ItemId))))
         {
             return false;
         }
@@ -1626,14 +1729,14 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
     }
     auto* item = _selectedItems[row.ItemClassIndex];
     const int quantity = std::uniform_int_distribution<int>(row.MinimumQuantity, row.MaximumQuantity)(_random);
-    if (!item || item->MaxStack <= 0 || quantity <= 0)
+    if (!item || REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) <= 0 || quantity <= 0)
     {
         return Fail("loot row item or effective native MaxStack is invalid");
     }
     int remaining = quantity;
     while (remaining > 0)
     {
-        const int stackQuantity = remaining < item->MaxStack ? remaining : item->MaxStack;
+        const int stackQuantity = remaining < REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) ? remaining : REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack));
         std::int32_t uninserted = 0;
         if (!InsertNativeStack(target, item, stackQuantity, uninserted))
         {
@@ -1654,10 +1757,15 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
                 && authoredRows.size() == 2 && authoredRows[0].ItemClassIndex == 4
                 && authoredRows[1].ItemClassIndex == 21
                 && row.MinimumQuantity == 2 && row.MaximumQuantity == 2;
+            const auto& stagedItems = REPLAY_MAPPED_VALUE(StorageItems, target.Staged,
+                decltype(SDK::FCrItemsStorageContainer::Items));
+            const auto* preservedItem = stagedItems.Num() > 0
+                ? &REPLAY_MAPPED_VALUE(StorageItem, &stagedItems[0],
+                    decltype(SDK::FCrStorageItem::Item)) : nullptr;
             const bool knownCapacityOverflow = authoredRow && rowIndex == 1
                 && Native::IsKnownCapacityLimitedPlacement(placement)
-                && !target.UsesInputContainer && target.Live->Items.Num() == 1
-                && target.Staged->Items.Num() == 1
+                && !target.UsesInputContainer && REPLAY_MAPPED_VALUE(StorageItems, target.Live, decltype(SDK::FCrItemsStorageContainer::Items)).Num() == 1
+                && REPLAY_MAPPED_VALUE(StorageItems, target.Staged, decltype(SDK::FCrItemsStorageContainer::Items)).Num() == 1
                 && Native::HasPreservedCapacityLayout(*target.Live)
                 && Native::HasPreservedCapacityLayout(*target.Staged)
                 && authoredRows.size() == 2
@@ -1667,9 +1775,13 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
                 && authoredRows[0].ItemClassIndex != row.ItemClassIndex
                 && (isClearCapsuleOverflow || isAntidoteOverflow)
                 && uninserted == stackQuantity
-                && target.Staged->Items[0].Item.ItemDataBase == _selectedItems[authoredRows[0].ItemClassIndex]
-                && target.Staged->Items[0].Item.Count == authoredRows[0].MinimumQuantity
-                && Native::HasItemId(target.Staged->Items[0].Item.ItemId);
+                && preservedItem != nullptr
+                && REPLAY_MAPPED_VALUE(SimpleItemDataBase, preservedItem,
+                    decltype(SDK::FAuSimpleItem::ItemDataBase)) == _selectedItems[authoredRows[0].ItemClassIndex]
+                && REPLAY_MAPPED_VALUE(SimpleItemCount, preservedItem,
+                    decltype(SDK::FAuSimpleItem::Count)) == authoredRows[0].MinimumQuantity
+                && Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId, preservedItem,
+                    decltype(SDK::FAuSimpleItem::ItemId)));
             if (knownCapacityOverflow)
             {
                 ++_capacityLimitedRows;
@@ -1693,26 +1805,44 @@ void FoundableRegeneration::ReportInsertionFailure(const Target& target,
 {
     const auto& guid = placement.SpawnerGuid;
     const auto placementNumber = static_cast<std::size_t>(&placement - _definition.Placements.data()) + 1;
-    const auto& slots = target.Staged->Items;
+    const auto& slots = REPLAY_MAPPED_VALUE(StorageItems, target.Staged, decltype(SDK::FCrItemsStorageContainer::Items));
     _self->logger->Warn(_self,
         "Replay: insertion failed placement=%zu guid=%08X-%08X-%08X-%08X persistent-id=%u "
         "container=%s loot-row-item=%ls requested=%d uninserted=%d max-stack=%d live-slots=%d staged-slots=%d",
         placementNumber, guid[0], guid[1], guid[2], guid[3], target.PersistentId,
         target.UsesInputContainer ? "input" : "main", _definition.ItemClassPaths[row.ItemClassIndex],
-        stack.Count, uninserted, stack.ItemDataBase->MaxStack, target.Live->Items.Num(), slots.Num());
+        stack.Count, uninserted, REPLAY_MAPPED_VALUE(ItemMaxStack, stack.ItemDataBase, decltype(SDK::UAuItemDataBase::MaxStack)), REPLAY_MAPPED_VALUE(StorageItems, target.Live, decltype(SDK::FCrItemsStorageContainer::Items)).Num(), slots.Num());
     for (const auto& slot : slots)
     {
-        bool filterAcceptsItem = slot.ItemTypeFilter.Num() == 0;
-        for (const auto* allowedItem : slot.ItemTypeFilter)
+        const auto& filter = REPLAY_MAPPED_VALUE(StorageItemTypeFilter, &slot,
+            decltype(SDK::FCrStorageItem::ItemTypeFilter));
+        const auto& storedItem = REPLAY_MAPPED_VALUE(StorageItem, &slot,
+            decltype(SDK::FCrStorageItem::Item));
+        bool filterAcceptsItem = filter.Num() == 0;
+        for (const auto* allowedItem : filter)
         {
-            filterAcceptsItem |= allowedItem == stack.ItemDataBase;
+            filterAcceptsItem |= allowedItem == REPLAY_MAPPED_VALUE(
+                SimpleItemDataBase, &stack, decltype(SDK::FAuSimpleItem::ItemDataBase));
         }
         _self->logger->Warn(_self,
             "Replay: insertion slot id=%d column=%d row=%d disabled=%d filters=%d "
             "filter-accepts-item=%d occupied=%d count=%d same-item=%d",
-            slot.SlotID.ID, slot.Column, slot.Row, slot.bIsDisabled, slot.ItemTypeFilter.Num(),
-            filterAcceptsItem, Native::HasItemId(slot.Item.ItemId), slot.Item.Count,
-            slot.Item.ItemDataBase == stack.ItemDataBase);
+            REPLAY_MAPPED_VALUE(StorageSlotId, &slot,
+                decltype(SDK::FCrStorageItem::SlotID)).ID,
+            REPLAY_MAPPED_VALUE(StorageColumn, &slot,
+                decltype(SDK::FCrStorageItem::Column)),
+            REPLAY_MAPPED_VALUE(StorageRow, &slot,
+                decltype(SDK::FCrStorageItem::Row)),
+            REPLAY_MAPPED_VALUE(StorageDisabled, &slot,
+                decltype(SDK::FCrStorageItem::bIsDisabled)), filter.Num(),
+            filterAcceptsItem, Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId,
+                &storedItem, decltype(SDK::FAuSimpleItem::ItemId))),
+            REPLAY_MAPPED_VALUE(SimpleItemCount, &storedItem,
+                decltype(SDK::FAuSimpleItem::Count)),
+            REPLAY_MAPPED_VALUE(SimpleItemDataBase, &storedItem,
+                decltype(SDK::FAuSimpleItem::ItemDataBase))
+                == REPLAY_MAPPED_VALUE(SimpleItemDataBase, &stack,
+                    decltype(SDK::FAuSimpleItem::ItemDataBase)));
     }
 }
 

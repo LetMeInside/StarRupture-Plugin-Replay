@@ -5,9 +5,11 @@
 #include "DoorRegeneration.h"
 
 #include <algorithm>
+#include <type_traits>
 #include <cstring>
 
 #include "plugin.h"
+#include "Native/NativeApi.h"
 #include "Services/Regeneration/TimelineDeviceRegeneration.h"
 
 #include "Chimera_classes.hpp"
@@ -16,6 +18,8 @@
 
 namespace Replay
 {
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
     DoorRegeneration::DoorRegeneration(IPluginSelf* self, std::span<const DoorResetTarget> targets)
         : _targets(targets), _self(self)
     {
@@ -41,7 +45,7 @@ namespace Replay
         }
 
         _gameState = gameState;
-        _map = properties->GetPropertyRawPtr(gameState, _property);
+        _map = NativeApi::Functions().Mapped.MegamachineDoors.In(gameState);
         if (_map == nullptr || !ReadMapSnapshot(&_recordsBefore))
         {
             _gameState = nullptr;
@@ -254,11 +258,16 @@ namespace Replay
         record.Guid = {static_cast<std::uint32_t>(guid.A),
             static_cast<std::uint32_t>(guid.B), static_cast<std::uint32_t>(guid.C),
             static_cast<std::uint32_t>(guid.D)};
-        record.StateInside = static_cast<std::uint8_t>(data.State_Inside);
-        record.StateOutside = static_cast<std::uint8_t>(data.State_Outside);
-        record.WasOpened = data.bWasOpened;
-        record.ExternalLock = data.bExternalLock;
-        record.WasUnlocked = data.bWasUnlocked;
+        record.StateInside = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(DoorInsideState,
+            &data, decltype(SDK::FMegamachineDoorSaveData::State_Inside)));
+        record.StateOutside = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(DoorOutsideState,
+            &data, decltype(SDK::FMegamachineDoorSaveData::State_Outside)));
+        record.WasOpened = REPLAY_MAPPED_VALUE(DoorSaveWasOpened, &data,
+            decltype(SDK::FMegamachineDoorSaveData::bWasOpened));
+        record.ExternalLock = REPLAY_MAPPED_VALUE(DoorExternalLock, &data,
+            decltype(SDK::FMegamachineDoorSaveData::bExternalLock));
+        record.WasUnlocked = REPLAY_MAPPED_VALUE(DoorUnlocked, &data,
+            decltype(SDK::FMegamachineDoorSaveData::bWasUnlocked));
         records->push_back(record);
         return true;
     }
@@ -325,13 +334,18 @@ namespace Replay
             return false;
         }
 
-        data->State_Inside = static_cast<decltype(data->State_Inside)>(
-            initialState.StateInside);
-        data->State_Outside = static_cast<decltype(data->State_Outside)>(
-            initialState.StateOutside);
-        data->bWasOpened = initialState.WasOpened;
-        data->bExternalLock = initialState.ExternalLock;
-        data->bWasUnlocked = initialState.WasUnlocked;
+        REPLAY_MAPPED_VALUE(DoorInsideState, data,
+            decltype(SDK::FMegamachineDoorSaveData::State_Inside)) =
+            static_cast<decltype(SDK::FMegamachineDoorSaveData::State_Inside)>(initialState.StateInside);
+        REPLAY_MAPPED_VALUE(DoorOutsideState, data,
+            decltype(SDK::FMegamachineDoorSaveData::State_Outside)) =
+            static_cast<decltype(SDK::FMegamachineDoorSaveData::State_Outside)>(initialState.StateOutside);
+        REPLAY_MAPPED_VALUE(DoorSaveWasOpened, data,
+            decltype(SDK::FMegamachineDoorSaveData::bWasOpened)) = initialState.WasOpened;
+        REPLAY_MAPPED_VALUE(DoorExternalLock, data,
+            decltype(SDK::FMegamachineDoorSaveData::bExternalLock)) = initialState.ExternalLock;
+        REPLAY_MAPPED_VALUE(DoorUnlocked, data,
+            decltype(SDK::FMegamachineDoorSaveData::bWasUnlocked)) = initialState.WasUnlocked;
         return true;
     }
 

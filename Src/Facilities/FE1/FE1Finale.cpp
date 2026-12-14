@@ -15,7 +15,11 @@
 #include "Services/Regeneration/TimelineOperations.h"
 #include "plugin_helpers.h"
 
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
+
 #include <algorithm>
+#include <type_traits>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -142,28 +146,30 @@ bool FE1Finale::ResumePendingFinaleHandoff(SDK::UWorld* world)
 {
     auto& facilityState = FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
     const bool ownerStateValid = world != nullptr
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         && GameplayAuthorityService::AllowsGameplayMutation(world)
-        && gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority
+        && gameState != nullptr && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority
         && FE1Progression::IsForgottenEngineActive(gameState, &globalActive)
         && globalActive && FE1Progression::ReadStationRecord(gameState, &record)
-        && record != nullptr && record->bWasActivated
-        && record->State == SDK::ECrMegamachineDeviceState::Running
-        && record->CurrentTime == 0.0f
-        && gameState->MapMenuDataReplicationHelper != nullptr
-        && gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated >= 0;
+        && record != nullptr && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))
+        && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::Running
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f
+        && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
+        && REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) >= 0;
     if (!ownerStateValid)
     {
         LOG_WARN("Replay: saved pending finale handoff could not be resumed; exact Running/activated/zero station record or authority is unavailable");
         return false;
     }
 
-    const int32_t radiation = gameState
-        ->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated;
+    const int32_t radiation = REPLAY_MAPPED_VALUE(RadiationLevel,
+        REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState,
+            SDK::ACrMapMenuDataReplicationHelper*),
+        decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated));
     ArmPendingFinaleHandoff(world, radiation);
 
     SDK::ULevel* residentLevel = nullptr;
@@ -297,7 +303,7 @@ bool FE1Finale::IsCurrentPreFinaleRestorationStage(SDK::UWorld* world)
 bool FE1Finale::RefreshIncompleteReplayTarget(SDK::UWorld* world)
 {
     const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
     if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
@@ -305,25 +311,25 @@ bool FE1Finale::RefreshIncompleteReplayTarget(SDK::UWorld* world)
         || facilityState.VacancyWorld != world || facilityState.WorldLoadIdentity == 0
         || _incompleteReplayWorldLoadIdentity != facilityState.WorldLoadIdentity
         || _incompleteReplayAttemptIdentity != facilityState.RegenerationAttemptIdentity
-        || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
+        || gameState == nullptr || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
         || !FE1Progression::IsForgottenEngineActive(gameState, &globalActive) || !globalActive
         || !FE1Progression::ReadStationRecord(gameState, &record) || record == nullptr
-        || !std::isfinite(record->CurrentTime) || record->CurrentTime != 0.0f)
+        || !std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime))) || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) != 0.0f)
     {
         return false;
     }
 
-    const bool missingParts = record->State == SDK::ECrMegamachineDeviceState::MissingParts
-        && !record->bWasActivated;
-    const bool readyToStart = record->State == SDK::ECrMegamachineDeviceState::ReadyToStart
-        && record->bWasActivated;
+    const bool missingParts = REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::MissingParts
+        && !REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+    const bool readyToStart = REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::ReadyToStart
+        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
     if (!missingParts && !readyToStart)
     {
         return false;
     }
 
-    _incompleteReplayTargetState = static_cast<std::uint8_t>(record->State);
-    _incompleteReplayTargetActivated = record->bWasActivated;
+    _incompleteReplayTargetState = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
+    _incompleteReplayTargetActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
     LOG_INFO("Replay: pre-finale streaming target advanced from authoritative station record state=%u activated=%s",
         static_cast<unsigned>(_incompleteReplayTargetState),
         _incompleteReplayTargetActivated ? "yes" : "no");
@@ -385,7 +391,8 @@ bool FE1Finale::CanProcessFinaleActorCallback(SDK::AActor* actor,
     }
 
     *actorLevel = actor == nullptr ? nullptr : actor->GetLevel();
-    if (*actorLevel == nullptr || (*actorLevel)->OwningWorld != world)
+    if (*actorLevel == nullptr
+        || *NativeApi::Functions().Mapped.LevelOwningWorld.In(*actorLevel) != world)
     {
         return false;
     }
@@ -441,13 +448,13 @@ bool FE1Finale::PrepareInterruptedFinaleRecovery(SDK::UWorld* world)
     facilityState.FinaleRecoveryPending = true;
     facilityState.FinaleRecoveryMutationStarted = false;
     facilityState.FinaleRecoveryAdmissionConsumed = true;
-    facilityState.FinaleRecoveryPriorActivated = record->bWasActivated;
-    facilityState.FinaleRecoveryPriorState = static_cast<std::uint8_t>(record->State);
-    facilityState.FinaleRecoveryPriorTime = record->CurrentTime;
+    facilityState.FinaleRecoveryPriorActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+    facilityState.FinaleRecoveryPriorState = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
+    facilityState.FinaleRecoveryPriorTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
     LOG_INFO("Replay: interrupted finale restart armed world/load/attempt=%p/%llu/%llu stage=%u checkpoint=%.6f; awaiting one Outside and unloaded admission",
         static_cast<void*>(world), static_cast<unsigned long long>(facilityState.WorldLoadIdentity),
         static_cast<unsigned long long>(facilityState.FinaleRecoveryAttemptIdentity),
-        static_cast<unsigned>(record->State), record->CurrentTime);
+        static_cast<unsigned>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))), REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)));
     return true;
 }
 
@@ -601,22 +608,22 @@ bool FE1Finale::IsInterruptedFinaleRecoveryMutationAdmitted(SDK::UWorld* world)
 bool FE1Finale::ReadInterruptedFinaleStationRecord(SDK::UWorld* world,
     SDK::FMegamachineTimelineDeviceSaveData** record)
 {
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     bool globalActive = false;
     return world != nullptr && GameplayAuthorityService::AllowsGameplayMutation(world)
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
-        && gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority
+        && gameState != nullptr && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority
         && FE1Progression::IsForgottenEngineActive(gameState, &globalActive) && globalActive
         && FE1Progression::ReadStationRecord(gameState, record) && record != nullptr
-        && (*record)->bWasActivated && std::isfinite((*record)->CurrentTime)
-        && (*record)->CurrentTime >= 0.0f && IsInterruptedFinaleStage((*record)->State);
+        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) && std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)))
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) >= 0.0f && IsInterruptedFinaleStage(REPLAY_MAPPED_VALUE(TimelineDeviceState, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
 }
 
 /** Rejects changed station evidence before or after any native finale mutation. */
 bool FE1Finale::IsInterruptedFinaleRecoverySnapshotCurrent(SDK::UWorld* world)
 {
     const auto& facilityState = FE1Facility::RuntimeState();
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
     return world != nullptr && world == facilityState.FinaleReplayWorld
@@ -625,12 +632,12 @@ bool FE1Finale::IsInterruptedFinaleRecoverySnapshotCurrent(SDK::UWorld* world)
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         && facilityState.FinaleRecoveryWorldLoadIdentity == facilityState.WorldLoadIdentity
         && facilityState.FinaleRecoveryAttemptIdentity == facilityState.RegenerationAttemptIdentity
-        && gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority
+        && gameState != nullptr && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority
         && FE1Progression::IsForgottenEngineActive(gameState, &globalActive) && globalActive
         && FE1Progression::ReadStationRecord(gameState, &record) && record != nullptr
-        && record->bWasActivated == facilityState.FinaleRecoveryPriorActivated
-        && static_cast<std::uint8_t>(record->State) == facilityState.FinaleRecoveryPriorState
-        && record->CurrentTime == facilityState.FinaleRecoveryPriorTime;
+        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) == facilityState.FinaleRecoveryPriorActivated
+        && static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) == facilityState.FinaleRecoveryPriorState
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == facilityState.FinaleRecoveryPriorTime;
 }
 
 /** Applies only the verified finale GUID selection, preserving every unrelated record. */
@@ -643,8 +650,8 @@ bool FE1Finale::ApplyInterruptedFinaleRecovery(SDK::UWorld* world)
         return false;
     }
 
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
-    if (gameState == nullptr || gameState->MapMenuDataReplicationHelper == nullptr)
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
+    if (gameState == nullptr || REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) == nullptr)
     {
         LOG_WARN("Replay: finale-only recovery preflight rejected; authoritative radiation evidence is unavailable");
         return false;
@@ -653,8 +660,8 @@ bool FE1Finale::ApplyInterruptedFinaleRecovery(SDK::UWorld* world)
     const auto priorState = static_cast<SDK::ECrMegamachineDeviceState>(
         facilityState.FinaleRecoveryPriorState);
     const float priorTime = facilityState.FinaleRecoveryPriorTime;
-    const int32_t priorRadiation = gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+    const int32_t priorRadiation = REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
     std::size_t resetCount = 0;
     if (priorRadiation < 0
         || !ResetInterruptedFinaleSpawners(world, true, priorRadiation, &resetCount))
@@ -749,27 +756,27 @@ bool FE1Finale::ConfirmNoInterruptedFinaleMassWork(SDK::UWorld* world,
 bool FE1Finale::PublishInterruptedFinaleRestart(SDK::UWorld* world,
     SDK::ECrMegamachineDeviceState priorState, float priorTime, int32_t priorRadiation)
 {
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
     if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
-        || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
+        || gameState == nullptr || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
         || !FE1Progression::ReadStationRecord(gameState, &record) || record == nullptr
-        || record->State != priorState || record->CurrentTime != priorTime
-        || !record->bWasActivated || !FE1Progression::IsForgottenEngineActive(gameState, &globalActive)
-        || !globalActive || gameState->MapMenuDataReplicationHelper == nullptr
-        || gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated != priorRadiation
+        || REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) != priorState || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) != priorTime
+        || !REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) || !FE1Progression::IsForgottenEngineActive(gameState, &globalActive)
+        || !globalActive || REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) == nullptr
+        || REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) != priorRadiation
         || !IsInterruptedFinaleRecoveryMutationAdmitted(world))
     {
         return false;
     }
 
-    record->State = SDK::ECrMegamachineDeviceState::ReadyToStart;
-    record->CurrentTime = 0.0f;
-    return record->bWasActivated
-        && record->State == SDK::ECrMegamachineDeviceState::ReadyToStart
-        && record->CurrentTime == 0.0f;
+    REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) = SDK::ECrMegamachineDeviceState::ReadyToStart;
+    REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) = 0.0f;
+    return REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))
+        && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::ReadyToStart
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f;
 }
 
 /** Captures the exact native stage and rejects non-authoritative or stale replay context. */
@@ -786,10 +793,10 @@ bool FE1Finale::ArmIncompleteReplayRestoration(SDK::UWorld* world,
     facilityState.FinaleReplayLevel = nullptr;
     facilityState.FinaleActorBeginPlayMask = 0;
     facilityState.FinaleChildTimelineMask = 0;
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     facilityState.FinaleRadiationBefore = gameState != nullptr
-        && gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+        && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
     _incompleteReplayRestorationPrepared = true;
     _incompleteReplayTargetState = targetState;
     _incompleteReplayTargetActivated = targetActivated;
@@ -834,7 +841,7 @@ void FE1Finale::CancelIncompleteReplayRestoration(SDK::UWorld* world)
 bool FE1Finale::IsValidIncompleteReplayRestorationRequest(SDK::UWorld* world,
     std::uint8_t targetState, bool targetActivated)
 {
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
@@ -843,27 +850,27 @@ bool FE1Finale::IsValidIncompleteReplayRestorationRequest(SDK::UWorld* world,
         && facilityState.VacancyWorld == world && facilityState.WorldLoadIdentity != 0
         && _incompleteReplayWorldLoadIdentity == facilityState.WorldLoadIdentity
         && _incompleteReplayAttemptIdentity == facilityState.RegenerationAttemptIdentity
-        && gameState != nullptr && gameState->Role == SDK::ENetRole::ROLE_Authority
+        && gameState != nullptr && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority
         && FE1Progression::IsForgottenEngineActive(gameState, &globalActive) && globalActive
         && FE1Progression::ReadStationRecord(gameState, &record) && record != nullptr
-        && static_cast<std::uint8_t>(record->State) == targetState
-        && record->bWasActivated == targetActivated && std::isfinite(record->CurrentTime)
-        && record->CurrentTime == 0.0f;
+        && static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) == targetState
+        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) == targetActivated && std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)))
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f;
 }
 
 /** Finds one loaded authored station cell without searching actors outside that cell. */
 bool FE1Finale::FindResidentFinaleCell(SDK::UWorld* world, SDK::ULevel** level)
 {
-    if (world == nullptr || level == nullptr || world->Levels.Num() == 0)
+    if (world == nullptr || level == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(world)).Num() == 0)
     {
         return false;
     }
 
     *level = nullptr;
-    for (SDK::ULevel* candidate : world->Levels)
+    for (SDK::ULevel* candidate : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
         std::string packageName;
-        if (candidate == nullptr || candidate->OwningWorld != world
+        if (candidate == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(candidate)) != world
             || !FacilityInspection::GetLevelCellPackageName(candidate, &packageName))
         {
             return false;
@@ -888,16 +895,16 @@ bool FE1Finale::FindResidentFinaleCell(SDK::UWorld* world, SDK::ULevel** level)
 /** Observes the exact authored station cell without requiring other FE1 cells to unload. */
 bool FE1Finale::IsFinaleTimelineCellResident(SDK::UWorld* world, bool* resident)
 {
-    if (world == nullptr || resident == nullptr || world->Levels.Num() == 0)
+    if (world == nullptr || resident == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(world)).Num() == 0)
     {
         return false;
     }
 
     *resident = false;
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
         std::string packageName;
-        if (level == nullptr || level->OwningWorld != world
+        if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world
             || !FacilityInspection::GetLevelCellPackageName(level, &packageName))
         {
             return false;
@@ -962,9 +969,9 @@ bool FE1Finale::ValidateIncompleteReplayRestoration(SDK::UWorld* world,
         || station == nullptr || !IsExactFinaleStation(station) || station->bIsLoading
         || station->bWasActivated != _incompleteReplayTargetActivated
         || static_cast<std::uint8_t>(station->State) != _incompleteReplayTargetState
-        || (station->CurrentState != SDK::ECrTimelineState::Stopped
-            && station->CurrentState != SDK::ECrTimelineState::Completed)
-        || station->RegisteredSpawners.Num() != 0 || station->ActiveSpawners.Num() != 0)
+        || (REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Stopped
+            && REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Completed)
+        || REPLAY_MAPPED_VALUE(RegisteredSpawners, station, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() != 0 || REPLAY_MAPPED_VALUE(ActiveSpawners, station, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() != 0)
     {
         return false;
     }
@@ -972,9 +979,9 @@ bool FE1Finale::ValidateIncompleteReplayRestoration(SDK::UWorld* world,
     for (SDK::ACrTimelineEvent* timeline : childTimelines)
     {
         if (timeline == nullptr
-            || (timeline->CurrentState != SDK::ECrTimelineState::Stopped
-                && timeline->CurrentState != SDK::ECrTimelineState::Completed)
-            || timeline->RegisteredSpawners.Num() != 0 || timeline->ActiveSpawners.Num() != 0)
+            || (REPLAY_MAPPED_VALUE(TimelineCurrentState, timeline, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Stopped
+                && REPLAY_MAPPED_VALUE(TimelineCurrentState, timeline, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Completed)
+            || REPLAY_MAPPED_VALUE(RegisteredSpawners, timeline, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() != 0 || REPLAY_MAPPED_VALUE(ActiveSpawners, timeline, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() != 0)
         {
             return false;
         }
@@ -1041,18 +1048,18 @@ bool FE1Finale::SetIncompleteReplayStationState(
 bool FE1Finale::VerifyIncompleteReplayRestoration(SDK::UWorld* world,
     SDK::ACrMegamachineMainEngine* station)
 {
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
     const bool recordKnown = FE1Progression::ReadStationRecord(gameState, &record);
     const bool progressionKnown = FE1Progression::IsForgottenEngineActive(gameState, &globalActive);
-    const int32_t radiation = gameState != nullptr && gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+    const int32_t radiation = gameState != nullptr && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
     return station != nullptr && station->GetProgress() == 0.0f
         && recordKnown && record != nullptr
-        && static_cast<std::uint8_t>(record->State) == _incompleteReplayTargetState
-        && record->bWasActivated == _incompleteReplayTargetActivated
-        && record->CurrentTime == 0.0f && progressionKnown && globalActive
+        && static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) == _incompleteReplayTargetState
+        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) == _incompleteReplayTargetActivated
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f && progressionKnown && globalActive
         && radiation >= 0 && radiation == FE1Facility::RuntimeState().FinaleRadiationBefore;
 }
 
@@ -1109,7 +1116,7 @@ bool FE1Finale::PreflightFinaleReplayForWorld(SDK::UWorld* world)
     }
 
     LOG_INFO("Replay: coordinated finale preflight passed terminal-station-state=%d time=%.6f Active=yes radiation=%d resident-finale-actors=0 selected-GUIDs=%llu",
-        static_cast<int32_t>(record->State), record->CurrentTime, radiation,
+        static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))), REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)), radiation,
         static_cast<unsigned long long>(finaleGuids.size()));
     return true;
 }
@@ -1174,8 +1181,8 @@ bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
         return false;
     }
 
-    record->State = SDK::ECrMegamachineDeviceState::Running;
-    record->CurrentTime = 0.0f;
+    REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) = SDK::ECrMegamachineDeviceState::Running;
+    REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) = 0.0f;
     facilityState.FinaleRadiationBefore = radiation;
     facilityState.FinaleReplayPrepared = true;
     facilityState.FinaleReplayHandoffRetired = false;
@@ -1203,15 +1210,15 @@ bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
         return false;
     }
 
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     bool globalActive = false;
     const bool recordKnown = FE1Progression::ReadStationRecord(gameState, record);
     const bool completionKnown = FE1Progression::IsForgottenEngineActive(gameState, &globalActive);
-    *radiation = gameState != nullptr && gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+    *radiation = gameState != nullptr && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
     const bool eligible = world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         && GameplayAuthorityService::AllowsGameplayMutation(world) && gameState != nullptr
-        && gameState->Role == SDK::ENetRole::ROLE_Authority && completionKnown && globalActive
+        && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority && completionKnown && globalActive
         && recordKnown && *record != nullptr
         && FE1Progression::IsCompletedStationRecord(**record) && *radiation >= 0;
     if (!eligible)
@@ -1220,9 +1227,9 @@ bool FE1Finale::InspectFinaleReplayOwnerState(SDK::UWorld* world,
             GameplayAuthorityService::AllowsGameplayMutation(world) ? "yes" : "no",
             completionKnown && globalActive ? "yes" : "no",
             recordKnown ? "present" : "missing",
-            *record != nullptr && (*record)->bWasActivated ? "yes" : "no",
-            *record != nullptr ? static_cast<int32_t>((*record)->State) : -1,
-            *record != nullptr ? (*record)->CurrentTime : -1.0f, *radiation);
+            *record != nullptr && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) ? "yes" : "no",
+            *record != nullptr ? static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) : -1,
+            *record != nullptr ? REPLAY_MAPPED_VALUE(TimelineDeviceTime, &*record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) : -1.0f, *radiation);
     }
 
     return eligible;
@@ -1297,7 +1304,7 @@ bool FE1Finale::InspectFinaleCellResidency(SDK::UWorld* world,
     }
 
     *residentFinaleActors = 0;
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
         std::string packageName;
         if (!Replay::FacilityInspection::GetLevelCellPackageName(level, &packageName))
@@ -1600,34 +1607,34 @@ bool FE1Finale::ValidateResidentFinaleActors(
         return false;
     }
 
-    if (!station->bWasActivated || station->ItemNeededToUnlock.Get() == nullptr
+    if (!station->bWasActivated || REPLAY_MAPPED_VALUE(ItemNeededToUnlock, station, decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)).Get() == nullptr
         || station->State != SDK::ECrMegamachineDeviceState::Running || station->bIsLoading
-        || station->CurrentState != SDK::ECrTimelineState::Stopped
-        || station->RegisteredSpawners.Num() != 0 || station->ActiveSpawners.Num() != 0)
+        || REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Stopped
+        || REPLAY_MAPPED_VALUE(RegisteredSpawners, station, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() != 0 || REPLAY_MAPPED_VALUE(ActiveSpawners, station, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() != 0)
     {
         LOG_WARN("Replay: finale station preflight activated=%s prerequisite=%s native-state=%d loading=%s timeline-state=%d registered/active=%d/%d",
             station->bWasActivated ? "yes" : "no",
-            station->ItemNeededToUnlock.Get() != nullptr ? "present" : "missing",
+            REPLAY_MAPPED_VALUE(ItemNeededToUnlock, station, decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)).Get() != nullptr ? "present" : "missing",
             static_cast<int32_t>(station->State), station->bIsLoading ? "yes" : "no",
-            static_cast<int32_t>(station->CurrentState), station->RegisteredSpawners.Num(),
-            station->ActiveSpawners.Num());
+            static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState))), REPLAY_MAPPED_VALUE(RegisteredSpawners, station, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num(),
+            REPLAY_MAPPED_VALUE(ActiveSpawners, station, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num());
         return false;
     }
 
     for (std::size_t index = 0; index < childTimelines.size(); ++index)
     {
         SDK::ACrTimelineEvent* timeline = childTimelines[index];
-        if (timeline != nullptr && timeline->CurrentState == SDK::ECrTimelineState::Stopped
-            && timeline->RegisteredSpawners.Num() == 0 && timeline->ActiveSpawners.Num() == 0)
+        if (timeline != nullptr && REPLAY_MAPPED_VALUE(TimelineCurrentState, timeline, decltype(SDK::ACrTimelineEvent::CurrentState)) == SDK::ECrTimelineState::Stopped
+            && REPLAY_MAPPED_VALUE(RegisteredSpawners, timeline, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() == 0 && REPLAY_MAPPED_VALUE(ActiveSpawners, timeline, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() == 0)
         {
             continue;
         }
 
         LOG_WARN("Replay: finale child preflight index=%llu timeline-state=%d registered/active=%d/%d",
             static_cast<unsigned long long>(index + 1),
-            timeline != nullptr ? static_cast<int32_t>(timeline->CurrentState) : -1,
-            timeline != nullptr ? timeline->RegisteredSpawners.Num() : -1,
-            timeline != nullptr ? timeline->ActiveSpawners.Num() : -1);
+            timeline != nullptr ? static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineCurrentState, timeline, decltype(SDK::ACrTimelineEvent::CurrentState))) : -1,
+            timeline != nullptr ? REPLAY_MAPPED_VALUE(RegisteredSpawners, timeline, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() : -1,
+            timeline != nullptr ? REPLAY_MAPPED_VALUE(ActiveSpawners, timeline, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() : -1);
         return false;
     }
 
@@ -1810,28 +1817,28 @@ bool FE1Finale::VerifyPreparedFinaleState(SDK::UWorld* world,
     int32_t radiationBefore, bool localCoreRequirementRestored)
 {
     auto& facilityState = Replay::FE1Facility::RuntimeState();
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
     const bool completionKnown = FE1Progression::IsForgottenEngineActive(gameState, &globalActive);
     const bool recordKnown = FE1Progression::ReadStationRecord(gameState, &record);
     const int32_t radiationAfter = gameState != nullptr
-        && gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+        && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
     const SDK::ECrMegamachineDeviceState expectedState = localCoreRequirementRestored
         ? SDK::ECrMegamachineDeviceState::MissingParts
         : facilityState.FinaleChildTimelineMask == 0x07
             ? SDK::ECrMegamachineDeviceState::ReadyToStart
             : SDK::ECrMegamachineDeviceState::Running;
     const bool stationActivationValid = record != nullptr
-        && record->bWasActivated != localCoreRequirementRestored;
+        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) != localCoreRequirementRestored;
     const bool stationRecordValid = recordKnown && record != nullptr && stationActivationValid
-        && record->State == expectedState && record->CurrentTime == 0.0f;
+        && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == expectedState && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f;
     LOG_INFO("Replay: finale state verification station=%s local-core-required=%s record-state=%d time=%.3f FE-active=%s radiation-before/after=%d/%d",
         stationRecordValid ? "valid" : "invalid",
         localCoreRequirementRestored ? "yes" : "no",
-        record != nullptr ? static_cast<int32_t>(record->State) : -1,
-        record != nullptr ? record->CurrentTime : -1.0f,
+        record != nullptr ? static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) : -1,
+        record != nullptr ? REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) : -1.0f,
         completionKnown && globalActive ? "Active" : "changed/unknown",
         radiationBefore, radiationAfter);
     return completionKnown && globalActive && stationRecordValid
@@ -1912,7 +1919,7 @@ bool FE1Finale::RecordFinaleActorBeginPlay(SDK::AActor* actor, std::uint8_t acto
 
     SDK::UWorld* world = facilityState.FinaleReplayWorld;
     SDK::ULevel* level = actor->GetLevel();
-    if (level == nullptr || level->OwningWorld != world
+    if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world
         || !Replay::FacilityInspection::GetLevelCellPackageName(level, packageName)
         || *packageName != "3805HNIVPJ4QZD0DISUJO4TOI")
     {

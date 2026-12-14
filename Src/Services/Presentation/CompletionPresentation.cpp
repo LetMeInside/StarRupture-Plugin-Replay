@@ -12,6 +12,7 @@
 
 #include <string>
 #include <new>
+#include <type_traits>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -24,6 +25,9 @@
 #include "Engine_parameters.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -212,7 +216,10 @@ bool CompletionPresentation::CurrentFlowContainsPopup(
         return false;
     }
 
-    const auto& events = flow->CurrentFlow.FlowEvents;
+    auto& currentFlow = REPLAY_MAPPED_VALUE(FlowCurrent, flow,
+        decltype(SDK::UCrFlowSubsystem::CurrentFlow));
+    const auto& events = REPLAY_MAPPED_VALUE(FlowEvents, &currentFlow,
+        decltype(SDK::FCrFlowEventCombinedData::FlowEvents));
     for (int32_t index = 0; index < events.Num(); ++index)
     {
         const SDK::UCrFlowEventBase* event = events[index];
@@ -227,18 +234,21 @@ bool CompletionPresentation::CurrentFlowContainsPopup(
         else
         {
             const auto* popup = static_cast<const SDK::UCrPopupWindowFlowEvent*>(event);
-            const std::string imageClass = popup->Image != nullptr
-                && popup->Image->Class != nullptr
-                ? popup->Image->Class->GetName() : "<null>";
-            const std::string imagePackage = popup->Image != nullptr
-                && popup->Image->Outer != nullptr
-                ? popup->Image->Outer->Name.GetRawString() : "<null>";
-            const std::string imageName = popup->Image != nullptr
-                ? popup->Image->Name.GetRawString() : "<null>";
+            const auto* image = REPLAY_MAPPED_VALUE(PopupImage, popup,
+                decltype(SDK::UCrPopupWindowFlowEvent::Image));
+            const auto& context = REPLAY_MAPPED_VALUE(PopupContext, popup,
+                decltype(SDK::UCrPopupWindowFlowEvent::Context));
+            const auto& contextValue = REPLAY_MAPPED_VALUE(PopupContextValue, popup,
+                decltype(SDK::UCrPopupWindowFlowEvent::ContextValue));
+            const std::string imageClass = image != nullptr && image->Class != nullptr
+                ? image->Class->GetName() : "<null>";
+            const std::string imagePackage = image != nullptr && image->Outer != nullptr
+                ? image->Outer->Name.GetRawString() : "<null>";
+            const std::string imageName = image != nullptr ? image->Name.GetRawString() : "<null>";
             LOG_INFO("Replay: FE1 popup flow-event index=%d matched=%s event-class=%s image-class=%s image-package=%s image-name=%s context=%s value=%s",
                 index, matched ? "yes" : "no", eventClass.c_str(), imageClass.c_str(),
-                imagePackage.c_str(), imageName.c_str(), popup->Context.ToString().c_str(),
-                popup->ContextValue.ToString().c_str());
+                imagePackage.c_str(), imageName.c_str(), context.ToString().c_str(),
+                contextValue.ToString().c_str());
         }
 
         if (matched)
@@ -258,15 +268,25 @@ void CompletionPresentation::ArmReplayWaitBypass(
         != CompletionMessageClassification::SubsequentPlaythrough
         || !candidate.CompletionAccepted
         || candidate.Facility == nullptr || candidate.Facility->Completion == nullptr
-        || candidate.World == nullptr || flow->CurrentFlow.FlowEvents.Num() <= 4)
+        || candidate.World == nullptr)
     {
         return;
     }
 
-    auto* wait = static_cast<SDK::UCrWaitFlowEvent*>(flow->CurrentFlow.FlowEvents[3]);
-    SDK::UCrFlowEventBase* popup = flow->CurrentFlow.FlowEvents[4];
+    auto& currentFlow = REPLAY_MAPPED_VALUE(FlowCurrent, flow,
+        decltype(SDK::UCrFlowSubsystem::CurrentFlow));
+    const auto& events = REPLAY_MAPPED_VALUE(FlowEvents, &currentFlow,
+        decltype(SDK::FCrFlowEventCombinedData::FlowEvents));
+    if (events.Num() <= 4)
+    {
+        return;
+    }
+    auto* wait = static_cast<SDK::UCrWaitFlowEvent*>(events[3]);
+    SDK::UCrFlowEventBase* popup = events[4];
+    const float waitTime = wait != nullptr
+        ? REPLAY_MAPPED_VALUE(WaitTime, wait, decltype(SDK::UCrWaitFlowEvent::Time)) : -1.0f;
     if (wait == nullptr || wait->Class == nullptr
-        || wait->Class->GetName() != "CrWaitFlowEvent" || wait->Time != 58.0f
+        || wait->Class->GetName() != "CrWaitFlowEvent" || waitTime != 58.0f
         || !candidate.Facility->Completion->MatchesPopup(popup))
     {
         return;
@@ -630,9 +650,7 @@ void __fastcall CompletionPresentation::FlowExecuteDetour(
         targetFlow = false;
     }
 
-    const bool wasActive = *reinterpret_cast<const bool*>(
-        reinterpret_cast<const std::uint8_t*>(flow)
-            + NativeApi::Functions().FlowActive.Offset);
+    const bool wasActive = REPLAY_MAPPED_VALUE(FlowActive, flow, bool);
     const bool candidateIsCurrent = candidate.World != nullptr
         && candidate.World == Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf());
     if (candidateIsCurrent && targetFlow && _pendingCompletionFlow.World == candidate.World
@@ -643,9 +661,7 @@ void __fastcall CompletionPresentation::FlowExecuteDetour(
 
     _originalFlowExecute(flow, flowName);
 
-    const bool isActive = *reinterpret_cast<const bool*>(
-        reinterpret_cast<const std::uint8_t*>(flow)
-            + NativeApi::Functions().FlowActive.Offset);
+    const bool isActive = REPLAY_MAPPED_VALUE(FlowActive, flow, bool);
     if (targetFlow)
     {
         const bool accepted = candidateIsCurrent && !wasActive && isActive;
@@ -682,15 +698,12 @@ void __fastcall CompletionPresentation::WaitFlowEventExecuteDetour(
     SDK::UCrWaitFlowEvent* event, SDK::UWorld* world, bool executionFlag)
 {
     const auto* currentEvent = _replayWaitFlow != nullptr
-        ? _replayWaitFlow->CurrentFlowEvent : nullptr;
+        ? REPLAY_MAPPED_VALUE(FlowCurrentEvent, _replayWaitFlow,
+            decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)) : nullptr;
     const auto* currentIndex = _replayWaitFlow != nullptr
-        ? reinterpret_cast<const std::int32_t*>(
-            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow)
-                + NativeApi::Functions().FlowCurrentEventIndex.Offset) : nullptr;
+        ? &REPLAY_MAPPED_VALUE(FlowCurrentEventIndex, _replayWaitFlow, std::int32_t) : nullptr;
     const auto* active = _replayWaitFlow != nullptr
-        ? reinterpret_cast<const bool*>(
-            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow)
-                + NativeApi::Functions().FlowActive.Offset) : nullptr;
+        ? &REPLAY_MAPPED_VALUE(FlowActive, _replayWaitFlow, bool) : nullptr;
     const bool exactReplayWait = event != nullptr && event == _replayWaitEvent
         && world == _replayWaitWorld && world != nullptr
         && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
@@ -706,7 +719,7 @@ void __fastcall CompletionPresentation::WaitFlowEventExecuteDetour(
         return;
     }
 
-    event->World = world;
+    REPLAY_MAPPED_VALUE(WaitWorld, event, decltype(SDK::UCrWaitFlowEvent::World)) = world;
     _replayWaitEvent = nullptr;
     event->Complete();
 #ifdef _DEBUG
@@ -719,27 +732,30 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
     SDK::UCrPopupWindowFlowEvent* event, SDK::UWorld* world, bool executionFlag)
 {
     if (event != nullptr && event->Class != nullptr
-        && event->Class->GetName() == "CrPopupWindowFlowEvent"
-        && (event->ContextValue.ToString() == "FECompleted"
-            || (event->Image != nullptr
-                && event->Image->GetName() == "T_Popup_AfterFe")))
+        && event->Class->GetName() == "CrPopupWindowFlowEvent")
     {
-        const std::string imageClass = event->Image != nullptr
-            && event->Image->Class != nullptr
-            ? event->Image->Class->GetName() : "<null>";
-        const std::string imagePackage = event->Image != nullptr
-            && event->Image->Outer != nullptr
-            ? event->Image->Outer->Name.GetRawString() : "<null>";
-        const std::string imageName = event->Image != nullptr
-            ? event->Image->Name.GetRawString() : "<null>";
-        LOG_INFO("Replay: FE1 popup Execute candidate event-class=%s object=%s image-class=%s image-package=%s image-name=%s context=%s value=%s world-current=%s",
-            event->Class->GetName().c_str(),
-            event->GetName().c_str(),
-            imageClass.c_str(), imagePackage.c_str(), imageName.c_str(),
-            event->Context.ToString().c_str(),
-            event->ContextValue.ToString().c_str(),
-            world != nullptr && world == Replay::FacilityInspection::CurrentWorld(
-                Replay::FacilityLifecycle::RuntimeSelf()) ? "yes" : "no");
+        const auto* image = REPLAY_MAPPED_VALUE(PopupImage, event,
+            decltype(SDK::UCrPopupWindowFlowEvent::Image));
+        const auto& contextValue = REPLAY_MAPPED_VALUE(PopupContextValue, event,
+            decltype(SDK::UCrPopupWindowFlowEvent::ContextValue));
+        if (contextValue.ToString() == "FECompleted"
+            || (image != nullptr && image->GetName() == "T_Popup_AfterFe"))
+        {
+            const auto& context = REPLAY_MAPPED_VALUE(PopupContext, event,
+                decltype(SDK::UCrPopupWindowFlowEvent::Context));
+            const std::string imageClass = image != nullptr && image->Class != nullptr
+                ? image->Class->GetName() : "<null>";
+            const std::string imagePackage = image != nullptr && image->Outer != nullptr
+                ? image->Outer->Name.GetRawString() : "<null>";
+            const std::string imageName = image != nullptr
+                ? image->Name.GetRawString() : "<null>";
+            LOG_INFO("Replay: FE1 popup Execute candidate event-class=%s object=%s image-class=%s image-package=%s image-name=%s context=%s value=%s world-current=%s",
+                event->Class->GetName().c_str(), event->GetName().c_str(),
+                imageClass.c_str(), imagePackage.c_str(), imageName.c_str(),
+                context.ToString().c_str(), contextValue.ToString().c_str(),
+                world != nullptr && world == Replay::FacilityInspection::CurrentWorld(
+                    Replay::FacilityLifecycle::RuntimeSelf()) ? "yes" : "no");
+        }
     }
 
     const FacilityDefinition* facility = FindPopupFacility(event);
@@ -753,11 +769,10 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
     const bool matchingCompletionFlow = _pendingCompletionFlow.World == world
         && _pendingCompletionFlow.Facility == facility;
     const auto* replayFlowEvent = _replayWaitFlow != nullptr
-        ? _replayWaitFlow->CurrentFlowEvent : nullptr;
+        ? REPLAY_MAPPED_VALUE(FlowCurrentEvent, _replayWaitFlow,
+            decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)) : nullptr;
     const auto* replayFlowIndex = _replayWaitFlow != nullptr
-        ? reinterpret_cast<const std::int32_t*>(
-            reinterpret_cast<const std::uint8_t*>(_replayWaitFlow)
-                + NativeApi::Functions().FlowCurrentEventIndex.Offset) : nullptr;
+        ? &REPLAY_MAPPED_VALUE(FlowCurrentEventIndex, _replayWaitFlow, std::int32_t) : nullptr;
     if (matchingCompletionFlow && _replayWaitWorld == world
         && replayFlowEvent == event && replayFlowIndex != nullptr && *replayFlowIndex == 4)
     {

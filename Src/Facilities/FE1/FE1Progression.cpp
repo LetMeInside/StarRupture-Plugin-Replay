@@ -23,7 +23,11 @@
 #include "FE1FoundableCatalog.h"
 #include "FE1InfectionCatalog.h"
 
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
+
 #include <algorithm>
+#include <type_traits>
 #include <cmath>
 #include <string>
 
@@ -304,30 +308,32 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
     state.LocalCompletionPriorWorldLoadIdentity = 0;
     state.LocalCompletionPriorAttemptIdentity = 0;
     const SDK::ULevel* stationLevel = station != nullptr ? station->GetLevel() : nullptr;
-    SDK::UWorld* world = stationLevel != nullptr ? stationLevel->OwningWorld : nullptr;
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    SDK::UWorld* world = stationLevel != nullptr ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(stationLevel)) : nullptr;
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     if (station == nullptr || station->bIsLoading || world == nullptr
         || state.VacancyWorld != world || state.WorldLoadIdentity == 0
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
-        || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
-        || gameState->ForgottenEngineReplicationHelper == nullptr
+        || gameState == nullptr || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
+        || REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState, SDK::ACrForgottenEngineReplicationHelper*) == nullptr
         || !ReadStationRecord(gameState, &record) || record == nullptr)
     {
         return CompletionMessageClassification::Unknown;
     }
 
-    const SDK::ECrMegamachineState globalState = gameState
-        ->ForgottenEngineReplicationHelper->ForgottenEngineState;
+    auto* helper = REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
+        SDK::ACrForgottenEngineReplicationHelper*);
+    const SDK::ECrMegamachineState globalState = REPLAY_MAPPED_VALUE(ForgottenEngineState,
+        helper, decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState));
     if (globalState != SDK::ECrMegamachineState::Inactive
         && globalState != SDK::ECrMegamachineState::Active)
     {
         return CompletionMessageClassification::Unknown;
     }
 
-    state.LocalCompletionPriorRecordState = static_cast<std::uint8_t>(record->State);
-    state.LocalCompletionPriorRecordTime = record->CurrentTime;
-    state.LocalCompletionPriorRecordActivated = record->bWasActivated;
+    state.LocalCompletionPriorRecordState = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
+    state.LocalCompletionPriorRecordTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+    state.LocalCompletionPriorRecordActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
     state.LocalCompletionPriorRecordKnown = true;
     state.LocalCompletionPriorGlobalCompletionActive = globalState
         == SDK::ECrMegamachineState::Active;
@@ -357,24 +363,24 @@ bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
     }
 
     const SDK::ULevel* stationLevel = station != nullptr ? station->GetLevel() : nullptr;
-    SDK::UWorld* world = stationLevel != nullptr ? stationLevel->OwningWorld : nullptr;
+    SDK::UWorld* world = stationLevel != nullptr ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(stationLevel)) : nullptr;
     if (!GameplayAuthorityService::AllowsGameplayMutation(world))
     {
         return false;
     }
 
     auto& facilityState = FE1Facility::RuntimeState();
-    if (station == nullptr || station->CurrentState != SDK::ECrTimelineState::Completed
+    if (station == nullptr || REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Completed
         || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
         LOG_WARN("Replay: FE1 native completion lacked exact terminal state or current-world ownership");
         return false;
     }
 
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     const SDK::ECrMegamachineState currentGlobalState = gameState != nullptr
-        && gameState->ForgottenEngineReplicationHelper != nullptr
-        ? gameState->ForgottenEngineReplicationHelper->ForgottenEngineState
+        && REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState, SDK::ACrForgottenEngineReplicationHelper*) != nullptr
+        ? REPLAY_MAPPED_VALUE(ForgottenEngineState, REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState, SDK::ACrForgottenEngineReplicationHelper*), decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState))
         : SDK::ECrMegamachineState::Undefined;
     const bool currentGlobalActive = currentGlobalState == SDK::ECrMegamachineState::Active;
     if (!MatchesCapturedLocalCompletion(facilityState, station, currentGlobalActive))
@@ -500,20 +506,20 @@ bool FE1Progression::HasNewTerminalStationRecord(SDK::UWorld* world,
     const FacilityRuntimeState& state)
 {
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (!GameplayAuthorityService::AllowsGameplayMutation(world)
-        || gameState == nullptr || gameState->Role != SDK::ENetRole::ROLE_Authority
-        || !ReadStationRecord(gameState, &record) || record == nullptr || !record->bWasActivated
-        || (record->State != SDK::ECrMegamachineDeviceState::ReadyToStart
-            && record->State != SDK::ECrMegamachineDeviceState::Running)
-        || !std::isfinite(record->CurrentTime) || record->CurrentTime <= 0.0f)
+        || gameState == nullptr || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
+        || !ReadStationRecord(gameState, &record) || record == nullptr || !REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))
+        || (REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) != SDK::ECrMegamachineDeviceState::ReadyToStart
+            && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) != SDK::ECrMegamachineDeviceState::Running)
+        || !std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime))) || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) <= 0.0f)
     {
         return false;
     }
 
-    return static_cast<std::uint8_t>(record->State) != state.PendingCompletionPriorRecordState
-        || record->CurrentTime != state.PendingCompletionPriorRecordTime
-        || record->bWasActivated != state.PendingCompletionPriorRecordActivated;
+    return static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) != state.PendingCompletionPriorRecordState
+        || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) != state.PendingCompletionPriorRecordTime
+        || REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) != state.PendingCompletionPriorRecordActivated;
 }
 
 /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
@@ -644,23 +650,23 @@ void FE1Progression::HandleIncompleteReplaySaveLoad(SDK::UWorld* world,
 {
     auto& facilityState = FE1Facility::RuntimeState();
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (ReadStationRecord(gameState, &record) && record != nullptr
-        && record->CurrentTime == 0.0f
-        && (record->State == SDK::ECrMegamachineDeviceState::MissingParts
-            || record->State == SDK::ECrMegamachineDeviceState::ReadyToStart))
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f
+        && (REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::MissingParts
+            || REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::ReadyToStart))
     {
-        const std::uint8_t targetState = static_cast<std::uint8_t>(record->State);
-        const bool targetActivated = record->bWasActivated;
+        const std::uint8_t targetState = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
+        const bool targetActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
         Replay::FacilityLifecycle::ConsumeSaveLoad(facilityState);
         FE1Finale::PrepareIncompleteReplayRestoration(world, targetState, targetActivated);
         return;
     }
 
-    if (record != nullptr && record->bWasActivated && std::isfinite(record->CurrentTime)
-        && record->CurrentTime >= 0.0f
-        && (record->State == SDK::ECrMegamachineDeviceState::Starting
-            || record->State == SDK::ECrMegamachineDeviceState::AlienFormDetected))
+    if (record != nullptr && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) && std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)))
+        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) >= 0.0f
+        && (REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::Starting
+            || REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::AlienFormDetected))
     {
         Replay::FacilityLifecycle::ConsumeSaveLoad(facilityState);
         FE1Finale::PrepareInterruptedFinaleRecovery(world);
@@ -752,14 +758,14 @@ void FE1Progression::ObserveDeferredFoundableRepresentation(
 /** Denies the reset if the authored generator actor is resident in either FE1 cell. */
 bool FE1Progression::ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UWorld* world)
 {
-    if (world == nullptr || world->Levels.Num() == 0)
+    if (world == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(world)).Num() == 0)
     {
         return false;
     }
 
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
-        if (level == nullptr || level->OwningWorld != world)
+        if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world)
         {
             return false;
         }
@@ -789,14 +795,14 @@ bool FE1Progression::ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UW
 /** Denies door mutation unless the three cells containing persistent FE1 doors are unloaded. */
 bool FE1Progression::ConfirmNoResidentFE1Doors(SDK::UWorld* world)
 {
-    if (world == nullptr || world->Levels.Num() == 0)
+    if (world == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(world)).Num() == 0)
     {
         return false;
     }
 
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
-        if (level == nullptr || level->OwningWorld != world)
+        if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world)
         {
             return false;
         }
@@ -886,15 +892,17 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifySavedProg
     SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     bool globalActive = false;
     if (gameState == nullptr || !IsForgottenEngineActive(gameState, &globalActive))
     {
         return SavedProgressionClassification::Unknown;
     }
 
-    const SDK::ECrMegamachineState globalState = gameState
-        ->ForgottenEngineReplicationHelper->ForgottenEngineState;
+    auto* helper = REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
+        SDK::ACrForgottenEngineReplicationHelper*);
+    const SDK::ECrMegamachineState globalState = REPLAY_MAPPED_VALUE(ForgottenEngineState,
+        helper, decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState));
     if (globalState == SDK::ECrMegamachineState::Inactive)
     {
         return ClassifyOriginalProgression(gameState);
@@ -916,7 +924,7 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifyOriginalP
 {
     SDK::FMegamachineTimelineDeviceSaveData* localRecord = nullptr;
     if (ReadStationRecord(gameState, &localRecord) && localRecord != nullptr
-        && (!std::isfinite(localRecord->CurrentTime) || localRecord->CurrentTime < 0.0f
+        && (!std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, localRecord, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime))) || REPLAY_MAPPED_VALUE(TimelineDeviceTime, localRecord, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) < 0.0f
             || IsTerminalStationCheckpoint(*localRecord)
             || IsLegacyCompletedVanillaRecord(*localRecord)))
     {
@@ -1000,12 +1008,12 @@ bool FE1Progression::IsLegacyCompletedVanillaRecord(
 bool FE1Progression::PublishTerminalStationCheckpoint(
     SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world)
 {
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (station == nullptr || world == nullptr
         || !GameplayAuthorityService::AllowsGameplayMutation(world) || station->bIsLoading
-        || station->CurrentState != SDK::ECrTimelineState::Completed
+        || REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Completed
         || station->GetProgress() < 1.0f || gameState == nullptr
-        || gameState->Role != SDK::ENetRole::ROLE_Authority
+        || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
         return false;
@@ -1141,9 +1149,9 @@ void FE1Progression::StagePendingLocalCompletion(FacilityRuntimeState& state,
 bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     const SDK::ENetRole role = gameState == nullptr
-        ? SDK::ENetRole::ROLE_None : gameState->Role;
+        ? SDK::ENetRole::ROLE_None : (*NativeApi::Functions().Mapped.ActorRole.In(gameState));
     const SavedProgressionClassification classification = ClassifySavedProgression(world);
     const bool authoritative = role == SDK::ENetRole::ROLE_Authority;
     const bool completedLocalPlaythrough = classification
@@ -1222,12 +1230,12 @@ bool FE1Progression::IsForgottenEngineActive(SDK::ACrGameStateBase* gameState,
     bool* active)
 {
     if (active == nullptr || gameState == nullptr
-        || gameState->ForgottenEngineReplicationHelper == nullptr)
+        || REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState, SDK::ACrForgottenEngineReplicationHelper*) == nullptr)
     {
         return false;
     }
 
-    *active = gameState->ForgottenEngineReplicationHelper->ForgottenEngineState
+    *active = REPLAY_MAPPED_VALUE(ForgottenEngineState, REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState, SDK::ACrForgottenEngineReplicationHelper*), decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState))
         == SDK::ECrMegamachineState::Active;
     return true;
 }
@@ -1246,8 +1254,8 @@ bool FE1Progression::ReadStationRecord(SDK::ACrGameStateBase* gameState,
     stationGuid.B = static_cast<std::int32_t>(0x4354DEA6u);
     stationGuid.C = static_cast<std::int32_t>(0x91B4FA9Fu);
     stationGuid.D = static_cast<std::int32_t>(0xE5D0CD88u);
-    auto entry = gameState->MegamachineTimelineDevices.Find(stationGuid, Replay::FacilityInspection::EqualGuid);
-    if (entry == end(gameState->MegamachineTimelineDevices))
+    auto entry = REPLAY_MAPPED_VALUE(MegamachineTimelineDevices, gameState, decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices)).Find(stationGuid, Replay::FacilityInspection::EqualGuid);
+    if (entry == end(REPLAY_MAPPED_VALUE(MegamachineTimelineDevices, gameState, decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices))))
     {
         return false;
     }
@@ -1319,10 +1327,10 @@ int32_t FE1Progression::GetRedKeycardShortcutIndex(const SDK::FGuid& guid)
 bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || gameState == nullptr
-        || gameState->Role != SDK::ENetRole::ROLE_Authority
+        || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
         return false;
@@ -1345,7 +1353,7 @@ bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
 bool FE1Progression::IsControlCenterEntranceOpened(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (gameState == nullptr)
     {
         return false;
@@ -1356,8 +1364,8 @@ bool FE1Progression::IsControlCenterEntranceOpened(SDK::UWorld* world)
     entranceGuid.B = static_cast<std::int32_t>(0x4CA1BD94u);
     entranceGuid.C = static_cast<std::int32_t>(0x176167A4u);
     entranceGuid.D = static_cast<std::int32_t>(0x7100C537u);
-    auto entry = gameState->MegamachineDoors.Find(entranceGuid, Replay::FacilityInspection::EqualGuid);
-    if (entry != end(gameState->MegamachineDoors) && entry->Value().bWasOpened)
+    auto entry = REPLAY_MAPPED_VALUE(MegamachineDoors, gameState, decltype(SDK::ACrGameStateBase::MegamachineDoors)).Find(entranceGuid, Replay::FacilityInspection::EqualGuid);
+    if (entry != end(REPLAY_MAPPED_VALUE(MegamachineDoors, gameState, decltype(SDK::ACrGameStateBase::MegamachineDoors))) && REPLAY_MAPPED_VALUE(DoorSaveWasOpened, &entry->Value(), decltype(SDK::FMegamachineDoorSaveData::bWasOpened)))
     {
         return true;
     }
@@ -1411,22 +1419,22 @@ void FE1Progression::CollectRedKeycardDiagnosticEvidence(
     snapshot->restrictionActive = restrictionActive;
     snapshot->queriedDoorState = static_cast<std::int8_t>(queriedDoor->GetState());
     SDK::UWorld* world = FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf());
-    if (world == nullptr || world->GameState == nullptr)
+    if (world == nullptr || (*NativeApi::Functions().Mapped.WorldGameState.In(world)) == nullptr)
     {
         return;
     }
 
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FGuid entranceGuid{};
     entranceGuid.A = static_cast<std::int32_t>(0xE3981523u);
     entranceGuid.B = static_cast<std::int32_t>(0x4CA1BD94u);
     entranceGuid.C = static_cast<std::int32_t>(0x176167A4u);
     entranceGuid.D = static_cast<std::int32_t>(0x7100C537u);
-    auto entry = gameState->MegamachineDoors.Find(entranceGuid, Replay::FacilityInspection::EqualGuid);
-    snapshot->persistentRecord = entry == end(gameState->MegamachineDoors) ? 0 : 1;
-    if (entry != end(gameState->MegamachineDoors))
+    auto entry = REPLAY_MAPPED_VALUE(MegamachineDoors, gameState, decltype(SDK::ACrGameStateBase::MegamachineDoors)).Find(entranceGuid, Replay::FacilityInspection::EqualGuid);
+    snapshot->persistentRecord = entry == end(REPLAY_MAPPED_VALUE(MegamachineDoors, gameState, decltype(SDK::ACrGameStateBase::MegamachineDoors))) ? 0 : 1;
+    if (entry != end(REPLAY_MAPPED_VALUE(MegamachineDoors, gameState, decltype(SDK::ACrGameStateBase::MegamachineDoors))))
     {
-        snapshot->savedWasOpened = entry->Value().bWasOpened ? 1 : 0;
+        snapshot->savedWasOpened = REPLAY_MAPPED_VALUE(DoorSaveWasOpened, &entry->Value(), decltype(SDK::FMegamachineDoorSaveData::bWasOpened)) ? 1 : 0;
     }
 
     SDK::ACrMegamachineDoor* entrance = nullptr;
@@ -1463,7 +1471,7 @@ bool FE1Progression::FindResidentPoweredEntrance(SDK::UWorld* world,
 
     *entrance = nullptr;
     std::size_t matches = 0;
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
         FindPoweredEntranceInLevel(world, level, entrance, &matches);
     }
@@ -1580,14 +1588,16 @@ void FE1Progression::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UW
         static_cast<std::uint32_t>(spawnerGuid.B), static_cast<std::uint32_t>(spawnerGuid.C),
         static_cast<std::uint32_t>(spawnerGuid.D)) || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || !GameplayAuthorityService::AllowsGameplayMutation(world)
-        || spawner->Role != SDK::ENetRole::ROLE_Authority
+        || (*NativeApi::Functions().Mapped.ActorRole.In(spawner)) != SDK::ENetRole::ROLE_Authority
         || !Replay::FacilityInspection::IsActorClass(spawner, "AbstractMassEnemySpawner")
         || !ReplayConfig::ReadDisableCommonAliens(FacilityLifecycle::RuntimeSelf()))
     {
         return;
     }
 
-    auto& timer = static_cast<SDK::AAbstractMassEnemySpawner*>(spawner)->CreateMassEntityTimer;
+    auto* massSpawner = static_cast<SDK::AAbstractMassEnemySpawner*>(spawner);
+    auto& timer = REPLAY_MAPPED_VALUE(SpawnerTimer, massSpawner,
+        decltype(SDK::AAbstractMassEnemySpawner::CreateMassEntityTimer));
     if (timer.Handle == 0)
     {
         return;
@@ -1629,7 +1639,7 @@ void FE1Progression::ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor)
         return;
     }
 
-    SDK::UWorld* actorWorld = actorLevel->OwningWorld;
+    SDK::UWorld* actorWorld = (*NativeApi::Functions().Mapped.LevelOwningWorld.In(actorLevel));
 #ifdef _DEBUG
     SuppressNonEventSpawner(spawner, actorWorld, spawnerGuid);
 #endif
@@ -1729,8 +1739,8 @@ void FE1Progression::ObserveUnresolvedIdentity(SDK::AActor* actor,
         return;
     }
 
-    const SDK::FVector location = actor->RootComponent == nullptr
-        ? SDK::FVector{} : actor->RootComponent->K2_GetComponentLocation();
+    const SDK::FVector location = (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor)) == nullptr
+        ? SDK::FVector{} : (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor))->K2_GetComponentLocation();
     LOG_INFO("Replay: incidental %s observation actor=%s native-guid=%08X-%08X-%08X-%08X position=(%.1f,%.1f,%.1f); records are not assumed related",
         isUnresolvedBVent ? "authored-B-vent" : "unattributed-GUID",
         actor->GetFullName().c_str(), static_cast<unsigned int>(spawnerGuid.A),
@@ -1750,8 +1760,8 @@ void FE1Progression::ObserveResetSpawnerBeginPlay(SDK::AActor* actor,
     }
 
     auto* massSpawner = static_cast<SDK::AMassEnemyAiSpawner*>(actor);
-    const SDK::FVector location = actor->RootComponent == nullptr
-        ? SDK::FVector{} : actor->RootComponent->K2_GetComponentLocation();
+    const SDK::FVector location = (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor)) == nullptr
+        ? SDK::FVector{} : (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor))->K2_GetComponentLocation();
     LOG_INFO("Replay: reset spawner native BeginPlay identity=%s guid=%08X-%08X-%08X-%08X state=%d active=%d spawned=%d location=(%.1f,%.1f,%.1f)",
         actor->GetFullName().c_str(), static_cast<unsigned int>(spawnerGuid.A),
         static_cast<unsigned int>(spawnerGuid.B), static_cast<unsigned int>(spawnerGuid.C),

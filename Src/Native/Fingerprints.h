@@ -18,9 +18,17 @@ namespace UC { template <class T> class TArray; }
 namespace SDK
 {
     class AActor;
+    class AGameModeBase;
+    class AGameStateBase;
+    class AController;
+    class APawn;
+    class APlayerState;
+    class USceneComponent;
+    class ULevel;
     class UWorld;
     class UEngine;
     class UMassSignalSubsystem;
+    enum class ENetRole : std::uint8_t;
 }
 
 #include "plugin_map.h"
@@ -49,6 +57,7 @@ struct MappedReplayFields
     PluginField<void> InfectionActors;
     PluginField<void> MapMenuDataReplicationHelper;
     PluginField<void> MegamachineDoors;
+    PluginField<void> MegamachineDevicesCustomData;
     PluginField<void> MegamachineTimelineDevices;
     PluginField<void> RadiationLevel;
     PluginField<void> ItemNeededToUnlock;
@@ -58,6 +67,7 @@ struct MappedReplayFields
     PluginField<void> SimpleItemCount;
     PluginField<void> SimpleItemDataBase;
     PluginField<void> SimpleItemId;
+    PluginField<void> ItemIdHandle;
     PluginField<void> SpawnRequestGuid;
     PluginField<void> EntityConfigDataPath;
     PluginField<void> FlowEvents;
@@ -69,6 +79,10 @@ struct MappedReplayFields
     PluginField<void> StorageItem;
     PluginField<void> StorageItemTypeFilter;
     PluginField<void> StorageOwnerSlot;
+    PluginField<void> StorageSlotId;
+    PluginField<void> StorageColumn;
+    PluginField<void> StorageRow;
+    PluginField<void> StorageDisabled;
     PluginField<void> InfectionDestroyed;
     PluginField<void> DoorInsideState;
     PluginField<void> DoorOutsideState;
@@ -83,6 +97,8 @@ struct MappedReplayFields
     PluginField<void> ItemUiType;
     PluginField<void> FlowCurrent;
     PluginField<void> FlowCurrentEvent;
+    PluginField<void> FlowCurrentEventIndex;
+    PluginField<void> FlowActive;
     PluginField<void> MassEntityHandle;
     PluginField<void> PersistentHandleMap;
     PluginField<void> PersistentIdMap;
@@ -92,24 +108,25 @@ struct MappedReplayFields
     PluginField<void> WaitTime;
     PluginField<void> WaitWorld;
     PluginField<void> MassActorFragmentActor;
+    PluginField<void> InventoryType;
+    PluginField<void> BuildingMassActorComponent;
     PluginField<void> DoorLiveWasOpened;
-    PluginField<void> WorldGameState;
+    PluginField<SDK::AGameStateBase*> WorldGameState;
     PluginField<void> LevelActors;
     PluginField<void> FunctionFlags;
     PluginField<void> ChildProperties;
     PluginField<void> ParmsSize;
-    PluginField<void> WorldAuthorityGameMode;
-    PluginField<void> WorldLevels;
-    PluginField<void> WorldMakingVisibleLevels;
-    PluginField<void> WorldMakingInvisibleLevels;
-    PluginField<void> LevelOwningWorld;
-    PluginField<void> BaseGameStateAuthorityGameMode;
-    PluginField<void> BaseGameStatePlayerArray;
-    PluginField<void> BaseGameModeGameState;
-    PluginField<void> ActorRole;
-    PluginField<void> ActorRootComponent;
-    PluginField<void> ControllerPawn;
-    PluginField<void> ControllerPlayerState;
+    PluginField<SDK::AGameModeBase*> WorldAuthorityGameMode;
+    PluginField<UC::TArray<SDK::ULevel*>> WorldLevels;
+    PluginField<UC::TArray<SDK::ULevel*>> WorldMakingVisibleLevels;
+    PluginField<UC::TArray<SDK::ULevel*>> WorldMakingInvisibleLevels;
+    PluginField<SDK::UWorld*> LevelOwningWorld;
+    PluginField<SDK::AGameModeBase*> BaseGameStateAuthorityGameMode;
+    PluginField<UC::TArray<SDK::APlayerState*>> BaseGameStatePlayerArray;
+    PluginField<SDK::ENetRole> ActorRole;
+    PluginField<SDK::USceneComponent*> ActorRootComponent;
+    PluginField<SDK::APawn*> ControllerPawn;
+    PluginField<SDK::APlayerState*> ControllerPlayerState;
 };
 
 /** Carries validated scan results from OnPluginLoadHooks into PluginInit. */
@@ -156,9 +173,6 @@ struct ResolvedAddresses
     std::uintptr_t MainEngineCompleted = 0;
     std::uintptr_t FlowExecute = 0;
     std::uintptr_t FlowDeactivate = 0;
-    ResolvedNativeField FlowCurrentEventIndex;
-    ResolvedNativeField FlowActive;
-    std::uint32_t FlowSubsystemSize = 0;
     std::uintptr_t PopupExecute = 0;
     std::uintptr_t WaitFlowEventExecute = 0;
     std::uintptr_t ShowInfoPopupWindow = 0;
@@ -175,6 +189,7 @@ struct ResolvedAddresses
     ResolvedNativeField LiveFinishedSpawnerGuids;
     ResolvedNativeField SpawnerFinishedFlag;
     std::uint32_t SpawnerFragmentSize = 0;
+    std::uint32_t MassActorFragmentSize = 0;
     ResolvedNativeField HandlerSpawners;
     ResolvedNativeField MassEntityManager;
     ResolvedNativeField SpawnRequests;
@@ -233,6 +248,44 @@ private:
 
     /** Checks the saved progression and live timeline and Flow members used by Replay. */
     static bool VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves GameState containers and FE1 replication-helper members. */
+    static bool ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves door and timeline save-data members used by FE1 reset and finale behavior. */
+    static bool ResolveMappedSavedFacilityFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves the timeline event state and spawner containers. */
+    static bool ResolveMappedTimelineFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves public flow, wait and popup identity fields for mapped consumers. */
+    static bool ResolveMappedPublicFlowFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+    /** Resolves remaining spawner, infection, and saved-Mass fields once for common consumers. */
+    static bool ResolveMappedSpawnerAndInfectionFields(IPluginSelf* self,
+        IPluginHookScanner* scanner, ResolvedAddresses& addresses);
+    /** Resolves the native MassActor fragment field and its live struct-size bound. */
+    static bool ResolveMappedMassActorFragment(IPluginSelf* self,
+        IPluginHookScanner* scanner, ResolvedAddresses& addresses);
+    /** Resolves the inventory fragments, storage components, and inventory array field. */
+    static bool ResolveMappedInventoryFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+    /** Resolves each consumed FCrStorageItem member using its native struct declaration. */
+    static bool ResolveMappedStorageItemFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+    /** Resolves the consumed FAuSimpleItem and item database fields. */
+    static bool ResolveMappedItemDataFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+    /** Resolves both persistent identity maps on their existing subsystem owner. */
+    static bool ResolveMappedPersistentIdFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves private flow state against the live class size and accepted native candidates. */
+    static bool ResolveFlowFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
     /** Checks the Mass storage, item and persistent registry members used by Replay. */

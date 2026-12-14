@@ -1,7 +1,9 @@
 /** Implements bounded native inspection without retaining objects or requesting streaming. */
+#include "Native/NativeApi.h"
 #include "FacilityInspection.h"
 
 #include <cstring>
+#include <type_traits>
 
 #include "plugin_interface.h"
 
@@ -15,6 +17,9 @@
 #include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -46,11 +51,11 @@ bool FacilityInspection::IsLevelResidentInWorld(SDK::UWorld* world,
         return false;
     }
 
-    for (SDK::ULevel* loadedLevel : world->Levels)
+    for (SDK::ULevel* loadedLevel : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
         if (loadedLevel == level)
         {
-            return level->OwningWorld == world;
+            return (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) == world;
         }
     }
 
@@ -70,7 +75,7 @@ bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
     {
         for (SDK::ULevel* level : levels)
         {
-            if (level == nullptr || level->OwningWorld != world)
+            if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world)
             {
                 return true;
             }
@@ -90,9 +95,9 @@ bool FacilityInspection::AreAuthoredCellsUnloaded(SDK::UWorld* world,
         return false;
     };
 
-    return !containsRelevantCell(world->Levels)
-        && !containsRelevantCell(world->MakingVisibleLevels)
-        && !containsRelevantCell(world->MakingInvisibleLevels);
+    return !containsRelevantCell((*NativeApi::Functions().Mapped.WorldLevels.In(world)))
+        && !containsRelevantCell((*NativeApi::Functions().Mapped.WorldMakingVisibleLevels.In(world)))
+        && !containsRelevantCell((*NativeApi::Functions().Mapped.WorldMakingInvisibleLevels.In(world)));
 }
 
 /** Checks a native base class using the supplied actor's reflected hierarchy only. */
@@ -124,7 +129,8 @@ bool FacilityInspection::ReadSpawnerGuid(const SDK::ACrAISpawner* spawner,
         return false;
     }
 
-    *spawnerGuid = spawner->SpawnerGuid;
+    *spawnerGuid = REPLAY_MAPPED_VALUE(AiSpawnerGuid, spawner,
+        decltype(SDK::ACrAISpawner::SpawnerGuid));
     const SDK::FGuid invalidGuid{};
     return !EqualGuid(*spawnerGuid, invalidGuid);
 }

@@ -1,4 +1,5 @@
 /** Owns native card hook installation, policy dispatch, forwarding and retirement. */
+#include "Native/NativeApi.h"
 #include "KeycardInterception.h"
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
@@ -68,7 +69,7 @@ bool __fastcall KeycardInterception::HasRequiredCardDetour(
     const auto policies = FacilityRegistry::Definitions();
     bool restrictionActive = false;
     const SDK::ULevel* level = door != nullptr ? door->GetLevel() : nullptr;
-    SDK::UWorld* world = level != nullptr ? level->OwningWorld : nullptr;
+    SDK::UWorld* world = level != nullptr ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) : nullptr;
     if (GameplayAuthorityService::AllowsGameplayMutation(world))
     {
         for (const FacilityDefinition* facility : policies)

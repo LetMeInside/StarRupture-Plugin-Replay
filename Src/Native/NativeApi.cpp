@@ -8,6 +8,12 @@
 #undef max
 #include "CoreUObject_classes.hpp"
 #include "CoreUObject_structs.hpp"
+#include "AuItems_classes.hpp"
+#include "AuActorPlacement_classes.hpp"
+#include "Chimera_classes.hpp"
+#include "Chimera_structs.hpp"
+#include "MassAIPrototypeEnemyRuntime_classes.hpp"
+#include "MassActors_structs.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
@@ -232,6 +238,7 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.LiveFinishedSpawnerGuids = addresses.LiveFinishedSpawnerGuids;
     candidate.SpawnerFinishedFlag = addresses.SpawnerFinishedFlag;
     candidate.SpawnerFragmentSize = addresses.SpawnerFragmentSize;
+    candidate.MassActorFragmentSize = addresses.MassActorFragmentSize;
     candidate.HandlerSpawners = addresses.HandlerSpawners;
     candidate.MassEntityManager = addresses.MassEntityManager;
     candidate.SpawnRequests = addresses.SpawnRequests;
@@ -265,9 +272,6 @@ void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddre
 {
     candidate.FlowExecute = reinterpret_cast<FlowExecuteFunction>(addresses.FlowExecute);
     candidate.FlowDeactivate = reinterpret_cast<FlowDeactivateFunction>(addresses.FlowDeactivate);
-    candidate.FlowCurrentEventIndex = addresses.FlowCurrentEventIndex;
-    candidate.FlowActive = addresses.FlowActive;
-    candidate.FlowSubsystemSize = addresses.FlowSubsystemSize;
     candidate.PopupExecute = reinterpret_cast<PopupExecuteFunction>(addresses.PopupExecute);
     candidate.WaitFlowEventExecute = reinterpret_cast<WaitFlowEventExecuteFunction>(addresses.WaitFlowEventExecute);
     candidate.ShowInfoPopupWindow = reinterpret_cast<ShowInfoPopupWindowFunction>(addresses.ShowInfoPopupWindow);
@@ -277,8 +281,96 @@ void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddre
 }
 #endif
 
+template <typename T>
+bool NativeApi::IsMappedFieldLayout(const PluginField<void>& field)
+{
+    return field.offset >= 0 && field.resolvedSize == sizeof(T)
+        && field.offset % alignof(T) == 0;
+}
+
+bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions)
+{
+    return IsMappedFieldLayout<SDK::ACrForgottenEngineReplicationHelper*>(functions.Mapped.GameStateForgottenEngineHelper)
+        && IsMappedFieldLayout<SDK::ACrMapMenuDataReplicationHelper*>(functions.Mapped.MapMenuDataReplicationHelper)
+        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDoors)>(functions.Mapped.MegamachineDoors)
+        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDevicesCustomData)>(functions.Mapped.MegamachineDevicesCustomData)
+        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices)>(functions.Mapped.MegamachineTimelineDevices)
+        && IsMappedFieldLayout<decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState)>(functions.Mapped.ForgottenEngineState)
+        && IsMappedFieldLayout<decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)>(functions.Mapped.RadiationLevel)
+        && IsMappedFieldLayout<decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)>(functions.Mapped.ItemNeededToUnlock)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Inside)>(functions.Mapped.DoorInsideState)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Outside)>(functions.Mapped.DoorOutsideState)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bWasOpened)>(functions.Mapped.DoorSaveWasOpened)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bExternalLock)>(functions.Mapped.DoorExternalLock)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::bWasUnlocked)>(functions.Mapped.DoorUnlocked)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)>(functions.Mapped.TimelineDeviceActivated)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::State)>(functions.Mapped.TimelineDeviceState)
+        && IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)>(functions.Mapped.TimelineDeviceTime)
+        && IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::ActiveSpawners)>(functions.Mapped.ActiveSpawners)
+        && IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::RegisteredSpawners)>(functions.Mapped.RegisteredSpawners)
+        && IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::CurrentState)>(functions.Mapped.TimelineCurrentState)
+        && IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlow)>(functions.Mapped.FlowCurrent)
+        && IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)>(functions.Mapped.FlowCurrentEvent)
+        && IsMappedFieldLayout<std::int32_t>(functions.Mapped.FlowCurrentEventIndex)
+        && IsMappedFieldLayout<bool>(functions.Mapped.FlowActive)
+        && IsMappedFieldLayout<decltype(SDK::FCrFlowEventCombinedData::FlowEvents)>(functions.Mapped.FlowEvents)
+        && IsMappedFieldLayout<decltype(SDK::UCrWaitFlowEvent::Time)>(functions.Mapped.WaitTime)
+        && IsMappedFieldLayout<decltype(SDK::UCrWaitFlowEvent::World)>(functions.Mapped.WaitWorld)
+        && IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::Image)>(functions.Mapped.PopupImage)
+        && IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::Context)>(functions.Mapped.PopupContext)
+        && IsMappedFieldLayout<decltype(SDK::UCrPopupWindowFlowEvent::ContextValue)>(functions.Mapped.PopupContextValue)
+        && AreMappedRegenerationFieldsComplete(functions)
+        && AreMappedInventoryFieldsComplete(functions);
+}
+
+bool NativeApi::AreMappedRegenerationFieldsComplete(const NativeFunctions& functions)
+{
+    return IsMappedFieldLayout<decltype(SDK::AAbstractMassEnemySpawner::CreateMassEntityTimer)>(functions.Mapped.SpawnerTimer)
+        && IsMappedFieldLayout<decltype(SDK::AAuAPSimpleMassSpawner::Guid)>(functions.Mapped.SimpleSpawnerGuid)
+        && IsMappedFieldLayout<decltype(SDK::ACrAISpawner::SpawnerGuid)>(functions.Mapped.AiSpawnerGuid)
+        && IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::InfectionActors)>(functions.Mapped.InfectionActors)
+        && IsMappedFieldLayout<decltype(SDK::FInfectionActorSaveData::bWasDestroyed)>(functions.Mapped.InfectionDestroyed)
+        && IsMappedFieldLayout<decltype(SDK::FCrAISpawnRequestData::SpawnerGuid)>(functions.Mapped.SpawnRequestGuid)
+        && IsMappedFieldLayout<decltype(SDK::FCrEntitySpawnData::EntityConfigDataPath)>(functions.Mapped.EntityConfigDataPath)
+        && IsMappedFieldLayout<decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnerGuid)
+        && IsMappedFieldLayout<decltype(SDK::FCrMassPersistentEntityID::ID)>(functions.Mapped.PersistentEntityId)
+        && IsMappedFieldLayout<decltype(SDK::FMassActorFragment::Actor)>(functions.Mapped.MassActorFragmentActor)
+        && functions.MassActorFragmentSize != 0
+        && static_cast<std::uint32_t>(functions.Mapped.MassActorFragmentActor.offset)
+            <= functions.MassActorFragmentSize
+        && functions.Mapped.MassActorFragmentActor.resolvedSize
+            <= functions.MassActorFragmentSize
+                - static_cast<std::uint32_t>(functions.Mapped.MassActorFragmentActor.offset);
+}
+
+bool NativeApi::AreMappedInventoryFieldsComplete(const NativeFunctions& functions)
+{
+    return IsMappedFieldLayout<decltype(SDK::FCrInventoryFragment::InputInventoryContainer)>(functions.Mapped.InventoryInput)
+        && IsMappedFieldLayout<decltype(SDK::FCrInventoryFragment::MainInventoryContainer)>(functions.Mapped.InventoryMain)
+        && IsMappedFieldLayout<decltype(SDK::FCrItemsStorageContainer::Items)>(functions.Mapped.StorageItems)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::SlotID)>(functions.Mapped.StorageSlotId)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Item)>(functions.Mapped.StorageItem)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Column)>(functions.Mapped.StorageColumn)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::Row)>(functions.Mapped.StorageRow)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::OwnerSlot)>(functions.Mapped.StorageOwnerSlot)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::ItemTypeFilter)>(functions.Mapped.StorageItemTypeFilter)
+        && IsMappedFieldLayout<decltype(SDK::FCrStorageItem::bIsDisabled)>(functions.Mapped.StorageDisabled)
+        && IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::ItemId)>(functions.Mapped.SimpleItemId)
+        && IsMappedFieldLayout<decltype(SDK::FAuItemId::Handle)>(functions.Mapped.ItemIdHandle)
+        && IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::ItemDataBase)>(functions.Mapped.SimpleItemDataBase)
+        && IsMappedFieldLayout<decltype(SDK::FAuSimpleItem::Count)>(functions.Mapped.SimpleItemCount)
+        && IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::StackingType)>(functions.Mapped.ItemStackingType)
+        && IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::MaxStack)>(functions.Mapped.ItemMaxStack)
+        && IsMappedFieldLayout<decltype(SDK::UAuItemDataBase::UIItemType)>(functions.Mapped.ItemUiType)
+        && IsMappedFieldLayout<decltype(SDK::UCrBuildingItemStorageComponent::InventoryType)>(functions.Mapped.InventoryType)
+        && IsMappedFieldLayout<decltype(SDK::UCrBuildingItemStorageComponent::MassActorComponent)>(functions.Mapped.BuildingMassActorComponent)
+        && IsMappedFieldLayout<decltype(SDK::UCrMassActorComponent::EntityHandle)>(functions.Mapped.MassEntityHandle)
+        && IsMappedFieldLayout<decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap)>(functions.Mapped.PersistentIdMap)
+        && IsMappedFieldLayout<decltype(SDK::UCrMassPersistentIDSubsystem::HandleIDMap)>(functions.Mapped.PersistentHandleMap);
+}
+
 /** Confirms every generally required binding and the applicable presentation bindings. */
-bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
+bool NativeApi::AreNativeFunctionBindingsComplete(const NativeFunctions& functions)
 {
     return functions.IsPlayerInForgottenEngine && functions.ReadActorNetMode && functions.GetGameplayTimeSeconds
         && functions.GetWorldNumPlayerControllers && functions.GetWorldPlayerControllerIterator
@@ -317,18 +409,24 @@ bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
         && PluginMap::IsResolved(functions.StringToTextOutput)
         && functions.FlowExecute && functions.FlowDeactivate && functions.PopupExecute
         && functions.WaitFlowEventExecute
-        && IsResolvedField(functions.FlowCurrentEventIndex) && IsResolvedField(functions.FlowActive)
-        && functions.FlowSubsystemSize != 0
         && functions.ShowInfoPopupWindow
         && functions.CreateTransientTexture && functions.RetainObject && functions.ReleaseObject
 #endif
+        ;
+}
+
+/** Confirms every generally required binding and the applicable presentation bindings. */
+bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
+{
+    return AreNativeFunctionBindingsComplete(functions)
         && IsResolvedField(functions.LiveDoorWasOpened) && functions.LiveDoorClassSize != 0
+        && AreMappedReplayFieldsComplete(functions)
         && IsResolvedField(functions.LiveFinishedSpawnerGuids)
         && IsResolvedField(functions.SpawnerFinishedFlag) && functions.SpawnerFragmentSize != 0
+        && functions.MassActorFragmentSize != 0
         && IsResolvedField(functions.HandlerSpawners) && IsResolvedField(functions.MassEntityManager)
         && IsResolvedField(functions.SpawnRequests) && IsResolvedField(functions.FoundableOwnership)
-        && IsResolvedField(functions.MassEntities)
-        && IsResolvedField(functions.ExecutedSpawnerGuids)
+        && IsResolvedField(functions.MassEntities) && IsResolvedField(functions.ExecutedSpawnerGuids)
 #ifdef _DEBUG
         && PluginMap::IsResolved(functions.StorageEmptySize)
         && PluginMap::IsResolved(functions.StorageEmptyOutput)
@@ -342,4 +440,5 @@ bool NativeApi::IsResolvedField(const ResolvedNativeField& field)
 {
     return field.Offset >= 0 && field.Size > 0;
 }
+
 }

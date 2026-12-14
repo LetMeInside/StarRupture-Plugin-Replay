@@ -200,9 +200,6 @@ public:
         MainEngineCompletedFunction MainEngineCompleted = nullptr;
         FlowExecuteFunction FlowExecute = nullptr;
         FlowDeactivateFunction FlowDeactivate = nullptr;
-        ResolvedNativeField FlowCurrentEventIndex;
-        ResolvedNativeField FlowActive;
-        std::uint32_t FlowSubsystemSize = 0;
         PopupExecuteFunction PopupExecute = nullptr;
         WaitFlowEventExecuteFunction WaitFlowEventExecute = nullptr;
         ShowInfoPopupWindowFunction ShowInfoPopupWindow = nullptr;
@@ -220,6 +217,7 @@ public:
         ResolvedNativeField LiveFinishedSpawnerGuids;
         ResolvedNativeField SpawnerFinishedFlag;
         std::uint32_t SpawnerFragmentSize = 0;
+        std::uint32_t MassActorFragmentSize = 0;
         ResolvedNativeField HandlerSpawners;
         ResolvedNativeField MassEntityManager;
         ResolvedNativeField SpawnRequests;
@@ -283,8 +281,24 @@ private:
     /** Rejects a candidate table missing any capability required by this build. */
     static bool IsCompleteNativeFunctions(const NativeFunctions& functions);
 
+    /** Checks required gameplay, reflected-layout and applicable Client bindings. */
+    static bool AreNativeFunctionBindingsComplete(const NativeFunctions& functions);
+
+    /** Checks mapped FE1 progression, finale and completion-flow layouts. */
+    static bool AreMappedReplayFieldsComplete(const NativeFunctions& functions);
+
+    /** Checks mapped spawner, infection, and saved-Mass member layouts. */
+    static bool AreMappedRegenerationFieldsComplete(const NativeFunctions& functions);
+
+    /** Checks mapped inventory, storage-item, and item-data layouts. */
+    static bool AreMappedInventoryFieldsComplete(const NativeFunctions& functions);
+
     /** Checks whether one native field has a resolved offset and nonzero layout size. */
     static bool IsResolvedField(const ResolvedNativeField& field);
+
+    /** Checks one mapped member against its native storage size and alignment. */
+    template <typename T>
+    static bool IsMappedFieldLayout(const PluginField<void>& field);
 
     static NativeFunctions _functions;
     static AssetLookupFunctions _assets;

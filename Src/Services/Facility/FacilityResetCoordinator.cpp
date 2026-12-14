@@ -10,6 +10,11 @@
 #include "FacilityVacancyLifecycle.h"
 #include "plugin_helpers.h"
 
+#include <type_traits>
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
+
 #pragma push_macro("min")
 #pragma push_macro("max")
 #ifdef min
@@ -242,11 +247,14 @@ bool FacilityResetCoordinator::ApplyAdmittedReset(SDK::UWorld* world,
     facilityState.ResetSpawnerGuids = selectedGuids;
     bool globalActive = false;
     const bool completionKnown = _plan.Spawners.ReadCompletion(
-        static_cast<SDK::ACrGameStateBase*>(world->GameState), &globalActive);
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(world->GameState);
-    const int32_t radiation = gameState != nullptr
-        && gameState->MapMenuDataReplicationHelper != nullptr
-        ? gameState->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated : -1;
+        static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world))), &globalActive);
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
+    auto* mapMenuHelper = gameState != nullptr
+        ? REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState,
+            SDK::ACrMapMenuDataReplicationHelper*) : nullptr;
+    const int32_t radiation = mapMenuHelper != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, mapMenuHelper,
+            decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
     if (!completionKnown || !globalActive || radiation < 0)
     {
         LOG_WARN("Replay: reset preflight denied; global Active or radiation before-state is unknown");
@@ -497,7 +505,7 @@ bool FacilityResetCoordinator::PrepareRegenerationBatches(SDK::UWorld* world,
     Replay::FoundableRegeneration& foundables, bool disableDoorResets,
     bool& cancelFinalePreparation)
 {
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>(world->GameState);
+    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (!_plan.ConfirmNoResidentTimelineDevice(_self, world))
     {
         cancelFinalePreparation = true;

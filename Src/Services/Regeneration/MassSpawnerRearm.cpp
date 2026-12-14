@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <type_traits>
 
 #include "plugin.h"
 #include "plugin_helpers.h"
@@ -25,6 +26,9 @@
 #include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -148,7 +152,8 @@ namespace Replay
             }
 
             ++visitedCount;
-            const UC::FString& path = entry.Value().EntityConfigDataPath;
+            const auto& path = REPLAY_MAPPED_VALUE(EntityConfigDataPath, &entry.Value(),
+                decltype(SDK::FCrEntitySpawnData::EntityConfigDataPath));
             if (path.CStr() == nullptr || path.Num() <= 0)
             {
                 return false;
@@ -163,15 +168,15 @@ namespace Replay
     bool MassSpawnerRearm::ReadResidentTargetSpawners(
         std::size_t* residentCount) const
     {
-        if (residentCount == nullptr || _world == nullptr || _world->Levels.Num() <= 0)
+        if (residentCount == nullptr || _world == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(_world)).Num() <= 0)
         {
             return false;
         }
 
         *residentCount = 0;
-        for (SDK::ULevel* level : _world->Levels)
+        for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(_world)))
         {
-            if (level == nullptr || level->OwningWorld != _world)
+            if (level == nullptr || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != _world)
             {
                 return false;
             }
@@ -188,7 +193,8 @@ namespace Replay
                     continue;
                 }
                 const auto* spawner = static_cast<const SDK::AAuAPSimpleMassSpawner*>(actor);
-                *residentCount += MatchesSpawnerGuid(spawner->Guid);
+                *residentCount += MatchesSpawnerGuid(REPLAY_MAPPED_VALUE(SimpleSpawnerGuid,
+                    spawner, decltype(SDK::AAuAPSimpleMassSpawner::Guid)));
             }
         }
 

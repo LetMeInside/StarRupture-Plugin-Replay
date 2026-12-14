@@ -2,6 +2,7 @@
 #include "SpawnerRegeneration.h"
 
 #include <algorithm>
+#include <type_traits>
 #include <cstring>
 #include <string>
 
@@ -22,6 +23,9 @@
 #include "MassAIPrototypeEnemyRuntime_structs.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -539,7 +543,8 @@ std::size_t SpawnerRegeneration::CountPendingSelectedRequests(const void* reques
     std::size_t count = 0;
     for (const auto& request : *requests)
     {
-        const SDK::FGuid& spawnerGuid = request.Value().SpawnerGuid;
+        const auto& spawnerGuid = REPLAY_MAPPED_VALUE(SpawnRequestGuid, &request.Value(),
+            decltype(SDK::FCrAISpawnRequestData::SpawnerGuid));
         const std::array<std::uint32_t, 4> words{
             static_cast<std::uint32_t>(spawnerGuid.A),
             static_cast<std::uint32_t>(spawnerGuid.B),
@@ -610,13 +615,13 @@ bool SpawnerRegeneration::InspectCatalogActorResidency(SDK::UWorld* world,
     const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
     std::size_t* residentCatalogActors)
 {
-    if (world == nullptr || residentCatalogActors == nullptr || world->Levels.Num() == 0)
+    if (world == nullptr || residentCatalogActors == nullptr || (*NativeApi::Functions().Mapped.WorldLevels.In(world)).Num() == 0)
     {
         return false;
     }
 
     *residentCatalogActors = 0;
-    for (SDK::ULevel* level : world->Levels)
+    for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
         std::string packageName;
         if (!Replay::FacilityInspection::GetLevelCellPackageName(level, &packageName))
@@ -715,10 +720,15 @@ bool SpawnerRegeneration::VerifyFinishedSpawnerReset(SDK::UWorld* world,
         == preservedGuids.size() && liveSet->Num() == preservedGuids.size();
     bool globalActiveAfter = false;
     const bool completionKnown = _selection.ReadCompletion(
-        static_cast<SDK::ACrGameStateBase*>(world->GameState), &globalActiveAfter);
-    const int32_t radiationAfter = world->GameState != nullptr
-        && static_cast<SDK::ACrGameStateBase*>(world->GameState)->MapMenuDataReplicationHelper != nullptr
-        ? static_cast<SDK::ACrGameStateBase*>(world->GameState)->MapMenuDataReplicationHelper->CurrentRadiationLevelReplicated
+        static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world))), &globalActiveAfter);
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>(
+        (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
+    auto* mapMenuHelper = gameState != nullptr
+        ? REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState,
+            SDK::ACrMapMenuDataReplicationHelper*) : nullptr;
+    const int32_t radiationAfter = mapMenuHelper != nullptr
+        ? REPLAY_MAPPED_VALUE(RadiationLevel, mapMenuHelper,
+            decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated))
         : -1;
     LOG_INFO("Replay: native reset invocation complete; selected=%llu removed=%llu remaining=%llu preserved-finished-records=%llu unchanged=%s FE-active-before/after=%s/%s radiation-before/after=%d/%d",
         static_cast<unsigned long long>(selectedGuids.size()), static_cast<unsigned long long>(removed),

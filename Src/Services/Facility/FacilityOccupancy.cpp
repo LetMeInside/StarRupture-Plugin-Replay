@@ -28,10 +28,10 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadAggregate(
         return snapshot;
     }
 
-    SDK::AGameStateBase* gameState = world->GameState;
+    SDK::AGameStateBase* gameState = (*NativeApi::Functions().Mapped.WorldGameState.In(world));
     const std::int32_t controllerCount = NativeApi::Functions().GetWorldNumPlayerControllers(world);
     if (gameState == nullptr || controllerCount < 0 || controllerCount > MaximumParticipants
-        || gameState->PlayerArray.Num() != controllerCount)
+        || (*NativeApi::Functions().Mapped.BaseGameStatePlayerArray.In(gameState)).Num() != controllerCount)
     {
         return snapshot;
     }
@@ -140,18 +140,18 @@ bool FacilityOccupancy::AppendParticipant(SDK::UWorld* world,
 
     for (SDK::APlayerState* seenPlayerState : seenPlayerStates)
     {
-        if (seenPlayerState == controller->PlayerState)
+        if (seenPlayerState == (*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)))
         {
             return false;
         }
     }
 
-    seenPlayerStates.push_back(controller->PlayerState);
+    seenPlayerStates.push_back((*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)));
     ParticipantOccupancy participant{};
     participant.ParticipantIdentity = reinterpret_cast<std::uintptr_t>(controller);
-    participant.PawnIdentity = reinterpret_cast<std::uintptr_t>(controller->Pawn);
+    participant.PawnIdentity = reinterpret_cast<std::uintptr_t>((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)));
     bool inside = false;
-    if (controller->Pawn == nullptr || !facility.TryReadPlayerMembership(controller->Pawn, inside))
+    if ((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)) == nullptr || !facility.TryReadPlayerMembership((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)), inside))
     {
         unresolvedParticipant = true;
     }
@@ -174,23 +174,23 @@ bool FacilityOccupancy::IsCurrentParticipant(SDK::UWorld* world,
     const SDK::AGameStateBase* gameState, const SDK::APlayerController* controller)
 {
     if (world == nullptr || gameState == nullptr || controller == nullptr
-        || !IsActorInWorld(controller, world) || controller->PlayerState == nullptr
-        || !IsActorInWorld(controller->PlayerState, world))
+        || !IsActorInWorld(controller, world) || (*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)) == nullptr
+        || !IsActorInWorld((*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)), world))
     {
         return false;
     }
 
     bool foundPlayerState = false;
-    for (SDK::APlayerState* playerState : gameState->PlayerArray)
+    for (SDK::APlayerState* playerState : (*NativeApi::Functions().Mapped.BaseGameStatePlayerArray.In(gameState)))
     {
-        if (playerState == controller->PlayerState)
+        if (playerState == (*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)))
         {
             foundPlayerState = true;
             break;
         }
     }
 
-    return foundPlayerState && (controller->Pawn == nullptr || IsActorInWorld(controller->Pawn, world));
+    return foundPlayerState && ((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)) == nullptr || IsActorInWorld((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)), world));
 }
 
 /** Confirms the actor's current level belongs to the supplied world. */
@@ -202,6 +202,6 @@ bool FacilityOccupancy::IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* wo
     }
 
     const SDK::ULevel* level = actor->GetLevel();
-    return level != nullptr && level->OwningWorld == world;
+    return level != nullptr && (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) == world;
 }
 }

@@ -53,7 +53,7 @@ namespace Replay
 
         std::int32_t targetIndex = -1;
         _gameState = gameState;
-        _map = properties->GetPropertyRawPtr(gameState, _property);
+        _map = NativeApi::Functions().Mapped.MegamachineTimelineDevices.In(gameState);
         if (_map == nullptr || !ReadMapSnapshot(&_entryCount, &targetIndex, &_unrelatedGuids))
         {
             _gameState = nullptr;

@@ -4,8 +4,11 @@
 #ifdef MODLOADER_CLIENT_BUILD
 #include "FE1Finale.h"
 #include "Resources/ReplayCompletionArtworkResource.h"
+#include "Native/NativeApi.h"
 #include "Services/Presentation/CompletionArtwork.h"
 #include "Services/Presentation/CompletionPresentationPolicy.h"
+
+#include <type_traits>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -16,6 +19,9 @@
 #include "Engine_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -69,15 +75,20 @@ bool FE1Completion::MatchesPopup(
     }
 
     const auto* popupEvent = static_cast<const SDK::UCrPopupWindowFlowEvent*>(event);
-    const SDK::UObject* image = popupEvent->Image;
+    const SDK::UObject* image = REPLAY_MAPPED_VALUE(PopupImage, popupEvent,
+        decltype(SDK::UCrPopupWindowFlowEvent::Image));
+    const auto& context = REPLAY_MAPPED_VALUE(PopupContext, popupEvent,
+        decltype(SDK::UCrPopupWindowFlowEvent::Context));
+    const auto& contextValue = REPLAY_MAPPED_VALUE(PopupContextValue, popupEvent,
+        decltype(SDK::UCrPopupWindowFlowEvent::ContextValue));
     const bool exactImage = image != nullptr && image->Class != nullptr
         && image->Class->GetName() == "Texture2D" && image->Outer != nullptr
         && image->Outer->Name.GetRawString()
             == "/Game/Chimera/UI/ForgottenEngine/T_Popup_AfterFe"
         && image->Name.GetRawString() == "T_Popup_AfterFe";
     return exactImage
-        && popupEvent->Context.ToString() == "OnClientPopup"
-        && popupEvent->ContextValue.ToString() == "FECompleted";
+        && context.ToString() == "OnClientPopup"
+        && contextValue.ToString() == "FECompleted";
 }
 }
 #endif

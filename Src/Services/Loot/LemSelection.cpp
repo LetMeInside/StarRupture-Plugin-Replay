@@ -1,5 +1,8 @@
 /** Validates replacement Gem definitions through the existing SDK object fields. */
 #include "LemSelection.h"
+#include "Native/NativeApi.h"
+
+#include <type_traits>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -10,6 +13,9 @@
 #include "CoreUObject_classes.hpp"
 #pragma pop_macro("max")
 #pragma pop_macro("min")
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -42,6 +48,9 @@ SDK::UAuItemDataBase* LemSelection::GetGemDefault(SDK::UClass* itemClass, SDK::U
     default:
         return nullptr;
     }
-    return item->UIItemType == expectedType && item->MaxStack > 0 ? item : nullptr;
+    return REPLAY_MAPPED_VALUE(ItemUiType, item, decltype(SDK::UAuItemDataBase::UIItemType))
+            == expectedType
+        && REPLAY_MAPPED_VALUE(ItemMaxStack, item,
+            decltype(SDK::UAuItemDataBase::MaxStack)) > 0 ? item : nullptr;
 }
 }

@@ -67,7 +67,7 @@ void __fastcall GameplayCompletionService::OnCompletedDetour(
     CompletionMessageClassification classification = CompletionMessageClassification::Unknown;
     const FacilityDefinition* completionFacility = nullptr;
     const SDK::ULevel* level = station != nullptr ? station->GetLevel() : nullptr;
-    SDK::UWorld* world = level != nullptr ? level->OwningWorld : nullptr;
+    SDK::UWorld* world = level != nullptr ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) : nullptr;
 
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
