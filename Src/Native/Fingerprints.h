@@ -75,6 +75,7 @@ struct MappedReplayFields
     PluginField<void> InventoryMain;
     PluginField<void> StorageItems;
     PluginField<void> FoundableSpawnerGuid;
+    PluginField<void> FoundableSpawnDataSpawnerGuid;
     PluginField<void> PersistentEntityId;
     PluginField<void> StorageItem;
     PluginField<void> StorageItemTypeFilter;
@@ -242,12 +243,12 @@ private:
     static bool VerifyCompiledFields(IPluginSelf* self, IPluginHookScanner* scanner,
         const CompiledFieldContract* contracts, std::size_t count);
 
-    /** Checks the compiled world, level, player and authority members used by Replay gameplay. */
-    static bool VerifyCompiledWorldLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    /** Resolves the world, level, player and authority fields used by Replay gameplay. */
+    static bool ResolveMappedWorldContracts(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
-    /** Checks the saved progression and live timeline and Flow members used by Replay. */
-    static bool VerifyCompiledFacilityLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    /** Resolves saved progression, live timeline and Flow fields used by Replay. */
+    static bool ResolveMappedFacilityContracts(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
     /** Resolves GameState containers and FE1 replication-helper members. */
@@ -288,12 +289,32 @@ private:
     static bool ResolveFlowFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
-    /** Checks the Mass storage, item and persistent registry members used by Replay. */
-    static bool VerifyCompiledInventoryLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+    /** Resolves the inventory, storage, item and persistent registry fields used by Replay. */
+    static bool ResolveMappedInventoryContracts(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
     /** Checks native reflected invocation blocks used by Replay and generated SDK wrappers. */
     static bool VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves all runtime fields and aggregate checks before the Server runtime gate. */
+    static bool ResolveMappedContracts(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves the handler-map and entity-manager fields used by Mass admission. */
+    static bool ResolveMassAdmissionFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves the pending-request map field used by spawner regeneration. */
+    static bool ResolvePendingRequestField(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves the finished-spawner set and Mass fragment-size fields. */
+    static bool ResolveOrdinarySpawnerFields(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+
+    /** Resolves the saved foundable ownership map field. */
+    static bool ResolveFoundableField(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
     /** Resolves a map key or a verified fallback, following the caller when an offset is supplied. */

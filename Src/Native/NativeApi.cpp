@@ -282,10 +282,34 @@ void NativeApi::BindPresentation(NativeFunctions& candidate, const ResolvedAddre
 #endif
 
 template <typename T>
-bool NativeApi::IsMappedFieldLayout(const PluginField<void>& field)
+bool NativeApi::IsMappedFieldLayout(const PluginFieldSpec& field)
 {
     return field.offset >= 0 && field.resolvedSize == sizeof(T)
         && field.offset % alignof(T) == 0;
+}
+
+bool NativeApi::ValidateMappedFields(const ResolvedAddresses& addresses)
+{
+    NativeFunctions fields{};
+    fields.Mapped = addresses.Mapped;
+    fields.MassActorFragmentSize = addresses.MassActorFragmentSize;
+    return AreMappedReplayFieldsComplete(fields)
+        && IsMappedFieldLayout<SDK::AGameStateBase*>(addresses.Mapped.WorldGameState)
+        && IsMappedFieldLayout<SDK::AGameModeBase*>(addresses.Mapped.WorldAuthorityGameMode)
+        && IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldLevels)
+        && IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldMakingVisibleLevels)
+        && IsMappedFieldLayout<UC::TArray<SDK::ULevel*>>(addresses.Mapped.WorldMakingInvisibleLevels)
+        && IsMappedFieldLayout<SDK::UWorld*>(addresses.Mapped.LevelOwningWorld)
+        && IsMappedFieldLayout<SDK::AGameModeBase*>(addresses.Mapped.BaseGameStateAuthorityGameMode)
+        && IsMappedFieldLayout<UC::TArray<SDK::APlayerState*>>(addresses.Mapped.BaseGameStatePlayerArray)
+        && IsMappedFieldLayout<SDK::ENetRole>(addresses.Mapped.ActorRole)
+        && IsMappedFieldLayout<SDK::USceneComponent*>(addresses.Mapped.ActorRootComponent)
+        && IsMappedFieldLayout<SDK::APawn*>(addresses.Mapped.ControllerPawn)
+        && IsMappedFieldLayout<SDK::APlayerState*>(addresses.Mapped.ControllerPlayerState)
+        && IsMappedFieldLayout<UC::TArray<SDK::AActor*>>(addresses.LevelActorsField)
+        && IsMappedFieldLayout<SDK::EFunctionFlags>(addresses.FunctionFlagsField)
+        && IsMappedFieldLayout<SDK::FField*>(addresses.ChildPropertiesField)
+        && IsMappedFieldLayout<std::uint16_t>(addresses.ParmsSizeField);
 }
 
 bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions)
@@ -333,6 +357,7 @@ bool NativeApi::AreMappedRegenerationFieldsComplete(const NativeFunctions& funct
         && IsMappedFieldLayout<decltype(SDK::FCrAISpawnRequestData::SpawnerGuid)>(functions.Mapped.SpawnRequestGuid)
         && IsMappedFieldLayout<decltype(SDK::FCrEntitySpawnData::EntityConfigDataPath)>(functions.Mapped.EntityConfigDataPath)
         && IsMappedFieldLayout<decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnerGuid)
+        && IsMappedFieldLayout<decltype(SDK::FCrFoundableEntitySpawnData::OwningSpawnerGuid)>(functions.Mapped.FoundableSpawnDataSpawnerGuid)
         && IsMappedFieldLayout<decltype(SDK::FCrMassPersistentEntityID::ID)>(functions.Mapped.PersistentEntityId)
         && IsMappedFieldLayout<decltype(SDK::FMassActorFragment::Actor)>(functions.Mapped.MassActorFragmentActor)
         && functions.MassActorFragmentSize != 0

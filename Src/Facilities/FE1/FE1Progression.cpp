@@ -938,12 +938,18 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifyOriginalP
 FE1Progression::SavedProgressionClassification FE1Progression::ClassifyActiveStationRecord(
     const SDK::FMegamachineTimelineDeviceSaveData& record)
 {
-    if (!std::isfinite(record.CurrentTime) || record.CurrentTime < 0.0f)
+    const float currentTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+    const auto state = REPLAY_MAPPED_VALUE(TimelineDeviceState, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
+    const bool wasActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+    if (!std::isfinite(currentTime) || currentTime < 0.0f)
     {
         return SavedProgressionClassification::Unknown;
     }
 
-    const std::uint8_t recordState = static_cast<std::uint8_t>(record.State);
+    const std::uint8_t recordState = static_cast<std::uint8_t>(state);
     if (IsTerminalStationCheckpoint(record))
     {
         return SavedProgressionClassification::CompletedLocalPlaythrough;
@@ -954,18 +960,16 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifyActiveSta
         return SavedProgressionClassification::LegacyCompletedVanillaPlaythrough;
     }
 
-    if (record.bWasActivated
-        && record.State == SDK::ECrMegamachineDeviceState::Running
-        && record.CurrentTime == 0.0f)
+    if (wasActivated && state == SDK::ECrMegamachineDeviceState::Running
+        && currentTime == 0.0f)
     {
         return SavedProgressionClassification::PendingFinaleHandoff;
     }
 
     if (HasUnambiguousIncompleteReplayRecord(
-        recordState, record.CurrentTime, record.bWasActivated))
+        recordState, currentTime, wasActivated))
     {
-        return !record.bWasActivated
-                && record.State == SDK::ECrMegamachineDeviceState::MissingParts
+        return !wasActivated && state == SDK::ECrMegamachineDeviceState::MissingParts
             ? SavedProgressionClassification::RegeneratedReplay
             : SavedProgressionClassification::IncompleteReplay;
     }
@@ -987,10 +991,16 @@ bool FE1Progression::IsTerminalStationCheckpoint(
 {
     constexpr float AuthoredTimelineEndpointSeconds = 119.733333f;
     constexpr float CheckpointRoundingToleranceSeconds = 0.00001f;
-    const bool knownDeviceState = record.State == SDK::ECrMegamachineDeviceState::ReadyToStart
-        || record.State == SDK::ECrMegamachineDeviceState::Running;
-    return record.bWasActivated && knownDeviceState && std::isfinite(record.CurrentTime)
-        && std::fabs(record.CurrentTime - AuthoredTimelineEndpointSeconds)
+    const float currentTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+    const auto state = REPLAY_MAPPED_VALUE(TimelineDeviceState, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
+    const bool wasActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+    const bool knownDeviceState = state == SDK::ECrMegamachineDeviceState::ReadyToStart
+        || state == SDK::ECrMegamachineDeviceState::Running;
+    return wasActivated && knownDeviceState && std::isfinite(currentTime)
+        && std::fabs(currentTime - AuthoredTimelineEndpointSeconds)
             <= CheckpointRoundingToleranceSeconds;
 }
 
@@ -998,10 +1008,14 @@ bool FE1Progression::IsTerminalStationCheckpoint(
 bool FE1Progression::IsLegacyCompletedVanillaRecord(
     const SDK::FMegamachineTimelineDeviceSaveData& record)
 {
-    return record.bWasActivated
-        && record.State == SDK::ECrMegamachineDeviceState::ReadyToStart
-        && std::isfinite(record.CurrentTime)
-        && record.CurrentTime == 117.625f;
+    const float currentTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+    const auto state = REPLAY_MAPPED_VALUE(TimelineDeviceState, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
+    const bool wasActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+    return wasActivated && state == SDK::ECrMegamachineDeviceState::ReadyToStart
+        && std::isfinite(currentTime) && currentTime == 117.625f;
 }
 
 /** Uses the native checkpoint and station publisher only after the parent reached its authored end. */

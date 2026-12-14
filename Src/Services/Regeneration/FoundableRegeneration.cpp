@@ -271,7 +271,9 @@ struct FoundableRegeneration::Native
         *persistentId = 0;
         for (const auto& entry : owners)
         {
-            if (!Matches(entry.Value().OwningSpawnerGuid, rewardGuid))
+            if (!Matches(REPLAY_MAPPED_VALUE(FoundableSpawnDataSpawnerGuid,
+                &entry.Value(),
+                decltype(SDK::FCrFoundableEntitySpawnData::OwningSpawnerGuid)), rewardGuid))
             {
                 continue;
             }
@@ -1296,11 +1298,15 @@ std::uint32_t FoundableRegeneration::InsertReplayRewardStack(
     stack.ReplicationID = -1;
     stack.ReplicationKey = -1;
     stack.MostRecentArrayReplicationKey = -1;
-    stack.ItemId = NativeApi::Functions().FoundableGenerate();
-    stack.ItemDataBase = item;
-    stack.Count = static_cast<std::int32_t>(quantity);
+    REPLAY_MAPPED_VALUE(SimpleItemId, &stack, decltype(SDK::FAuSimpleItem::ItemId))
+        = NativeApi::Functions().FoundableGenerate();
+    REPLAY_MAPPED_VALUE(SimpleItemDataBase, &stack,
+        decltype(SDK::FAuSimpleItem::ItemDataBase)) = item;
+    REPLAY_MAPPED_VALUE(SimpleItemCount, &stack, decltype(SDK::FAuSimpleItem::Count))
+        = static_cast<std::int32_t>(quantity);
     if (item == nullptr || REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) < static_cast<std::int32_t>(quantity)
-        || !Native::HasItemId(stack.ItemId))
+        || !Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId, &stack,
+            decltype(SDK::FAuSimpleItem::ItemId))))
     {
         return quantity;
     }
@@ -1479,8 +1485,10 @@ bool FoundableRegeneration::ResolveTargets(SDK::UWorld* world, void* entityManag
         saveBytes + NativeApi::Functions().ExecutedSpawnerGuids.Offset);
     for (const auto& entry : owners)
     {
-        if (!ResolveTargetEntry(entry.Key(), entry.Value().OwningSpawnerGuid, entityManager, *ids,
-            foundableType, inventoryType, actorType, &executed))
+        if (!ResolveTargetEntry(entry.Key(),
+            REPLAY_MAPPED_VALUE(FoundableSpawnDataSpawnerGuid, &entry.Value(),
+                decltype(SDK::FCrFoundableEntitySpawnData::OwningSpawnerGuid)),
+            entityManager, *ids, foundableType, inventoryType, actorType, &executed))
         {
             return false;
         }
@@ -1627,10 +1635,13 @@ bool FoundableRegeneration::InsertNativeStack(Target& target, SDK::UAuItemDataBa
     stack.ReplicationID = -1;
     stack.ReplicationKey = -1;
     stack.MostRecentArrayReplicationKey = -1;
-    stack.ItemId = NativeApi::Functions().FoundableGenerate();
-    stack.ItemDataBase = item;
-    stack.Count = quantity;
-    if (!Native::HasItemId(stack.ItemId))
+    REPLAY_MAPPED_VALUE(SimpleItemId, &stack, decltype(SDK::FAuSimpleItem::ItemId))
+        = NativeApi::Functions().FoundableGenerate();
+    REPLAY_MAPPED_VALUE(SimpleItemDataBase, &stack,
+        decltype(SDK::FAuSimpleItem::ItemDataBase)) = item;
+    REPLAY_MAPPED_VALUE(SimpleItemCount, &stack, decltype(SDK::FAuSimpleItem::Count)) = quantity;
+    if (!Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId, &stack,
+        decltype(SDK::FAuSimpleItem::ItemId))))
     {
         return false;
     }
@@ -1788,8 +1799,10 @@ bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlaceme
                 return true;
             }
             SDK::FAuSimpleItem rejectedStack{};
-            rejectedStack.ItemDataBase = item;
-            rejectedStack.Count = stackQuantity;
+            REPLAY_MAPPED_VALUE(SimpleItemDataBase, &rejectedStack,
+                decltype(SDK::FAuSimpleItem::ItemDataBase)) = item;
+            REPLAY_MAPPED_VALUE(SimpleItemCount, &rejectedStack,
+                decltype(SDK::FAuSimpleItem::Count)) = stackQuantity;
             ReportInsertionFailure(target, placement, row, rejectedStack, uninserted);
             return Fail("staged inventory could not accept an entire loot row stack");
         }
@@ -1811,7 +1824,13 @@ void FoundableRegeneration::ReportInsertionFailure(const Target& target,
         "container=%s loot-row-item=%ls requested=%d uninserted=%d max-stack=%d live-slots=%d staged-slots=%d",
         placementNumber, guid[0], guid[1], guid[2], guid[3], target.PersistentId,
         target.UsesInputContainer ? "input" : "main", _definition.ItemClassPaths[row.ItemClassIndex],
-        stack.Count, uninserted, REPLAY_MAPPED_VALUE(ItemMaxStack, stack.ItemDataBase, decltype(SDK::UAuItemDataBase::MaxStack)), REPLAY_MAPPED_VALUE(StorageItems, target.Live, decltype(SDK::FCrItemsStorageContainer::Items)).Num(), slots.Num());
+        REPLAY_MAPPED_VALUE(SimpleItemCount, &stack, decltype(SDK::FAuSimpleItem::Count)),
+        uninserted, REPLAY_MAPPED_VALUE(ItemMaxStack,
+            REPLAY_MAPPED_VALUE(SimpleItemDataBase, &stack,
+                decltype(SDK::FAuSimpleItem::ItemDataBase)),
+            decltype(SDK::UAuItemDataBase::MaxStack)),
+        REPLAY_MAPPED_VALUE(StorageItems, target.Live,
+            decltype(SDK::FCrItemsStorageContainer::Items)).Num(), slots.Num());
     for (const auto& slot : slots)
     {
         const auto& filter = REPLAY_MAPPED_VALUE(StorageItemTypeFilter, &slot,

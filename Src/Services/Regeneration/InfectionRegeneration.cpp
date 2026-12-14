@@ -427,7 +427,8 @@ void InfectionRegeneration::ResetDestroyedTargets(Target* targets,
         }
 
         SDK::FInfectionActorSaveData intactState{};
-        intactState.bWasDestroyed = false;
+        REPLAY_MAPPED_VALUE(InfectionDestroyed, &intactState,
+            decltype(SDK::FInfectionActorSaveData::bWasDestroyed)) = false;
         NativeApi::Functions().SaveInfectionActorRawData(_gameState,
             SDK::FGuid{static_cast<int32_t>(target.Guid[0]), static_cast<int32_t>(target.Guid[1]),
                 static_cast<int32_t>(target.Guid[2]), static_cast<int32_t>(target.Guid[3])},

@@ -60,6 +60,9 @@ public:
     /** Publishes the complete binding table required by this build configuration. */
     static bool Initialize(const ResolvedAddresses& addresses);
 
+    /** Validates every resolved field layout before a target may register as migrated. */
+    static bool ValidateMappedFields(const ResolvedAddresses& addresses);
+
     /** True after the required bindings for this build have been published. */
     static bool IsReady();
 
@@ -298,7 +301,7 @@ private:
 
     /** Checks one mapped member against its native storage size and alignment. */
     template <typename T>
-    static bool IsMappedFieldLayout(const PluginField<void>& field);
+    static bool IsMappedFieldLayout(const PluginFieldSpec& field);
 
     static NativeFunctions _functions;
     static AssetLookupFunctions _assets;

@@ -45,9 +45,7 @@ static PluginInfo s_pluginInfo = {
     PLUGIN_DECLARED_INTERFACE,
     REPLAY_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,
-#ifdef MODLOADER_CLIENT_BUILD
     PLUGIN_MAP_MIGRATED |
-#endif
     PluginLoadSetting(PluginReload::MENU) |
     PluginUnloadSetting(PluginReload::MENU)
 };
@@ -83,6 +81,7 @@ extern "C"
             s_resolvedAddresses = {};
             return false;
         }
+        (void)PluginSdkRuntime::GetWorld();
 #ifdef MODLOADER_SERVER_BUILD
         if (self && self->logger)
         {
