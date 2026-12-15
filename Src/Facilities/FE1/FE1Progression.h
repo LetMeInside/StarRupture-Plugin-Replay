@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include "Facilities/FE1/FE1StationCheckpointPolicy.h"
 
 struct IPluginSelf;
 
@@ -117,17 +118,8 @@ private:
         SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world,
         CompletionMessageClassification classification);
 
-    /** Represents FE1 local progress only when existing native save records are unambiguous. */
-    enum class SavedProgressionClassification : std::uint8_t
-    {
-        OriginalProgression,
-        CompletedLocalPlaythrough,
-        LegacyCompletedVanillaPlaythrough,
-        PendingFinaleHandoff,
-        RegeneratedReplay,
-        IncompleteReplay,
-        Unknown
-    };
+    /** Shares the native station interpretation across admission and completion. */
+    using SavedProgressionClassification = FE1StationCheckpointPolicy::Classification;
 
     /** Separates a harmless deferral, rejected preflight, success and uncertain mutation. */
     enum class VacancyResetOutcome : std::uint8_t
@@ -190,10 +182,6 @@ private:
     static bool IsTerminalStationCheckpoint(
         const SDK::FMegamachineTimelineDeviceSaveData& record);
 
-    /** Matches only the reviewed legacy completed-vanilla station record. */
-    static bool IsLegacyCompletedVanillaRecord(
-        const SDK::FMegamachineTimelineDeviceSaveData& record);
-
     /** Publishes the native timeline endpoint only after an authoritative local completion. */
     static bool PublishTerminalStationCheckpoint(
         SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world);
@@ -202,7 +190,7 @@ private:
     static bool HasUnambiguousIncompleteReplayRecord(
         std::uint8_t recordState, float checkpointSeconds, bool activated);
 
-    /** Recognizes one active replay record while excluding both known completed endpoints.
+    /** Recognizes one active replay record while excluding the authored terminal endpoint.
      * @param recordState Native saved station-device stage captured before completion forwarding.
      * @param checkpointSeconds Native station checkpoint captured before completion forwarding.
      * @param activated Whether the native record says the station was activated.

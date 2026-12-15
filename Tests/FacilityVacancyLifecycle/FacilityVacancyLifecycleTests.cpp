@@ -7,6 +7,7 @@
 #include "Services/Gameplay/PlayerRestorationWorldPolicy.h"
 #include "Services/Gameplay/ConnectionAdmissionPolicy.h"
 #include "Facilities/FE1/FE1PlayerRecoveryCatalog.h"
+#include "Facilities/FE1/FE1StationCheckpointPolicy.h"
 #include "Facilities/FE1/FE1SpawnerCatalog.h"
 #include "Facilities/FE1/FE1FinaleSpawnerCatalog.h"
 #include "Services/Presentation/CompletionPresentationPolicy.h"
@@ -47,6 +48,7 @@ public:
         TestReconnectRecoveryPendingIdentityRetirement();
         TestPlayerRestorationWorldOwnershipLifecycle();
         TestSavedFacilityDestinationProtection();
+        TestCompletedStationCheckpoints();
         TestCompletionWaitPolicyPreservesMultiplayerTimeline();
         TestCompletionTextRequiresKnownClassification();
         TestPlaythroughStateSnapshotValidation();
@@ -55,6 +57,27 @@ public:
     }
 
 private:
+    /** Exercises the authored endpoint, reset stages and ambiguous native checkpoints. */
+    static void TestCompletedStationCheckpoints()
+    {
+        using Policy = Replay::FE1StationCheckpointPolicy;
+        using Classification = Policy::Classification;
+        enum class State { MissingParts, ReadyToStart, Starting, AlienFormDetected, Running };
+        constexpr float endpoint = static_cast<float>(2873600.0 / 24000.0);
+        assert(Policy::ClassifyActive(State::Running, endpoint, true) == Classification::CompletedLocalPlaythrough);
+        assert(Policy::ClassifyActive(State::ReadyToStart, endpoint, true) == Classification::CompletedLocalPlaythrough);
+        assert(Policy::ClassifyActive(State::Running, std::nextafter(endpoint, 0.0f), true) == Classification::Unknown);
+        assert(Policy::ClassifyActive(State::Running, endpoint, false) == Classification::Unknown);
+        assert(Policy::ClassifyActive(State::Running, 80.4f, true) == Classification::Unknown);
+        assert(Policy::ClassifyActive(State::ReadyToStart, 117.6f, true) == Classification::Unknown);
+        assert(Policy::ClassifyActive(State::Running, NAN, true) == Classification::Unknown);
+        assert(Policy::ClassifyActive(State::MissingParts, 0.0f, false) == Classification::RegeneratedReplay);
+        assert(Policy::ClassifyActive(State::ReadyToStart, 0.0f, true) == Classification::IncompleteReplay);
+        assert(Policy::ClassifyActive(State::Starting, 0.0f, true) == Classification::IncompleteReplay);
+        assert(Policy::ClassifyActive(State::AlienFormDetected, 0.0f, true) == Classification::IncompleteReplay);
+        assert(Policy::ClassifyActive(State::Running, 0.0f, true) == Classification::PendingFinaleHandoff);
+    }
+
     /** Keeps the verified B vent eligible while excluding every finale-owned identity. */
     static void TestOrdinarySpawnerResetSelection()
     {

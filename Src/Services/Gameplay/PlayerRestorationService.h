@@ -5,6 +5,7 @@
 #include "Services/Gameplay/ConnectionAdmissionPolicy.h"
 #include "Services/Gameplay/PlayerRestorationWorldPolicy.h"
 #include "plugin_interface.h"
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 #ifdef _DEBUG
@@ -81,7 +82,6 @@ private:
         double JoinedAtSeconds = -1.0;
         double LastSampleSeconds = -1.0;
         SDK::AActor* LastObservedPawn = nullptr;
-        bool SamplingCapped = false;
 #endif
     };
 
@@ -101,7 +101,6 @@ private:
         bool PendingAttempt = true;
         bool CleanupObserved = false;
         bool ControllerDeparted = false;
-        bool SamplingCapped = false;
     };
 
     struct DebugPawn
@@ -112,6 +111,7 @@ private:
         double LastSampleSeconds = -1.0;
         SDK::USceneComponent* LastRoot = nullptr;
         bool StateObserved = false;
+        bool LastProtectionPending = false;
         bool LastRootAvailable = false;
         bool LastForgottenAvailable = false;
         bool LastForgottenInside = false;
@@ -119,10 +119,14 @@ private:
         bool LastFacilityInside = false;
         bool LastTrappedAvailable = false;
         bool LastTrappedInside = false;
-        bool SamplingCapped = false;
+        bool SavedLookupCompleted = false;
+        bool SavedPositionKnown = false;
+        double SavedPositionX = 0.0;
+        double SavedPositionY = 0.0;
+        double SavedPositionZ = 0.0;
     };
 
-    /** Returns monotonic diagnostic time for elapsed logging and bounded sampling only. */
+    /** Returns monotonic diagnostic time for elapsed logging and periodic sampling. */
     static double DebugClockSeconds();
 
     /** Assigns a process-local identifier to a new login, controller or pawn record. */
@@ -130,6 +134,9 @@ private:
 
     /** Finds the pending saved-load diagnostic for a pawn, creating it only when requested. */
     static DebugPawn* FindDebugPawn(SDK::AActor* pawn, bool create, double loadStartedAt);
+
+    /** Formats the captured native saved position or its lookup status for diagnostics. */
+    static void FormatDebugSavedPosition(const DebugPawn& record, char* output, std::size_t capacity);
 
     /** Finds one unhanded admission attempt matching this world and copied identity. */
     static DebugAdmission* FindDebugAdmission(SDK::UWorld* world,

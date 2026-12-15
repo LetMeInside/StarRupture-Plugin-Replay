@@ -524,25 +524,29 @@ void FE1Progression::ValidatePendingLocalCompletion(SDK::UWorld* world)
     }
 }
 
-/** Checks authority, exact station GUID, terminal fields and change from the prior record. */
+/** Requires the shared terminal policy and a change from the pre-completion record. */
 bool FE1Progression::HasNewTerminalStationRecord(SDK::UWorld* world,
     const FacilityRuntimeState& state)
 {
+    auto* gameState = world == nullptr ? nullptr
+        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
-    if (!GameplayAuthorityService::AllowsGameplayMutation(world)
-        || gameState == nullptr || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
-        || !ReadStationRecord(gameState, &record) || record == nullptr || !REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))
-        || (REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) != SDK::ECrMegamachineDeviceState::ReadyToStart
-            && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) != SDK::ECrMegamachineDeviceState::Running)
-        || !std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime))) || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) <= 0.0f)
+    if (!GameplayAuthorityService::AllowsGameplayMutation(world) || gameState == nullptr
+        || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
+        || !ReadStationRecord(gameState, &record) || record == nullptr || !IsTerminalStationCheckpoint(*record))
     {
         return false;
     }
 
-    return static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) != state.PendingCompletionPriorRecordState
-        || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) != state.PendingCompletionPriorRecordTime
-        || REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) != state.PendingCompletionPriorRecordActivated;
+    const auto recordState = REPLAY_MAPPED_VALUE(TimelineDeviceState, record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
+    const float time = REPLAY_MAPPED_VALUE(TimelineDeviceTime, record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+    const bool activated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+    return static_cast<std::uint8_t>(recordState) != state.PendingCompletionPriorRecordState
+        || time != state.PendingCompletionPriorRecordTime
+        || activated != state.PendingCompletionPriorRecordActivated;
 }
 
 /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
@@ -633,14 +637,8 @@ void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world,
 {
     auto& facilityState = FE1Facility::RuntimeState();
     const auto classification = static_cast<SavedProgressionClassification>(classificationValue);
-    if (classification == SavedProgressionClassification::LegacyCompletedVanillaPlaythrough)
-    {
-        LOG_INFO("Replay: FE save-load regeneration admitted through exact legacy completed-vanilla signature time=117.625");
-    }
-    else
-    {
-        LOG_INFO("Replay: FE save-load regeneration admitted through authored terminal checkpoint time=119.733333");
-    }
+    LOG_INFO("Replay: FE save-load regeneration admitted through authored terminal checkpoint classification=%u",
+        static_cast<unsigned>(classification));
 
     if (!FE1Finale::PreflightFinaleReplayForWorld(world))
     {
@@ -951,8 +949,7 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifyOriginalP
     SDK::FMegamachineTimelineDeviceSaveData* localRecord = nullptr;
     if (ReadStationRecord(gameState, &localRecord) && localRecord != nullptr
         && (!std::isfinite(REPLAY_MAPPED_VALUE(TimelineDeviceTime, localRecord, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime))) || REPLAY_MAPPED_VALUE(TimelineDeviceTime, localRecord, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) < 0.0f
-            || IsTerminalStationCheckpoint(*localRecord)
-            || IsLegacyCompletedVanillaRecord(*localRecord)))
+            || IsTerminalStationCheckpoint(*localRecord)))
     {
         return SavedProgressionClassification::Unknown;
     }
@@ -960,88 +957,36 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifyOriginalP
     return SavedProgressionClassification::OriginalProgression;
 }
 
-/** Classifies only authoritative local records paired with permanent global Active. */
+/** Classifies only local records paired with permanent global Active. */
 FE1Progression::SavedProgressionClassification FE1Progression::ClassifyActiveStationRecord(
     const SDK::FMegamachineTimelineDeviceSaveData& record)
 {
-    const float currentTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
-        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
     const auto state = REPLAY_MAPPED_VALUE(TimelineDeviceState, &record,
         decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
-    const bool wasActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
+    const float time = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
+        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+    const bool activated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
         decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
-    if (!std::isfinite(currentTime) || currentTime < 0.0f)
-    {
-        return SavedProgressionClassification::Unknown;
-    }
-
-    const std::uint8_t recordState = static_cast<std::uint8_t>(state);
-    if (IsTerminalStationCheckpoint(record))
-    {
-        return SavedProgressionClassification::CompletedLocalPlaythrough;
-    }
-
-    if (IsLegacyCompletedVanillaRecord(record))
-    {
-        return SavedProgressionClassification::LegacyCompletedVanillaPlaythrough;
-    }
-
-    if (wasActivated && state == SDK::ECrMegamachineDeviceState::Running
-        && currentTime == 0.0f)
-    {
-        return SavedProgressionClassification::PendingFinaleHandoff;
-    }
-
-    if (HasUnambiguousIncompleteReplayRecord(
-        recordState, currentTime, wasActivated))
-    {
-        return !wasActivated && state == SDK::ECrMegamachineDeviceState::MissingParts
-            ? SavedProgressionClassification::RegeneratedReplay
-            : SavedProgressionClassification::IncompleteReplay;
-    }
-
-    return SavedProgressionClassification::Unknown;
+    return FE1StationCheckpointPolicy::ClassifyActive(state, time, activated);
 }
 
 /** Uses the same station classification for finale preflight as save-load admission. */
 bool FE1Progression::IsCompletedStationRecord(const SDK::FMegamachineTimelineDeviceSaveData& record)
 {
-    const auto classification = ClassifyActiveStationRecord(record);
-    return classification == SavedProgressionClassification::CompletedLocalPlaythrough
-        || classification == SavedProgressionClassification::LegacyCompletedVanillaPlaythrough;
+    return ClassifyActiveStationRecord(record) == SavedProgressionClassification::CompletedLocalPlaythrough;
 }
 
-/** Matches the authored parent playback endpoint captured by native CheckpointReached. */
+/** Tests the native record using the authored parent endpoint policy. */
 bool FE1Progression::IsTerminalStationCheckpoint(
     const SDK::FMegamachineTimelineDeviceSaveData& record)
 {
-    constexpr float AuthoredTimelineEndpointSeconds = 119.733333f;
-    constexpr float CheckpointRoundingToleranceSeconds = 0.00001f;
-    const float currentTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
-        decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
     const auto state = REPLAY_MAPPED_VALUE(TimelineDeviceState, &record,
         decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
-    const bool wasActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
-        decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
-    const bool knownDeviceState = state == SDK::ECrMegamachineDeviceState::ReadyToStart
-        || state == SDK::ECrMegamachineDeviceState::Running;
-    return wasActivated && knownDeviceState && std::isfinite(currentTime)
-        && std::fabs(currentTime - AuthoredTimelineEndpointSeconds)
-            <= CheckpointRoundingToleranceSeconds;
-}
-
-/** Matches the approved activated ReadyToStart vanilla record at exactly 117.625 seconds. */
-bool FE1Progression::IsLegacyCompletedVanillaRecord(
-    const SDK::FMegamachineTimelineDeviceSaveData& record)
-{
-    const float currentTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
+    const float time = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
         decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
-    const auto state = REPLAY_MAPPED_VALUE(TimelineDeviceState, &record,
-        decltype(SDK::FMegamachineTimelineDeviceSaveData::State));
-    const bool wasActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
+    const bool activated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
         decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
-    return wasActivated && state == SDK::ECrMegamachineDeviceState::ReadyToStart
-        && std::isfinite(currentTime) && currentTime == 117.625f;
+    return FE1StationCheckpointPolicy::IsTerminalCheckpoint(state, time, activated);
 }
 
 /** Uses the native checkpoint and station publisher only after the parent reached its authored end. */
@@ -1072,57 +1017,32 @@ bool FE1Progression::PublishTerminalStationCheckpoint(
         && IsTerminalStationCheckpoint(*publishedRecord);
 }
 
-/** Recognizes reset, rearmed, and pre-completion local records after permanent global completion. */
+/** Recognizes native reset and pre-combat stages without admitting ambiguous checkpoints. */
 bool FE1Progression::HasUnambiguousIncompleteReplayRecord(
     std::uint8_t recordState, float checkpointSeconds, bool activated)
 {
-    if (!std::isfinite(checkpointSeconds) || checkpointSeconds < 0.0f)
-    {
-        return false;
-    }
-
-    const auto state = static_cast<SDK::ECrMegamachineDeviceState>(recordState);
-    const bool resetBeforeCoreSubmission = !activated
-        && state == SDK::ECrMegamachineDeviceState::MissingParts
-        && checkpointSeconds == 0.0f;
-    const bool rearmedBeforeReplayStart = activated
-        && state == SDK::ECrMegamachineDeviceState::ReadyToStart
-        && checkpointSeconds == 0.0f;
-    const bool replayStartedButNotTerminal = activated
-        && (state == SDK::ECrMegamachineDeviceState::Starting
-            || state == SDK::ECrMegamachineDeviceState::AlienFormDetected);
-    return resetBeforeCoreSubmission || rearmedBeforeReplayStart
-        || replayStartedButNotTerminal;
+    const auto classification = FE1StationCheckpointPolicy::ClassifyActive(
+        static_cast<SDK::ECrMegamachineDeviceState>(recordState), checkpointSeconds, activated);
+    return classification == SavedProgressionClassification::RegeneratedReplay
+        || classification == SavedProgressionClassification::IncompleteReplay;
 }
 
-/** Recognizes an active replay record while excluding both established terminal endpoints. */
+/** Checks a pre-callback live record while excluding the shared terminal checkpoint. */
 bool FE1Progression::IsActiveReplayCompletionRecord(
     std::uint8_t recordState, float checkpointSeconds, bool activated)
 {
-    if (!activated || !std::isfinite(checkpointSeconds) || checkpointSeconds < 0.0f)
+    const auto state = static_cast<SDK::ECrMegamachineDeviceState>(recordState);
+    const auto classification = FE1StationCheckpointPolicy::ClassifyActive(state, checkpointSeconds, activated);
+    if (!activated || !std::isfinite(checkpointSeconds) || checkpointSeconds < 0.0f
+        || classification == SavedProgressionClassification::CompletedLocalPlaythrough)
     {
         return false;
     }
 
-    const auto state = static_cast<SDK::ECrMegamachineDeviceState>(recordState);
-    const bool replayStage = state == SDK::ECrMegamachineDeviceState::ReadyToStart
+    return state == SDK::ECrMegamachineDeviceState::ReadyToStart
         || state == SDK::ECrMegamachineDeviceState::Starting
         || state == SDK::ECrMegamachineDeviceState::AlienFormDetected
         || state == SDK::ECrMegamachineDeviceState::Running;
-    if (!replayStage)
-    {
-        return false;
-    }
-
-    constexpr float AuthoredTimelineEndpointSeconds = 119.733333f;
-    constexpr float CheckpointRoundingToleranceSeconds = 0.00001f;
-    const bool authoredTerminal = (state == SDK::ECrMegamachineDeviceState::ReadyToStart
-            || state == SDK::ECrMegamachineDeviceState::Running)
-        && std::fabs(checkpointSeconds - AuthoredTimelineEndpointSeconds)
-            <= CheckpointRoundingToleranceSeconds;
-    const bool legacyTerminal = state == SDK::ECrMegamachineDeviceState::ReadyToStart
-        && checkpointSeconds == 117.625f;
-    return !authoredTerminal && !legacyTerminal;
 }
 
 /** Matches captured native state to one original, current replay, or resumed completion. */
@@ -1200,14 +1120,31 @@ bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
     const SavedProgressionClassification classification = ClassifySavedProgression(world);
     const bool authoritative = role == SDK::ENetRole::ROLE_Authority;
     const bool completedLocalPlaythrough = classification
-            == SavedProgressionClassification::CompletedLocalPlaythrough
-        || classification == SavedProgressionClassification::LegacyCompletedVanillaPlaythrough;
+        == SavedProgressionClassification::CompletedLocalPlaythrough;
     const bool eligible = authoritative && completedLocalPlaythrough;
     if (!eligible)
     {
-        LOG_WARN("Replay: FE completed-save eligibility rejected; authority=%s classification=%u",
-            authoritative ? "yes" : "no",
-            static_cast<unsigned>(classification));
+        auto* helper = gameState != nullptr
+            ? REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
+                SDK::ACrForgottenEngineReplicationHelper*) : nullptr;
+        const int globalState = helper != nullptr ? static_cast<int>(
+            REPLAY_MAPPED_VALUE(ForgottenEngineState, helper,
+                decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState))) : -1;
+        SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
+        const bool hasRecord = ReadStationRecord(gameState, &record) && record != nullptr;
+        const int stationState = hasRecord ? static_cast<int>(REPLAY_MAPPED_VALUE(TimelineDeviceState,
+            record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) : -1;
+        const int activated = hasRecord ? static_cast<int>(REPLAY_MAPPED_VALUE(TimelineDeviceActivated,
+            record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))) : -1;
+        const float time = hasRecord ? REPLAY_MAPPED_VALUE(TimelineDeviceTime, record,
+            decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) : -1.0f;
+        const char* reason = !authoritative ? "not-authoritative"
+            : helper == nullptr ? "global-record-unavailable"
+            : globalState != static_cast<int>(SDK::ECrMegamachineState::Active) ? "global-not-active"
+            : !hasRecord ? "station-record-unavailable" : "station-record-not-completed";
+        LOG_WARN("Replay: FE completed-save eligibility rejected reason=%s authority=%s classification=%u global=%d station=%d activated=%d time=%.9g",
+            reason, authoritative ? "yes" : "no", static_cast<unsigned>(classification),
+            globalState, stationState, activated, time);
     }
 
     return eligible;

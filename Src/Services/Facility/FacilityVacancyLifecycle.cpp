@@ -143,6 +143,7 @@ void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& sta
     double gameplaySeconds)
 {
     const bool directDeparture = state.VacancyOccupancyKnown && state.VacancyOccupied;
+    const bool newlyOutside = !state.VacancyOccupancyKnown || state.VacancyOccupied;
     const bool vacancyRestored = !state.VacancyOccupancyKnown
         && (state.VacancyEntryObserved || state.VacancyDepartureQualified);
     state.VacancyOccupancyKnown = true;
@@ -168,6 +169,11 @@ void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& sta
     }
     else if (!state.VacancyDepartureQualified)
     {
+        if (newlyOutside)
+        {
+            LOG_INFO("Replay: aggregate facility occupancy confirmed Outside without a qualified departure world-load=%llu",
+                static_cast<unsigned long long>(state.WorldLoadIdentity));
+        }
         return;
     }
 

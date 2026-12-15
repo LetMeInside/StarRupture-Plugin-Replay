@@ -55,3 +55,5 @@ if ($LASTEXITCODE -ne 0)
 {
     throw "Lifecycle regression checks failed with exit code $LASTEXITCODE. Outputs are in $outputDirectory"
 }
+
+& (Join-Path $testDirectory 'Test-FE1NativeStationOwnership.ps1')

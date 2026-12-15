@@ -133,6 +133,7 @@
     <ClInclude Include="Services\Facility\FacilityEventBridge.h" />
     <ClInclude Include="Facilities\FE1\FE1Finale.h" />
     <ClInclude Include="Facilities\FE1\FE1Progression.h" />
+    <ClInclude Include="Facilities\FE1\FE1StationCheckpointPolicy.h" />
     <ClInclude Include="Services\Facility\FacilityResetCoordinator.h" />
     <ClInclude Include="Services\Progression\KeycardInterception.h" />
     <ClInclude Include="Services\Regeneration\TimelineOperations.h" />

@@ -525,10 +525,11 @@ void __fastcall PlayerRestorationService::LoadPlayerCharacterDataDetour(
 #ifdef _DEBUG
     DebugPawn* diagnosticPawn = FindDebugPawn(character, false, -1.0);
     const double now = DebugClockSeconds();
-    LOG_INFO("Replay: restore-diag character-load-return pawn-id=%llu load-elapsed=%.3f result=unresolved flags=(%s,%s) pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+    LOG_INFO("Replay: restore-diag character-load-return pawn-id=%llu load-elapsed=%.3f facility-protection=%s flags=(%s,%s) pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
         static_cast<unsigned long long>(diagnosticPawn != nullptr ? diagnosticPawn->Id : 0),
         diagnosticPawn != nullptr && diagnosticPawn->LoadStartedAtSeconds >= 0.0 && now >= 0.0
             ? now - diagnosticPawn->LoadStartedAtSeconds : -1.0,
+        NeedsFacilityProtection(character) ? "retained" : "none",
         firstFlag ? "true" : "false", secondFlag ? "true" : "false",
         _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(_world)),
         _pendingControllers.size(), _pendingPositionPawns.size());
@@ -561,9 +562,26 @@ bool __fastcall PlayerRestorationService::GetCharacterPlayerSaveDataDetour(
             }
             entry->Arrived = false;
 #ifdef _DEBUG
+            DebugPawn* diagnostic = FindDebugPawn(character, true, -1.0);
+            if (diagnostic != nullptr)
+            {
+                diagnostic->SavedLookupCompleted = true;
+                diagnostic->SavedPositionKnown = false;
+                if (found)
+                {
+                    const auto* transform = static_cast<const SDK::FTransform*>(
+                        NativeApi::Functions().Mapped.PlayerSavedWorldTransform.In(&data));
+                    const SDK::FVector& position = transform->Translation;
+                    diagnostic->SavedPositionKnown = std::isfinite(position.X)
+                        && std::isfinite(position.Y) && std::isfinite(position.Z);
+                    diagnostic->SavedPositionX = position.X;
+                    diagnostic->SavedPositionY = position.Y;
+                    diagnostic->SavedPositionZ = position.Z;
+                }
+            }
             LOG_INFO("Replay: restore-diag saved-destination=%s pawn=%p",
                 entry->Destination == SavedFacilityDestination::Inside ? "inside"
-                : entry->Destination == SavedFacilityDestination::Outside ? "outside-or-no-save" : "unknown",
+                : entry->Destination == SavedFacilityDestination::Outside ? (found ? "outside" : "no-save") : "unknown",
                 character);
 #endif
         }
@@ -859,11 +877,13 @@ PlayerRestorationService::DebugPawn* PlayerRestorationService::FindDebugPawn(
         [pawn](const DebugPawn& record) { return record.Pawn == pawn; });
     if (found != _debugPawns.end())
     {
-        if (loadStartedAt >= 0.0 && found->LoadStartedAtSeconds < 0.0)
+        if (loadStartedAt >= 0.0)
         {
             found->LoadStartedAtSeconds = loadStartedAt;
             found->LastSampleSeconds = -1.0;
-            found->SamplingCapped = false;
+            found->SavedLookupCompleted = false;
+            found->SavedPositionKnown = false;
+            found->StateObserved = false;
         }
         return &*found;
     }
@@ -877,6 +897,21 @@ PlayerRestorationService::DebugPawn* PlayerRestorationService::FindDebugPawn(
     record.LoadStartedAtSeconds = loadStartedAt;
     _debugPawns.push_back(record);
     return &_debugPawns.back();
+}
+
+/** Formats saved coordinates captured by the native lookup, including missing records. */
+void PlayerRestorationService::FormatDebugSavedPosition(const DebugPawn& record,
+    char* output, std::size_t capacity)
+{
+    if (record.SavedPositionKnown)
+    {
+        std::snprintf(output, capacity, "(%.3f,%.3f,%.3f)",
+            record.SavedPositionX, record.SavedPositionY, record.SavedPositionZ);
+    }
+    else
+    {
+        std::snprintf(output, capacity, "%s", record.SavedLookupCompleted ? "unavailable(no-valid-save)" : "lookup-pending");
+    }
 }
 
 /** Finds the oldest matching unhanded record while keeping overlapping attempts distinct. */
@@ -904,24 +939,14 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
 
     const double now = DebugClockSeconds();
     constexpr double SamplePeriodSeconds = 5.0;
-    constexpr double MaximumObservationSeconds = 120.0;
     for (DebugAdmission& admission : _debugAdmissions)
     {
-        if (admission.World != world || !admission.PendingAttempt || admission.SamplingCapped)
+        if (admission.World != world || !admission.PendingAttempt)
         {
             continue;
         }
         const double age = now >= 0.0 && admission.ArmedAtSeconds >= 0.0
             ? now - admission.ArmedAtSeconds : -1.0;
-        if (age >= MaximumObservationSeconds)
-        {
-            admission.SamplingCapped = true;
-            LOG_INFO("Replay: restore-diag admission-sample-cap login-id=%llu age=%.3f pending-admission=%zu pending-controller=%zu pending-pawn=%zu protection=retained",
-                static_cast<unsigned long long>(admission.Id), age,
-                _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(world)),
-                _pendingControllers.size(), _pendingPositionPawns.size());
-            continue;
-        }
         if (admission.LastSampleSeconds < 0.0 || now < 0.0
             || now - admission.LastSampleSeconds >= SamplePeriodSeconds)
         {
@@ -940,19 +965,6 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
     {
         auto* controller = static_cast<SDK::APlayerController*>(pending.Controller);
         if (controller == nullptr || !GameplayAuthorityService::IsActorInWorld(controller, world))
-        {
-            continue;
-        }
-        if (!pending.SamplingCapped && now >= 0.0 && pending.JoinedAtSeconds >= 0.0
-            && now - pending.JoinedAtSeconds >= MaximumObservationSeconds)
-        {
-            pending.SamplingCapped = true;
-            LOG_INFO("Replay: restore-diag controller-sample-cap admission-id=%llu controller-id=%llu elapsed-login=%.3f protection=retained",
-                static_cast<unsigned long long>(pending.AdmissionId),
-                static_cast<unsigned long long>(pending.DiagnosticId),
-                now - pending.JoinedAtSeconds);
-        }
-        if (pending.SamplingCapped)
         {
             continue;
         }
@@ -985,18 +997,6 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
         const double ageStart = record->LoadStartedAtSeconds >= 0.0
             ? record->LoadStartedAtSeconds : pending.JoinedAtSeconds;
         const double observationAge = now >= 0.0 && ageStart >= 0.0 ? now - ageStart : -1.0;
-        if (!record->SamplingCapped && observationAge >= MaximumObservationSeconds)
-        {
-            record->SamplingCapped = true;
-            LOG_INFO("Replay: restore-diag pawn-sample-cap admission-id=%llu controller-id=%llu pawn-id=%llu elapsed=%.3f protection=retained",
-                static_cast<unsigned long long>(pending.AdmissionId),
-                static_cast<unsigned long long>(pending.DiagnosticId),
-                static_cast<unsigned long long>(record->Id), observationAge);
-        }
-        if (record->SamplingCapped)
-        {
-            continue;
-        }
 
         SDK::USceneComponent* root = (*NativeApi::Functions().Mapped.ActorRootComponent.In(pawn));
         const bool rootAvailable = root != nullptr;
@@ -1016,7 +1016,9 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
         const bool trappedAvailable = positionAvailable;
         const bool trappedInside = trappedAvailable && PlayerRecoveryPolicy::Contains(
             FE1PlayerRecoveryCatalog::Definition(), position.X, position.Y, position.Z);
+        const bool protectionPending = NeedsFacilityProtection(pawn);
         const bool stateChanged = !record->StateObserved || record->LastRoot != root
+            || record->LastProtectionPending != protectionPending
             || record->LastRootAvailable != rootAvailable
             || record->LastForgottenAvailable != forgottenAvailable
             || (forgottenAvailable && record->LastForgottenInside != forgottenInside)
@@ -1024,9 +1026,8 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             || (facilityAvailable && record->LastFacilityInside != facilityInside)
             || record->LastTrappedAvailable != trappedAvailable
             || (trappedAvailable && record->LastTrappedInside != trappedInside);
-        const bool periodicSample = !record->SamplingCapped
-            && (record->LastSampleSeconds < 0.0 || now < 0.0
-                || now - record->LastSampleSeconds >= SamplePeriodSeconds);
+        const bool periodicSample = protectionPending && (record->LastSampleSeconds < 0.0 || now < 0.0
+            || now - record->LastSampleSeconds >= SamplePeriodSeconds);
         if (stateChanged || periodicSample)
         {
             const char* event = stateChanged ? "player-state-change" : "player-sample";
@@ -1043,7 +1044,9 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
                 [&pending](const DebugAdmission& item) { return item.Id == pending.AdmissionId; });
             const double admissionStart = admission != _debugAdmissions.end()
                 ? admission->ArmedAtSeconds : pending.JoinedAtSeconds;
-            LOG_INFO("Replay: restore-diag %s admission-id=%llu controller-id=%llu pawn-id=%llu elapsed-login=%.3f elapsed-load=%.3f world=%p controller=%p pawn=%p possession=%s root=%s position=%s world-position=(%s,%s,%s) forgotten-engine=%s facility=%s trapped-region=%s saved-position=unavailable(no-qualified-saved-transform-field-accessor) movement-state=unavailable(no-qualified-UCrCharacterMovementComponent-floor-identity-floor-resolution-active-teleport-state-field-contract) streaming-floor-association=unavailable(no-qualified-floor-to-streaming-cell-contract) completion-boundary=unavailable(no-qualified-restoration-specific-state-or-callback) protection=retained",
+            char savedPosition[128]{};
+            FormatDebugSavedPosition(*record, savedPosition, sizeof(savedPosition));
+            LOG_INFO("Replay: restore-diag %s admission-id=%llu controller-id=%llu pawn-id=%llu elapsed-login=%.3f elapsed-load=%.3f world=%p controller=%p pawn=%p possession=%s root=%s position=%s world-position=(%s,%s,%s) forgotten-engine=%s facility=%s trapped-region=%s saved-position=%s movement-state=unavailable(no-qualified-UCrCharacterMovementComponent-floor-identity-floor-resolution-active-teleport-state-field-contract) streaming-floor-association=unavailable(no-qualified-floor-to-streaming-cell-contract) completion-boundary=unavailable(no-qualified-restoration-specific-state-or-callback) facility-protection=%s",
                 event, static_cast<unsigned long long>(pending.AdmissionId),
                 static_cast<unsigned long long>(pending.DiagnosticId),
                 static_cast<unsigned long long>(record->Id),
@@ -1056,12 +1059,14 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
                 positionX, positionY, positionZ,
                 forgottenAvailable ? (forgottenInside ? "inside" : "outside") : "unavailable",
                 facilityAvailable ? (facilityInside ? "inside" : "outside") : "unavailable",
-                trappedAvailable ? (trappedInside ? "inside" : "outside") : "unavailable");
+                trappedAvailable ? (trappedInside ? "inside" : "outside") : "unavailable",
+                savedPosition, protectionPending ? "retained" : "none");
             if (periodicSample)
             {
                 record->LastSampleSeconds = now;
             }
         }
+        record->LastProtectionPending = protectionPending;
         record->LastRoot = root;
         record->LastRootAvailable = rootAvailable;
         record->LastForgottenAvailable = forgottenAvailable;
@@ -1083,20 +1088,12 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             && GameplayAuthorityService::IsActorInWorld(pawn, world))
         {
             DebugPawn* record = FindDebugPawn(pawn, true, -1.0);
-            if (record == nullptr || record->SamplingCapped)
+            if (record == nullptr)
             {
                 continue;
             }
             const double observationAge = now >= 0.0 && record->LoadStartedAtSeconds >= 0.0
                 ? now - record->LoadStartedAtSeconds : -1.0;
-            if (observationAge >= MaximumObservationSeconds)
-            {
-                record->SamplingCapped = true;
-                LOG_INFO("Replay: restore-diag pawn-sample-cap admission-id=0 controller-id=0 pawn-id=%llu elapsed-load=%.3f protection=retained",
-                    static_cast<unsigned long long>(record->Id), observationAge);
-                continue;
-            }
-
             SDK::USceneComponent* root = (*NativeApi::Functions().Mapped.ActorRootComponent.In(pawn));
             const bool rootAvailable = root != nullptr;
             SDK::FVector position{};
@@ -1114,7 +1111,9 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             const bool trappedAvailable = positionAvailable;
             const bool trappedInside = trappedAvailable && PlayerRecoveryPolicy::Contains(
                 FE1PlayerRecoveryCatalog::Definition(), position.X, position.Y, position.Z);
+            const bool protectionPending = NeedsFacilityProtection(pawn);
             const bool stateChanged = !record->StateObserved || record->LastRoot != root
+                || record->LastProtectionPending != protectionPending
                 || record->LastRootAvailable != rootAvailable
                 || record->LastForgottenAvailable != forgottenAvailable
                 || (forgottenAvailable && record->LastForgottenInside != forgottenInside)
@@ -1122,8 +1121,8 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
                 || (facilityAvailable && record->LastFacilityInside != facilityInside)
                 || record->LastTrappedAvailable != trappedAvailable
                 || (trappedAvailable && record->LastTrappedInside != trappedInside);
-            const bool periodicSample = record->LastSampleSeconds < 0.0
-                || now - record->LastSampleSeconds >= SamplePeriodSeconds;
+            const bool periodicSample = protectionPending && (record->LastSampleSeconds < 0.0
+                || now < 0.0 || now - record->LastSampleSeconds >= SamplePeriodSeconds);
             if (stateChanged || periodicSample)
             {
                 char positionX[32] = "n/a";
@@ -1135,19 +1134,23 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
                     std::snprintf(positionY, sizeof(positionY), "%.3f", position.Y);
                     std::snprintf(positionZ, sizeof(positionZ), "%.3f", position.Z);
                 }
-                LOG_INFO("Replay: restore-diag %s admission-id=0 controller-id=0 pawn-id=%llu elapsed-login=-1.000 elapsed-load=%.3f world=%p controller=unavailable pawn=%p possession=unavailable root=%s position=%s world-position=(%s,%s,%s) forgotten-engine=%s facility=%s trapped-region=%s saved-position=unavailable(no-qualified-saved-transform-field-accessor) movement-state=unavailable(no-qualified-UCrCharacterMovementComponent-floor-identity-floor-resolution-active-teleport-state-field-contract) streaming-floor-association=unavailable(no-qualified-floor-to-streaming-cell-contract) completion-boundary=unavailable(no-qualified-restoration-specific-state-or-callback) protection=retained",
+                char savedPosition[128]{};
+                FormatDebugSavedPosition(*record, savedPosition, sizeof(savedPosition));
+                LOG_INFO("Replay: restore-diag %s admission-id=0 controller-id=0 pawn-id=%llu elapsed-login=-1.000 elapsed-load=%.3f world=%p controller=unavailable pawn=%p possession=unavailable root=%s position=%s world-position=(%s,%s,%s) forgotten-engine=%s facility=%s trapped-region=%s saved-position=%s movement-state=unavailable(no-qualified-UCrCharacterMovementComponent-floor-identity-floor-resolution-active-teleport-state-field-contract) streaming-floor-association=unavailable(no-qualified-floor-to-streaming-cell-contract) completion-boundary=unavailable(no-qualified-restoration-specific-state-or-callback) facility-protection=%s",
                     stateChanged ? "player-state-change" : "player-sample",
                     static_cast<unsigned long long>(record->Id), observationAge, world, pawn,
                     rootAvailable ? "available" : "unavailable",
                     positionAvailable ? "available" : "unavailable", positionX, positionY, positionZ,
                     forgottenAvailable ? (forgottenInside ? "inside" : "outside") : "unavailable",
                     facilityAvailable ? (facilityInside ? "inside" : "outside") : "unavailable",
-                    trappedAvailable ? (trappedInside ? "inside" : "outside") : "unavailable");
+                    trappedAvailable ? (trappedInside ? "inside" : "outside") : "unavailable",
+                    savedPosition, protectionPending ? "retained" : "none");
                 if (periodicSample)
                 {
                     record->LastSampleSeconds = now;
                 }
             }
+            record->LastProtectionPending = protectionPending;
             record->LastRoot = root;
             record->LastRootAvailable = rootAvailable;
             record->LastForgottenAvailable = forgottenAvailable;
