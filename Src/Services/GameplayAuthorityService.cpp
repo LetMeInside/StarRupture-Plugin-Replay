@@ -133,13 +133,25 @@ bool GameplayAuthorityService::HasAuthoritativeGameModePair(SDK::UWorld* world)
 /** Confirms the actor's current level belongs to the supplied world. */
 bool GameplayAuthorityService::IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* world)
 {
-    if (actor == nullptr || world == nullptr)
+    return world != nullptr && ActorOwningWorld(actor) == world;
+}
+
+/** Resolves the actor's current level owner through Replay's qualified LevelOwningWorld mapping. */
+SDK::UWorld* GameplayAuthorityService::ActorOwningWorld(const SDK::AActor* actor)
+{
+    if (actor == nullptr || !NativeApi::IsReady())
     {
-        return false;
+        return nullptr;
     }
 
     const SDK::ULevel* level = actor->GetLevel();
-    return level != nullptr && (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) == world;
+    if (level == nullptr)
+    {
+        return nullptr;
+    }
+
+    const auto* owningWorld = NativeApi::Functions().Mapped.LevelOwningWorld.In(level);
+    return owningWorld != nullptr ? *owningWorld : nullptr;
 }
 
 /** Classifies only the current initialized world and checks authority ownership for server modes. */
@@ -174,10 +186,11 @@ GameplayAuthorityMode GameplayAuthorityService::ReadMode(SDK::UWorld* world)
     return GameplayAuthorityMode::Unknown;
 }
 
-/** Allows gameplay mutations only in supported standalone and listen-host worlds. */
+/** Allows gameplay mutations only in validated authoritative current worlds. */
 bool GameplayAuthorityService::AllowsGameplayMutation(SDK::UWorld* world)
 {
     const GameplayAuthorityMode mode = ReadMode(world);
-    return mode == GameplayAuthorityMode::Standalone || mode == GameplayAuthorityMode::ListenServer;
+    return mode == GameplayAuthorityMode::Standalone || mode == GameplayAuthorityMode::ListenServer
+        || mode == GameplayAuthorityMode::DedicatedServer;
 }
 }

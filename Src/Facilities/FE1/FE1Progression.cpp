@@ -15,7 +15,8 @@
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "Services/GameplayAuthorityService.h"
-#include "Services/Presentation/CompletionPresentationPolicy.h"
+#include "Services/Gameplay/PlayerRestorationService.h"
+#include "Services/Presentation/CompletionPresentationNetwork.h"
 #include "Services/Regeneration/FoundableRegeneration.h"
 #include "Services/Regeneration/TimelineDeviceRegeneration.h"
 #include "plugin_helpers.h"
@@ -119,7 +120,8 @@ bool FE1Progression::HasSharedRegenerationAdmission(SDK::UWorld* world)
 
     const AggregateOccupancySnapshot snapshot = FacilityOccupancy::ReadAggregate(
         world, FE1Facility::Definition());
-    return snapshot.RosterComplete && snapshot.Classification == OccupancyResult::Outside
+    return FacilityOccupancy::CanAuthorizeRegeneration(snapshot.RosterComplete,
+        snapshot.Classification, PlayerRestorationService::HasPendingRestoration(world))
         && AreResetRelevantCellsUnloaded(world);
 }
 
@@ -134,7 +136,8 @@ bool FE1Progression::AreResetRelevantCellsUnloaded(SDK::UWorld* world)
 void FE1Progression::StartPendingSaveLoadRearm()
 {
     auto& facilityState = Replay::FE1Facility::RuntimeState();
-    if (!facilityState.SaveLoadRearmPending || facilityState.RuntimeEvaluationQueued || FacilityLifecycle::RuntimeSelf() == nullptr
+    if (!ReplayConfig::IsEnabled() || !facilityState.SaveLoadRearmPending || facilityState.RuntimeEvaluationQueued
+        || !GameplayAuthorityService::IsWorldExperienceReady(facilityState.PendingRearmWorld) || FacilityLifecycle::RuntimeSelf() == nullptr
         || FacilityLifecycle::RuntimeSelf()->hooks == nullptr || FacilityLifecycle::RuntimeSelf()->hooks->Engine == nullptr
         || FacilityLifecycle::RuntimeSelf()->hooks->Engine->PostToGameThread == nullptr)
     {
@@ -168,6 +171,13 @@ void FE1Progression::OnRegenerationCooldownAdmission(const RegenerationCooldownT
         LOG_INFO("Replay: FE1 regeneration admission held; committed finale handoff is still pending world-load=%llu attempt=%llu",
             static_cast<unsigned long long>(ticket.WorldLoadIdentity),
             static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
+        return;
+    }
+
+    if (PlayerRestorationService::HasPendingRestoration(ticket.World))
+    {
+        facilityState.RegenerationCooldownAdmissionWaiting = true;
+        FacilityVacancyLifecycle::AllowCooldownAdmissionRetry(facilityState);
         return;
     }
 
@@ -241,8 +251,12 @@ void FE1Progression::RunAdmittedRegenerationCooldown(
 
     if (PrepareVacancyFinale(ticket.World))
     {
-        LOG_INFO("Replay: FE1 vacancy regeneration staged; awaiting natural finale actor handoff attempt=%llu",
+        LOG_INFO("Replay: FE1 vacancy regeneration completed; resident actor initialization deferred attempt=%llu",
             static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
+        if (FacilityVacancyLifecycle::RetireRegenerationCooldown(facilityState))
+        {
+            FE1Finale::NotifyRegenerationSucceeded(ticket.World);
+        }
     }
 }
 
@@ -353,15 +367,42 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
     return CompletionMessageClassification::Unknown;
 }
 
-/** Marks a terminal station cycle pending after shared native forwarding returns. */
-bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station,
-    CompletionMessageClassification classification, bool* replayRewardGranted)
+/** Reads the current FE1 playthrough without inferring completion from presentation events. */
+CompletionMessageClassification FE1Progression::ReadPlaythroughClassification(SDK::UWorld* world)
 {
-    if (replayRewardGranted != nullptr)
+    if (!GameplayAuthorityService::AllowsGameplayMutation(world))
     {
-        *replayRewardGranted = false;
+        return CompletionMessageClassification::Unknown;
     }
 
+    auto* gameState = static_cast<SDK::ACrGameStateBase*>(
+        (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
+    auto* helper = gameState != nullptr
+        ? REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
+            SDK::ACrForgottenEngineReplicationHelper*)
+        : nullptr;
+    if (helper == nullptr)
+    {
+        return CompletionMessageClassification::Unknown;
+    }
+
+    const SDK::ECrMegamachineState state = REPLAY_MAPPED_VALUE(ForgottenEngineState,
+        helper, decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState));
+    if (state == SDK::ECrMegamachineState::Inactive)
+    {
+        return CompletionMessageClassification::FirstPlaythrough;
+    }
+    if (state == SDK::ECrMegamachineState::Active)
+    {
+        return CompletionMessageClassification::SubsequentPlaythrough;
+    }
+    return CompletionMessageClassification::Unknown;
+}
+
+/** Marks a terminal station cycle pending after shared native forwarding returns. */
+bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station,
+    CompletionMessageClassification classification)
+{
     const SDK::ULevel* stationLevel = station != nullptr ? station->GetLevel() : nullptr;
     SDK::UWorld* world = stationLevel != nullptr ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(stationLevel)) : nullptr;
     if (!GameplayAuthorityService::AllowsGameplayMutation(world))
@@ -390,14 +431,14 @@ bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
     }
 
     CommitAcceptedLocalCompletion(facilityState, station, world,
-        classification, replayRewardGranted);
+        classification);
     return true;
 }
 
 /** Publishes a validated completion and makes one subsequent-playthrough reward attempt. */
 void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
     SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world,
-    CompletionMessageClassification classification, bool* replayRewardGranted)
+    CompletionMessageClassification classification)
 {
     const bool rewardNotAttemptedForCycle = state.PendingLocalCompletionWorldLoadIdentity
             != state.WorldLoadIdentity
@@ -405,34 +446,16 @@ void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
             != state.RegenerationAttemptIdentity;
     StagePendingLocalCompletion(state, station, world);
     if (classification != CompletionMessageClassification::SubsequentPlaythrough
-        || !rewardNotAttemptedForCycle || replayRewardGranted == nullptr)
+        || !rewardNotAttemptedForCycle)
     {
         return;
     }
 
     const AggregateOccupancySnapshot occupancy = FacilityOccupancy::ReadAggregate(
         world, FE1Facility::Definition());
-    std::uint32_t eligibleParticipants = 0;
-    bool participantRosterKnown = occupancy.RosterComplete;
-    for (const ParticipantOccupancy& participant : occupancy.Participants)
-    {
-        if (participant.Classification == OccupancyResult::Inside)
-        {
-            ++eligibleParticipants;
-        }
-        else if (participant.Classification == OccupancyResult::Unknown)
-        {
-            participantRosterKnown = false;
-        }
-    }
+    const std::uint32_t eligibleParticipants = FacilityOccupancy::CountRewardEligible(occupancy);
 
-    if (!participantRosterKnown)
-    {
-        eligibleParticipants = 0;
-        LOG_WARN("Replay: FE1 replay reward skipped because the authoritative participant roster or FE1 membership was incomplete");
-    }
-
-    *replayRewardGranted = FoundableRegeneration::AwardReplayCompletionReward(
+    (void)FoundableRegeneration::AwardReplayCompletionReward(
         FacilityLifecycle::RuntimeSelf(), world,
         FE1FoundableCatalog::ReplayCompletionRewardPlacementGuid,
         FE1FoundableCatalog::ReplayCompletionRewardWarbondItemClassPath,
@@ -552,7 +575,7 @@ void FE1Progression::RunPendingSaveLoadEvaluation(void* context)
 void FE1Progression::EvaluatePendingSaveLoad()
 {
     auto& facilityState = Replay::FE1Facility::RuntimeState();
-    if (!facilityState.SaveLoadRearmPending)
+    if (!ReplayConfig::IsEnabled() || !facilityState.SaveLoadRearmPending)
     {
         return;
     }
@@ -640,7 +663,12 @@ void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world,
     Replay::FacilityLifecycle::ConsumeSaveLoad(facilityState);
     if (resetApplied && !cancelFinalePreparation)
     {
-        FE1Finale::PrepareFinaleReplayForWorld(world);
+        if (FE1Finale::PrepareFinaleReplayForWorld(world))
+        {
+            FE1Finale::NotifyRegenerationSucceeded(world);
+            CompletionPresentationNetwork::SetAuthoritativeClassification(world,
+                CompletionMessageClassification::SubsequentPlaythrough);
+        }
     }
 }
 
@@ -712,11 +740,9 @@ void FE1Progression::ObserveResetCellResidency(SDK::UWorld* world)
     }
 
     const bool cellsUnloaded = AreResetRelevantCellsUnloaded(world);
-    const bool unloadBoundary = cellsUnloaded
-        && (!facilityState.ResetCellResidencyKnown || facilityState.ResetRelevantCellsResident);
     facilityState.ResetCellResidencyKnown = true;
     facilityState.ResetRelevantCellsResident = !cellsUnloaded;
-    if (!unloadBoundary)
+    if (!cellsUnloaded || PlayerRestorationService::HasPendingRestoration(world))
     {
         return;
     }
@@ -1022,6 +1048,11 @@ bool FE1Progression::IsLegacyCompletedVanillaRecord(
 bool FE1Progression::PublishTerminalStationCheckpoint(
     SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world)
 {
+    if (!ReplayConfig::IsEnabled())
+    {
+        return false;
+    }
+
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (station == nullptr || world == nullptr
         || !GameplayAuthorityService::AllowsGameplayMutation(world) || station->bIsLoading
@@ -1148,7 +1179,7 @@ void FE1Progression::StagePendingLocalCompletion(FacilityRuntimeState& state,
     {
         LOG_INFO("Replay: FE1 native terminal checkpoint published at authored timeline endpoint");
     }
-    else
+    else if (ReplayConfig::IsEnabled())
     {
         LOG_WARN("Replay: FE1 terminal callback did not publish an endpoint checkpoint; awaiting native station record");
     }
@@ -1188,7 +1219,8 @@ bool FE1Progression::IsCompletedSaveAdmissionReady(SDK::UWorld* world)
     auto& facilityState = FE1Facility::RuntimeState();
     const AggregateOccupancySnapshot occupancy = FacilityOccupancy::ReadAggregate(
         world, FE1Facility::Definition());
-    if (!occupancy.RosterComplete || occupancy.Classification != OccupancyResult::Outside)
+    if (!FacilityOccupancy::CanAuthorizeRegeneration(occupancy.RosterComplete,
+        occupancy.Classification, PlayerRestorationService::HasPendingRestoration(world)))
     {
         facilityState.SaveLoadAdmissionDeferred = true;
         LOG_INFO("Replay: completed-save regeneration deferred until aggregate occupancy is authoritatively Outside");
@@ -1598,7 +1630,7 @@ void FE1Progression::ReportRedKeycardDiagnostic(int32_t doorIndex,
 void FE1Progression::SuppressNonEventSpawner(SDK::ACrAISpawner* spawner, SDK::UWorld* world,
     const SDK::FGuid& spawnerGuid)
 {
-    if (!FE1SpawnerCatalog::IsNonFinaleAlienSpawnerGuid(static_cast<std::uint32_t>(spawnerGuid.A),
+    if (!ReplayConfig::IsEnabled() || !FE1SpawnerCatalog::IsNonFinaleAlienSpawnerGuid(static_cast<std::uint32_t>(spawnerGuid.A),
         static_cast<std::uint32_t>(spawnerGuid.B), static_cast<std::uint32_t>(spawnerGuid.C),
         static_cast<std::uint32_t>(spawnerGuid.D)) || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || !GameplayAuthorityService::AllowsGameplayMutation(world)

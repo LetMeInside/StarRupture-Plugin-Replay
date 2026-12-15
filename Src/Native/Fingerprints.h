@@ -67,6 +67,7 @@ struct MappedReplayFields
     PluginField<void> SimpleItemCount;
     PluginField<void> SimpleItemDataBase;
     PluginField<void> SimpleItemId;
+    PluginField<void> PlayerSavedWorldTransform;
     PluginField<void> ItemIdHandle;
     PluginField<void> SpawnRequestGuid;
     PluginField<void> EntityConfigDataPath;
@@ -150,6 +151,10 @@ struct ResolvedAddresses
     std::uintptr_t EnemySpawnerFragmentType = 0;
     std::uintptr_t UnregisterExecutedSpawnerGuid = 0;
     std::uintptr_t HasRequiredCard = 0;
+    std::uintptr_t GetCharacterPlayerSaveData = 0;
+    std::uintptr_t LoadPlayerCharacterData = 0;
+    std::uintptr_t PreLoginAsync = 0;
+    std::uintptr_t NetConnectionCleanUp = 0;
     std::uintptr_t GetMassSaveSubsystem = 0;
     std::uintptr_t FoundableGetIds = 0;
     std::uintptr_t FoundableGetItems = 0;
@@ -197,12 +202,19 @@ struct ResolvedAddresses
     ResolvedNativeField FoundableOwnership;
     ResolvedNativeField MassEntities;
     ResolvedNativeField ExecutedSpawnerGuids;
+    PluginFieldSpec TeleportSize;
+    PluginFieldSpec TeleportLocation;
+    PluginFieldSpec TeleportRotation;
+    PluginFieldSpec TeleportResult;
     PluginFieldSpec StringToNameSize;
     PluginFieldSpec StringToNameInput;
     PluginFieldSpec StringToNameOutput;
     PluginFieldSpec StringToTextSize;
     PluginFieldSpec StringToTextInput;
     PluginFieldSpec StringToTextOutput;
+    PluginFieldSpec TextToStringSize;
+    PluginFieldSpec TextToStringInput;
+    PluginFieldSpec TextToStringOutput;
 #ifdef _DEBUG
     PluginFieldSpec StorageEmptySize;
     PluginFieldSpec StorageEmptyOutput;

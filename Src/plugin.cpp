@@ -12,6 +12,7 @@
 #include "Services/Presentation/CompletionPresentation.h"
 #endif
 #include "Services/GameplayAuthorityService.h"
+#include "Services/Presentation/CompletionPresentationNetwork.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -26,6 +27,11 @@
 IPluginSelf* g_self = nullptr;
 IPluginSelf* GetSelf() { return g_self; }
 static Replay::ResolvedAddresses s_resolvedAddresses{};
+static bool s_runtimeStarted = false;
+static const PluginWireInfo s_pluginWireInfo = {
+    Replay::CompletionPresentationWireId,
+    nullptr
+};
 
 #ifndef MODLOADER_BUILD_TAG
 #define MODLOADER_BUILD_TAG "0.1.0"
@@ -64,9 +70,15 @@ extern "C"
         return &s_pluginInfo;
     }
 
-    /** Validates required bindings and settings, then starts runtime services when enabled.
+    __declspec(dllexport)
+    const PluginWireInfo* GetPluginWireInfo()
+    {
+        return &s_pluginWireInfo;
+    }
+
+    /** Validates required bindings and settings, then starts runtime services.
      * @param self ModLoader interfaces borrowed until plugin retirement.
-     * @return True when the enabled or disabled initialization path succeeds.
+     * @return True when runtime initialization succeeds.
      */
     __declspec(dllexport)
     bool PluginInit(IPluginSelf* self)
@@ -95,11 +107,7 @@ extern "C"
 
         if (!s_resolvedAddresses.RequiredReady)
         {
-#ifdef MODLOADER_SERVER_BUILD
-            LOG_ERROR("Replay: Server admission failed at stage: required native resolution, mapping, or ABI validation");
-#else
             LOG_ERROR("Replay: initialization failed at stage: required native resolution, mapping, or ABI validation");
-#endif
             s_resolvedAddresses = {};
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::NativeApi::Shutdown();
@@ -111,11 +119,7 @@ extern "C"
         s_resolvedAddresses = {};
         if (!nativeBindingsReady)
         {
-#ifdef MODLOADER_SERVER_BUILD
-            LOG_ERROR("Replay: Server admission failed at stage: native binding or readiness validation");
-#else
             LOG_ERROR("Replay: initialization failed at stage: native binding readiness");
-#endif
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
@@ -130,16 +134,6 @@ extern "C"
             return false;
         }
 
-#ifdef MODLOADER_SERVER_BUILD
-        LOG_INFO("Replay: Server native admission complete; field mappings, native bindings, and ABI validation passed; gameplay remains inactive");
-        return true;
-#else
-        if (!ReplayConfig::IsEnabled())
-        {
-            LOG_INFO("Replay: disabled by configuration; gameplay and presentation services inactive");
-            return true;
-        }
-
         if (!Replay::GameplayAuthorityService::Initialize(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: gameplay authority service");
@@ -148,11 +142,17 @@ extern "C"
             return false;
         }
 
+        if (!Replay::CompletionPresentationNetwork::Initialize(g_self))
+        {
+            LOG_WARN("Replay: authoritative completion presentation networking unavailable; native popup fallback remains active");
+        }
+
         if (!Replay::FacilityLifecycle::InitializeRuntime(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: runtime interface initialization");
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -163,6 +163,7 @@ extern "C"
             LOG_ERROR("Replay: initialization failed at stage: keycard hook installation");
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -171,9 +172,11 @@ extern "C"
         if (!Replay::FacilityEventBridge::Instance().Initialize(g_self))
         {
             LOG_ERROR("Replay: initialization failed at stage: observer initialization");
+            Replay::KeycardInterception::Shutdown(g_self);
             Replay::FacilityEventBridge::Instance().Shutdown();
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -191,6 +194,7 @@ extern "C"
             Replay::FacilityEventBridge::Instance().Shutdown();
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -207,6 +211,25 @@ extern "C"
             Replay::FacilityEventBridge::Instance().Shutdown();
             Replay::FacilityLifecycle::ShutdownRuntime();
             Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
+        }
+
+        if (!Replay::GameplayCompletionService::InitializeFlowHooks(g_self))
+        {
+            LOG_ERROR("Replay: initialization failed at stage: shared completion flow hooks");
+            Replay::KeycardInterception::Shutdown(g_self);
+            Replay::FE1VacancyOccupancyProvider::Shutdown();
+            Replay::GameplayCompletionService::Shutdown();
+#ifdef MODLOADER_CLIENT_BUILD
+            Replay::CompletionPresentation::Shutdown();
+#endif
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
             Replay::NativeApi::Shutdown();
             g_self = nullptr;
             return false;
@@ -219,9 +242,10 @@ extern "C"
         }
 #endif
 
+        s_runtimeStarted = true;
+        ReplayConfig::StartListening(g_self);
         LOG_INFO("Replay: initialization complete");
         return true;
-#endif
     }
 
     /**
@@ -230,19 +254,15 @@ extern "C"
     __declspec(dllexport)
     void PluginShutdown()
     {
-#ifdef MODLOADER_SERVER_BUILD
-        // Temporary admission-only boundary; remove when Server gameplay is activated in 7B.4B.
-        Replay::NativeApi::Shutdown();
-        s_resolvedAddresses = {};
-        LOG_INFO("Replay: Server admission state retired; gameplay remained inactive");
-        g_self = nullptr;
-#else
 #ifdef _DEBUG
         LOG_INFO("Replay: PluginShutdown entered enabled=%s",
             ReplayConfig::IsEnabled() ? "yes" : "no");
 #endif
-        if (ReplayConfig::IsEnabled())
+        ReplayConfig::StopListening(g_self);
+        if (s_runtimeStarted)
         {
+            s_runtimeStarted = false;
+            Replay::CompletionPresentationNetwork::Shutdown();
             Replay::FE1VacancyOccupancyProvider::Shutdown();
 #ifdef _DEBUG
             LOG_INFO("Replay: PluginShutdown vacancy occupancy unregister returned");
@@ -280,6 +300,5 @@ extern "C"
 #endif
         LOG_INFO("Replay: shutting down");
         g_self = nullptr;
-#endif
     }
 }

@@ -5,17 +5,18 @@
 #include <cstdio>
 
 #include "Facilities/FacilityDefinition.h"
+#include "Config/Config.h"
 #include "Facilities/FacilityRegistry.h"
-#ifdef MODLOADER_CLIENT_BUILD
-#include "Services/Presentation/CompletionPresentation.h"
-#endif
 #include "Services/Facility/FacilityInspection.h"
+#include "Services/Facility/GameplayCompletionService.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #include "Facilities/FE1/FE1Progression.h"
 #include "Native/NativeApi.h"
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "Services/GameplayAuthorityService.h"
+#include "Services/Presentation/CompletionPresentationNetwork.h"
+#include "Services/Gameplay/PlayerRestorationService.h"
 #include "plugin_helpers.h"
 
 #pragma push_macro("min")
@@ -140,10 +141,10 @@ void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* worldName)
 {
     Instance().RequestImmediateObservation();
+    CompletionPresentationNetwork::EndSession(world);
+    FE1VacancyOccupancyProvider::NotifyWorldEnding(world);
     GameplayAuthorityService::EndWorldLoad(world);
-#ifdef MODLOADER_CLIENT_BUILD
-    CompletionPresentation::ClearWorld(world);
-#endif
+    GameplayCompletionService::ClearWorld(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {
         FacilityVacancyLifecycle::EndWorld(facility->RuntimeState(), world);
@@ -163,9 +164,8 @@ void FacilityEventBridge::LogWorldBoundary(const char* format, const char* world
 void FacilityEventBridge::HandleSaveLoaded()
 {
     Instance().RequestImmediateObservation();
-#ifdef MODLOADER_CLIENT_BUILD
-    CompletionPresentation::ClearForSaveLoad();
-#endif
+    CompletionPresentationNetwork::EndSession(nullptr);
+    GameplayCompletionService::ClearForSaveLoad();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::BeginWorldLoad(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
@@ -186,12 +186,33 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
         return;
     }
 
+#ifdef _DEBUG
+    SDK::UWorld* debugWorld = FacilityInspection::CurrentWorld(self);
+    PlayerRestorationService::ObservePendingDebug(debugWorld);
+#endif
+
+    SDK::UWorld* world = FacilityInspection::CurrentWorld(self);
+    if (ReplayConfig::Refresh(self))
+    {
+        const auto classification = ReplayConfig::IsEnabled()
+            ? FE1Progression::ReadPlaythroughClassification(world)
+            : CompletionMessageClassification::Unknown;
+        CompletionPresentationNetwork::PublishConfigurationState(world, classification);
+        if (ReplayConfig::IsEnabled())
+        {
+            FE1Progression::StartPendingSaveLoadRearm();
+        }
+        LOG_INFO("Replay: Enabled = %s", ReplayConfig::IsEnabled() ? "true" : "false");
+    }
+    CompletionPresentationNetwork::ObserveConnectionState(world,
+        GameplayAuthorityService::ReadMode(world));
+
     if (!bridge.ShouldRunBoundedObservations(deltaSeconds))
     {
         return;
     }
 
-    SDK::UWorld* world = FacilityInspection::CurrentWorld(self);
+    PlayerRestorationService::ObserveFacilityDestinations(world);
     FE1VacancyOccupancyProvider::ObserveTick(world);
     FE1Progression::ValidatePendingLocalCompletion(world);
     FE1Progression::ObserveResetCellResidency(world);
@@ -225,6 +246,11 @@ void FacilityEventBridge::ProcessRegenerationCooldowns(SDK::UWorld* world)
             FacilityVacancyLifecycle::AdvanceRegenerationCooldown(
                 facility->RuntimeState(), world, gameplaySeconds);
         }
+    }
+
+    if (!ReplayConfig::IsEnabled())
+    {
+        return;
     }
 
     for (const FacilityDefinition* facility : facilities)
@@ -268,6 +294,10 @@ void FacilityEventBridge::HandleExperienceLoadComplete()
     Instance().RequestImmediateObservation();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::MarkWorldExperienceReady(world);
+    const GameplayAuthorityMode mode = GameplayAuthorityService::ReadMode(world);
+    const CompletionMessageClassification classification =
+        FE1Progression::ReadPlaythroughClassification(world);
+    CompletionPresentationNetwork::BeginSession(world, mode, classification);
     FE1VacancyOccupancyProvider::NotifyExperienceReady(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
     {

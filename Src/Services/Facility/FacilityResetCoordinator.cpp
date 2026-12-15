@@ -206,7 +206,6 @@ void FacilityResetCoordinator::RetireCompletedVacancyAttempt()
     facilityState.FinaleReplayWorld = nullptr;
     facilityState.FinaleReplayLevel = nullptr;
     facilityState.FinaleActorBeginPlayMask = 0;
-    facilityState.FinaleChildTimelineMask = 0;
     facilityState.FinaleRadiationBefore = -1;
     facilityState.FinaleContinuationIdentity = 0;
 }

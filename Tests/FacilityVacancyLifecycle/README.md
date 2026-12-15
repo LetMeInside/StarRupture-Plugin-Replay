@@ -20,5 +20,9 @@ The executable checks:
 - Retry latch reset without resetting cooldown identity or start time.
 - Failure-latch preservation and rejection of tickets after world retirement.
 - Unknown and Inside occupancy blocking an Outside admission ticket.
+- Pending restoration blocking aggregate occupancy for empty and nonempty authoritative rosters.
+- Event-driven native login identity tracking, duplicate and concurrent attempts, PostLogin connection handoff, teardown isolation, and world retirement.
+- Pending restoration admission protection for empty and populated rosters.
+- Saved-character load return is not treated as position readiness; native completion remains unresolved until a qualified boundary is available.
 
-The test directly exercises production lifecycle code. It does not exercise `FE1Progression`, the event bridge, reset coordinator, generated SDK behavior, native spawner requests, mutation ordering, or runtime event delivery. It cannot establish that a native preflight condition is transient or that an existing callback resolves it.
+The test directly exercises production lifecycle and policy code. It does not exercise `FE1Progression`, the event bridge, reset coordinator, generated SDK behavior, native spawner requests, mutation ordering, native restoration readiness, or runtime event delivery. It cannot establish that a native preflight condition is transient or that an existing callback resolves it.

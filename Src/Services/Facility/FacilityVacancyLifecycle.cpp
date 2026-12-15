@@ -52,7 +52,6 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.FoundableRepresentationUsesInputContainer = false;
     state.FoundableRepresentationPersistentId = 0;
     state.FoundableRepresentationSpawnerGuid = {};
-    state.PreparedFinaleHandoffIdentity = 0;
     state.FinaleReplayHandoffRetired = false;
     state.QueuedContinuationIdentity = 0;
     state.FinaleContinuationIdentity = 0;
@@ -245,7 +244,6 @@ std::uint64_t FacilityVacancyLifecycle::BeginAttempt(FacilityRuntimeState& state
     state.VacancyCycleComplete = false;
     state.VacancyEntryObserved = false;
     state.VacancyDepartureQualified = false;
-    state.PreparedFinaleHandoffIdentity = 0;
     state.QueuedContinuationIdentity = 0;
     state.FinaleContinuationIdentity = 0;
     return state.RegenerationAttemptIdentity;
@@ -263,13 +261,6 @@ std::uint64_t FacilityVacancyLifecycle::BeginFinaleContinuation(FacilityRuntimeS
 {
     state.FinaleContinuationIdentity = NextIdentity();
     return state.FinaleContinuationIdentity;
-}
-
-/** Allocates identity for one prepared finale handoff independent of its queue ticket. */
-std::uint64_t FacilityVacancyLifecycle::BeginFinaleHandoff(FacilityRuntimeState& state)
-{
-    state.PreparedFinaleHandoffIdentity = NextIdentity();
-    return state.PreparedFinaleHandoffIdentity;
 }
 
 /** Advances the native gameplay cooldown without coupling it to current occupancy. */
@@ -340,14 +331,16 @@ void FacilityVacancyLifecycle::AllowCooldownAdmissionRetry(FacilityRuntimeState&
 }
 
 /** Retires the prior cycle's cooldown after an ordinary or finale reset branch succeeds. */
-void FacilityVacancyLifecycle::RetireRegenerationCooldown(FacilityRuntimeState& state)
+bool FacilityVacancyLifecycle::RetireRegenerationCooldown(FacilityRuntimeState& state)
 {
+    const bool completed = state.RegenerationCooldownExpired && state.RegenerationCooldownIdentity != 0;
     state.RegenerationCooldownIdentity = 0;
     state.RegenerationCooldownStartGameplaySeconds = 0.0;
     state.RegenerationCooldownArmed = false;
     state.RegenerationCooldownExpired = false;
     state.RegenerationCooldownAdmissionWaiting = false;
     state.RegenerationCooldownAdmissionAttempted = false;
+    return completed;
 }
 
 /** Invalidates the native cooldown after a clock discontinuity and requires fresh occupancy. */

@@ -31,6 +31,9 @@ struct ParticipantOccupancy
     std::uint64_t ParticipantIdentity = 0;
     std::uint64_t PawnIdentity = 0;
     OccupancyResult Classification = OccupancyResult::Unknown;
+    // Borrowed from the current world roster; consumed synchronously, never retained by provider state.
+    SDK::APlayerController* Controller = nullptr;
+    SDK::AActor* Pawn = nullptr;
 };
 
 /** Represents a bounded world-owned roster and its aggregate facility membership. */
@@ -45,9 +48,35 @@ struct AggregateOccupancySnapshot
 class FacilityOccupancy final
 {
 public:
-    /** Returns Unknown for incomplete ownership, roster or participant readiness evidence. */
+    /** Reads current membership independently of restoration protection. */
     static AggregateOccupancySnapshot ReadAggregate(
         SDK::UWorld* world, const FacilityDefinition& facility);
+
+    /** Requires a confirmed vacancy and no unresolved restoration before resetting. */
+    static constexpr bool CanAuthorizeRegeneration(bool rosterComplete,
+        OccupancyResult classification, bool hasPendingRestoration)
+    {
+        return rosterComplete && classification == OccupancyResult::Outside
+            && !hasPendingRestoration;
+    }
+
+    /** Cross-checks one controller against the same world's active PlayerState collection. */
+    static bool IsCurrentParticipant(SDK::UWorld* world,
+        const SDK::AGameStateBase* gameState, const SDK::APlayerController* controller);
+
+    /** Rewards each observed authoritative participant unless positively Outside. */
+    static std::uint32_t CountRewardEligible(const AggregateOccupancySnapshot& snapshot)
+    {
+        std::uint32_t count = 0;
+        for (const ParticipantOccupancy& participant : snapshot.Participants)
+        {
+            if (participant.Classification != OccupancyResult::Outside)
+            {
+                ++count;
+            }
+        }
+        return count;
+    }
 
     /** Bounds traversal of native world collections and rejects oversized rosters. */
     static constexpr std::int32_t MaximumParticipants = 64;
@@ -71,10 +100,6 @@ private:
         std::vector<SDK::APlayerState*>& seenPlayerStates,
         AggregateOccupancySnapshot& snapshot, bool& unresolvedParticipant,
         bool& confirmedInside);
-
-    /** Cross-checks one controller against the same world's active PlayerState collection. */
-    static bool IsCurrentParticipant(SDK::UWorld* world,
-        const SDK::AGameStateBase* gameState, const SDK::APlayerController* controller);
 
     /** Validates a controller-owned actor through its current level. */
     static bool IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* world);

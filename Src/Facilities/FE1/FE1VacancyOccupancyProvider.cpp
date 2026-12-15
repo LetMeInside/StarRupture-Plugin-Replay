@@ -9,6 +9,8 @@
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "Services/GameplayAuthorityService.h"
+#include "Services/Gameplay/PlayerRecoveryService.h"
+#include "Services/Gameplay/PlayerRestorationService.h"
 #include "plugin.h"
 #include "plugin_helpers.h"
 #include <cmath>
@@ -58,15 +60,23 @@ bool FE1VacancyOccupancyProvider::Initialize(IPluginSelf* self)
     _clockInvalid = false;
     _hasParticipantBaseline = false;
     _rosterTransitionPending = false;
+    if (!PlayerRestorationService::Initialize(self))
+    {
+        _self = nullptr;
+        LOG_ERROR("Replay: authoritative occupancy initialization rejected because native player restoration readiness is unavailable");
+        return false;
+    }
     self->hooks->Players->RegisterOnPlayerJoined(HandlePlayerJoined);
     self->hooks->Players->RegisterOnPlayerLeft(HandlePlayerLeft);
-    LOG_INFO("Replay: authoritative occupancy sampling enabled for standalone and listen-host worlds");
+    LOG_INFO("Replay: authoritative occupancy sampling enabled for standalone, listen-host, and dedicated-server worlds");
     return true;
 }
 
 /** Unregisters lifecycle callbacks and clears borrowed world and participant evidence. */
 void FE1VacancyOccupancyProvider::Shutdown()
 {
+    PlayerRecoveryService::Shutdown();
+    PlayerRestorationService::Shutdown();
     if (_self != nullptr && _self->hooks != nullptr && _self->hooks->Players != nullptr)
     {
         _self->hooks->Players->UnregisterOnPlayerJoined(HandlePlayerJoined);
@@ -113,17 +123,28 @@ void FE1VacancyOccupancyProvider::NotifyRosterTransition()
     _rosterTransitionPending = true;
 }
 
+/** Retires recovery identities at the same native world-end boundary as facility state. */
+void FE1VacancyOccupancyProvider::NotifyWorldEnding(SDK::UWorld* world)
+{
+    PlayerRecoveryService::OnWorldEnding(world);
+    PlayerRestorationService::OnWorldEnding(world);
+}
+
 /** Marks PostLogin as unresolved until the next complete controller/PlayerState snapshot. */
 void FE1VacancyOccupancyProvider::HandlePlayerJoined(void* playerController)
 {
-    (void)playerController;
+    FacilityRuntimeState& state = FE1Facility::RuntimeState();
+    SDK::UWorld* world = FacilityInspection::CurrentWorld(_self);
+    PlayerRestorationService::OnPlayerJoined(playerController, world);
+    PlayerRecoveryService::OnPlayerJoined(playerController, world, state.WorldLoadIdentity);
     NotifyRosterTransition();
 }
 
 /** Marks Logout as unresolved before ModLoader forwards the native teardown call. */
 void FE1VacancyOccupancyProvider::HandlePlayerLeft(void* exitingController)
 {
-    (void)exitingController;
+    PlayerRestorationService::OnPlayerLeft(exitingController);
+    PlayerRecoveryService::OnPlayerLeft(exitingController);
     NotifyRosterTransition();
 }
 
@@ -239,6 +260,13 @@ void FE1VacancyOccupancyProvider::ObserveTick(SDK::UWorld* world)
     const bool lifecycleTransition = _rosterTransitionPending;
     _rosterTransitionPending = false;
     if (participantChanged || lifecycleTransition)
+    {
+        FacilityVacancyLifecycle::InvalidateOccupancy(state);
+        return;
+    }
+
+    if (PlayerRecoveryService::Observe(world, state.WorldLoadIdentity, snapshot,
+        FE1Facility::Definition().PlayerRecovery))
     {
         FacilityVacancyLifecycle::InvalidateOccupancy(state);
         return;

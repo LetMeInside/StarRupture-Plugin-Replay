@@ -471,8 +471,14 @@ bool SpawnerRegeneration::RetirePreparedSpawners(SDK::UWorld* world,
     }
 
     const auto& api = NativeApi::Functions();
+#ifdef _DEBUG
+    LOG_INFO("Replay: native selected Mass destruction entering handles=%zu", _retainedSpawnerHandles.size());
+#endif
     api.BatchDestroyMassEntities(manager,
         {_retainedSpawnerHandles.data(), static_cast<std::int32_t>(_retainedSpawnerHandles.size())});
+#ifdef _DEBUG
+    LOG_INFO("Replay: native selected Mass destruction returned");
+#endif
     const bool anyHandleSurvives = std::ranges::any_of(_retainedSpawnerHandles,
         [&](const SDK::FMassEntityHandle& handle) { return api.IsMassEntityValid(manager, handle); });
     std::size_t valid = 0;

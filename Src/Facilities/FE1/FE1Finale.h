@@ -70,16 +70,14 @@ public:
     static void ObserveFacilityTimelineBeginPlay(SDK::AActor* actor);
 
 private:
-    /** Stores handoff identity and radiation baseline after validating the native save marker.
-     * @param world Current world that owns natural station and child callbacks.
-     * @param radiation Current radiation value to preserve through the handoff.
-     */
-    static void ArmPendingFinaleHandoff(SDK::UWorld* world, int32_t radiation);
-
     /** Receives a prepared actor request after the native engine tick returns. */
     static void RunPendingFinaleActorInitialization(void* context);
 
-    /** Holds station interaction closed until its resident timeline set is ready. */
+    /** Commits the native pre-finale record and arms existing streaming restoration. */
+    static bool CommitUnloadedFinaleRecord(SDK::UWorld* world,
+        SDK::FMegamachineTimelineDeviceSaveData* record);
+
+    /** Rechecks the completed record before committing its next native stage. */
     static bool ApplyFinaleReplayPreparation(SDK::UWorld* world,
         SDK::FMegamachineTimelineDeviceSaveData* record, int32_t radiation);
 
@@ -130,24 +128,11 @@ private:
     /** Filters unrelated actor callbacks through one cached native timeline base class. */
     static bool IsNativeTimelineEventActor(const SDK::AActor* actor);
 
-    /** Validates the complete resident actor set before rewinding any sequence. */
-    static bool ValidateResidentFinaleActors(
-        SDK::ACrMegamachineMainEngine* station,
-        const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines);
+public:
+    /** Publishes confirmed authoritative regeneration once per attempt. */
+    static void NotifyRegenerationSucceeded(SDK::UWorld* world);
 
-    /** Resets each original wave timeline and records one successful initialization per wave. */
-    static bool RearmResidentFinaleChildren(
-        const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines);
-
-    /** Applies the prepared rearm once the exact station and all three waves are resident. */
-    static bool ApplyPreparedFinaleToResidentActors(SDK::UWorld* world,
-        SDK::ULevel* level);
-
-    /** Arms same-session streaming correction after native finale rearm succeeds. */
-    static bool ArmReplayStreamingContinuity(SDK::UWorld* world, SDK::ULevel* level);
-
-    /** Retires the reset handoff and records its same-session streaming watch. */
-    static bool CompletePreparedFinaleHandoff(SDK::UWorld* world, SDK::ULevel* level);
+private:
 
     /** Rewinds only the pristine local finale timelines and reapplies the saved station stage. */
     static bool ApplyIncompleteReplayRestorationToResidentActors(SDK::UWorld* world,
@@ -268,18 +253,6 @@ private:
     static bool ArmIncompleteReplayRestoration(SDK::UWorld* world,
         std::uint8_t targetState, bool targetActivated);
 
-    /** Rewinds the parent and restores the local station's authored core requirement. */
-    static bool RearmResidentFinaleStation(SDK::UWorld* world,
-        SDK::ACrMegamachineMainEngine* station);
-
-    /** Calls the exact placed Blueprint setter through its supplied class metadata. */
-    static bool SetFinaleStationMissingParts(
-        SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter);
-
-    /** Confirms local station phase and unchanged Active/radiation after each preparation stage. */
-    static bool VerifyPreparedFinaleState(SDK::UWorld* world,
-        int32_t radiationBefore, bool localCoreRequirementRestored);
-
     /** Records one identified station or child-timeline role in the native finale cell.
      * @param actor Actor supplied by the BeginPlay callback.
      * @param actorBit Previously classified role bit for the exact station or child timeline.
@@ -298,6 +271,10 @@ private:
 
     /** Copies activation evidence paired with the saved station stage. */
     static bool _incompleteReplayTargetActivated;
+
+    /** Latches one delivered attempt per world so reentrant handoff cannot repeat its notice. */
+    static std::uint64_t _notifiedWorldLoadIdentity;
+    static std::uint64_t _notifiedRegenerationAttemptIdentity;
 
     /** Rejects a restoration continuation from an earlier loaded-world lifetime. */
     static std::uint64_t _incompleteReplayWorldLoadIdentity;

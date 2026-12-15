@@ -32,6 +32,9 @@ public:
     /** Invalidates one sample at a native login/logout transition boundary. */
     static void NotifyRosterTransition();
 
+    /** Retires reconnect candidates when the matching native world ends. */
+    static void NotifyWorldEnding(SDK::UWorld* world);
+
     /** Classifies the bounded current participant roster during a game-thread tick. */
     static void ObserveTick(SDK::UWorld* world);
 

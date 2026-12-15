@@ -1,6 +1,6 @@
 /**
  * Supplies Replay's minimal runtime set of verified ordinary Forgotten Engine spawner identities.
- * It omits finale placements and unresolved records; Debug suppression covers all verified identities.
+ * It omits finale placements. The research catalog retains placement provenance.
  */
 #pragma once
 
@@ -11,7 +11,7 @@
 #include <string_view>
 
 /**
- * Holds only the 109 verified non-finale native SpawnerGuid values for the controlled proof.
+ * Holds the 110 verified non-finale native SpawnerGuid values.
  * The research catalog remains the source for placement provenance and authored metadata.
  */
 class FE1SpawnerCatalog final
@@ -57,17 +57,16 @@ public:
     }
 
 #ifdef _DEBUG
-    /** Identifies all 109 catalogued and one additional verified non-finale FE1 spawner. */
+    /** Identifies verified non-finale FE1 spawners for Debug suppression. */
     static bool IsNonFinaleAlienSpawnerGuid(std::uint32_t a, std::uint32_t b, std::uint32_t c,
         std::uint32_t d)
     {
-        return ContainsGuid(a, b, c, d)
-            || (a == 0x0946DCBFu && b == 0x419A5747u && c == 0x504321A5u && d == 0xF862CC2Bu);
+        return ContainsGuid(a, b, c, d);
     }
 #endif
 
     /** The fixed number of verified ordinary identities represented below. */
-    static constexpr std::size_t OrdinaryNonFinaleCount = 109;
+    static constexpr std::size_t OrdinaryNonFinaleCount = 110;
 
     /** Returns true for either cooked World Partition cell containing catalog actors. */
     static bool IsRelevantCookedCell(std::string_view cellName)
@@ -79,6 +78,7 @@ public:
 private:
     /** Native GUID spellings copied from verified catalog entries, not save records. */
     inline static constexpr std::array<std::string_view, OrdinaryNonFinaleCount> OrdinaryNonFinaleGuids{
+        "0946DCBF-419A5747-504321A5-F862CC2B",
         "AA658712-E2E17ACA-DE4E2111-26C10D0F",
         "65BE78F2-A97B1FB8-5B2EC08C-808A9962",
         "69BFFFD2-4758B73B-0BDD64D7-A6D1E187",

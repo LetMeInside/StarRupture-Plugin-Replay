@@ -13,6 +13,7 @@ namespace SDK
     class AActor;
     class ACrMegamachineDoor;
     class ACrMegamachineMainEngine;
+    class UCrFlowEventBase;
     class UWorld;
 }
 
@@ -20,6 +21,12 @@ namespace Replay
 {
 struct FacilityResetPlan;
 struct CompletionPresentationPolicy;
+/** Supplies one facility's common native flow name and exact authored popup matcher. */
+struct CompletionFlowPolicy
+{
+    const wchar_t* FlowName;
+    bool (*MatchesPopup)(const SDK::UCrFlowEventBase* event);
+};
 struct FacilityRuntimeState;
 struct RegenerationCooldownTicket;
 enum class CompletionMessageClassification : std::uint8_t
@@ -33,6 +40,34 @@ enum class CompletionMessageClassification : std::uint8_t
 enum class FacilityId
 {
     FE1
+};
+
+/** Defines one aligned map-space rectangle in a facility recovery region. */
+struct PlayerRecoveryRegion
+{
+    double MinimumU;
+    double MinimumV;
+    double MaximumU;
+    double MaximumV;
+};
+
+/** Provides one facility's immutable spatial and progression gate for shared player recovery. */
+struct PlayerRecoveryDefinition
+{
+    std::span<const PlayerRecoveryRegion> Regions;
+    double AlignedOriginX;
+    double AlignedOriginY;
+    double AlignedUAxisX;
+    double AlignedUAxisY;
+    double AlignedVAxisX;
+    double AlignedVAxisY;
+    double MinimumRootZ;
+    double MaximumRootZ;
+    double DestinationX;
+    double DestinationY;
+    double DestinationZ;
+    std::array<std::uint32_t, 4> ExitDoorGuid;
+    std::string_view ExitDoorCell;
 };
 
 /** Describes one facility. Catalog views refer to static authored storage. */
@@ -53,9 +88,11 @@ struct FacilityDefinition
     CompletionMessageClassification (*OnLocalCompletionBeginning)(
         SDK::ACrMegamachineMainEngine* station);
     bool (*OnLocalCompletion)(SDK::ACrMegamachineMainEngine* station,
-        CompletionMessageClassification classification, bool* replayRewardGranted);
+        CompletionMessageClassification classification);
+    const CompletionFlowPolicy* CompletionFlow;
     const FacilityResetPlan& (*ResetPlan)();
     bool (*RestrictKeycard)(const SDK::ACrMegamachineDoor* door);
+    const PlayerRecoveryDefinition* PlayerRecovery;
 #ifdef _DEBUG
     void (*ReportKeycardValidation)(SDK::ACrMegamachineDoor* door, bool restricted,
         bool originalCalled, bool originalResult);

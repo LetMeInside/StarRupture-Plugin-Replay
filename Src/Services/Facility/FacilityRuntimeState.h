@@ -42,7 +42,6 @@ struct FacilityRuntimeState
     bool IncompleteReplayStreamingWatch = false;
     bool IncompleteReplayCellResidencyKnown = false;
     bool IncompleteReplayCellResident = false;
-    std::uint8_t FinaleChildTimelineMask = 0;
     std::int32_t FinaleRadiationBefore = -1;
     SDK::UWorld* PendingRearmWorld = nullptr;
     SDK::UWorld* EligibleWorld = nullptr;
@@ -55,7 +54,6 @@ struct FacilityRuntimeState
     std::uint64_t WorldLoadIdentity = 0;
     std::uint64_t RegenerationCooldownIdentity = 0;
     std::uint64_t RegenerationAttemptIdentity = 0;
-    std::uint64_t PreparedFinaleHandoffIdentity = 0;
     std::uint64_t QueuedContinuationIdentity = 0;
     std::uint64_t FinaleContinuationIdentity = 0;
     std::uint64_t FinaleRecoveryWorldLoadIdentity = 0;

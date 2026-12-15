@@ -1,13 +1,7 @@
-/** Defines FE1's approved completion copy, authored popup matcher and resource selection. */
+/** Defines FE1's common authored popup matcher and optional Client presentation resources. */
 #include "FE1Completion.h"
 
-#ifdef MODLOADER_CLIENT_BUILD
-#include "FE1Finale.h"
-#include "Resources/ReplayCompletionArtworkResource.h"
 #include "Native/NativeApi.h"
-#include "Services/Presentation/CompletionArtwork.h"
-#include "Services/Presentation/CompletionPresentationPolicy.h"
-
 #include <type_traits>
 
 #pragma push_macro("min")
@@ -20,6 +14,12 @@
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
+#ifdef MODLOADER_CLIENT_BUILD
+#include "Resources/ReplayCompletionArtworkResource.h"
+#include "Services/Presentation/CompletionArtwork.h"
+#include "Services/Presentation/CompletionPresentationPolicy.h"
+#endif
+
 #define REPLAY_MAPPED_VALUE(Field, Object, Type) \
     (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
@@ -28,6 +28,7 @@ namespace Replay
 namespace
 {
     constexpr wchar_t ForgottenEngineFlowName[] = L"After_ForgottenEngine_Activation_Flow";
+#ifdef MODLOADER_CLIENT_BUILD
     constexpr wchar_t ReplayTitle[] = L"THE FORGOTTEN ENGINE HAS BEEN REACTIVATED!";
     constexpr wchar_t ReplayBody[] =
         L"<size size=\"larger\">The Forgotten Engine has been successfully reactivated and the Vermin infestation neutralized.</>\r\n\r\n"
@@ -37,17 +38,23 @@ namespace
     constexpr wchar_t FirstCompletionAppend[] =
         L"\r\n\r\n<size size=\"larger\">The Claywood Corporation recommends regular inspections of the facility to prevent Vermin recolonization and ensure continued operational efficiency.</>";
     constexpr wchar_t ReplayRewardAppend[] =
-        L"\r\n\r\n<size size=\"larger\">The Claywood Corporation has authorized a special reward. Collect it from the Control Room supply crate.</>";
+        L"\r\n\r\n<size size=\"larger\">A special reward awaits you in the Control Room supply crate.</>";
+#endif
 }
 
+const CompletionFlowPolicy& FE1Completion::FlowPolicy()
+{
+    static const CompletionFlowPolicy policy{ForgottenEngineFlowName, MatchesPopup};
+    return policy;
+}
+
+#ifdef MODLOADER_CLIENT_BUILD
 const CompletionPresentationPolicy& FE1Completion::Policy()
 {
     static CompletionArtwork artwork{
         {"FE1", IDR_REPLAY_COMPLETION_ARTWORK, 1672, 941, 1709, 941, 18}
     };
     static const CompletionPresentationPolicy policy{
-        ForgottenEngineFlowName,
-        MatchesPopup,
         ReplayTitle,
         ReplayBody,
         ReplayRewardAppend,
@@ -56,6 +63,7 @@ const CompletionPresentationPolicy& FE1Completion::Policy()
     };
     return policy;
 }
+#endif
 
 /** Matches only the authored FE1 popup by event type, cooked image and context.
  * @param event Native flow event from the current flow array or Execute callback.
@@ -91,4 +99,3 @@ bool FE1Completion::MatchesPopup(
         && contextValue.ToString() == "FECompleted";
 }
 }
-#endif

@@ -28,6 +28,7 @@ if (-not (Test-Path -LiteralPath $vsDevCommand -PathType Leaf))
 }
 
 $productionSource = Join-Path $repositoryRoot 'Src\Services\Facility\FacilityVacancyLifecycle.cpp'
+$recoveryPolicySource = Join-Path $repositoryRoot 'Src\Services\Gameplay\PlayerRecoveryPolicy.cpp'
 $productionIncludeDirectory = Join-Path $repositoryRoot 'Src'
 $testSource = Join-Path $testDirectory 'FacilityVacancyLifecycleTests.cpp'
 $testStubDirectory = Join-Path $testDirectory 'Stubs'
@@ -39,7 +40,7 @@ New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
 $compileCommand = 'call "' + $vsDevCommand + '" -arch=x64 -host_arch=x64 >nul && cd /d "' `
     + $outputDirectory + '" && cl.exe /nologo /std:c++20 /EHsc /I"' + $testStubDirectory `
     + '" /I"' + $productionIncludeDirectory + '" /Fe"FacilityVacancyLifecycleTests.exe" "' `
-    + $testSource + '" "' + $productionSource + '"'
+    + $testSource + '" "' + $productionSource + '" "' + $recoveryPolicySource + '"'
 
 & $env:ComSpec /d /c $compileCommand
 

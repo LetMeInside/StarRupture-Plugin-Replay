@@ -6,6 +6,7 @@
 
 #include <iterator>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #pragma push_macro("min")
@@ -52,8 +53,9 @@ namespace
         { 130045, 0x30, sizeof(CrAISpawnRequestMap), 0, nullptr },
         { 131596, 0x30, 0x50, 0, nullptr }
     };
+    // Shared-map rows resolve first; retain the embedded CL fallback for offline loader use.
     PluginFieldCandidate g_liveDoorWasOpenedRows[]{
-        { 131596, 0x32A, sizeof(bool), 0, nullptr }
+        { 131596, 0x32A, sizeof(bool), 0xFF, nullptr }
     };
     // PDB-qualified CL-131596 metadata fallbacks for the supported native-field resolver.
     // A loader row for that changelist is cross-checked; newer changelists need loader rows.
@@ -510,6 +512,9 @@ bool Fingerprints::ResolveMappedWorldContracts(IPluginSelf* self, IPluginHookSca
     auto controllerPawn = SR_FIELD(decltype(SDK::AController::Pawn), AController, Pawn, 0);
     auto controllerPlayerState = SR_FIELD(
         decltype(SDK::AController::PlayerState), AController, PlayerState, 0);
+    auto playerSavedWorldTransform = SR_FIELD(
+        decltype(SDK::FCrCharacterPlayerBaseSaveDataPerPlayer::WorldTransform),
+        FCrCharacterPlayerBaseSaveDataPerPlayer, WorldTransform, PLUGIN_FIELD_NATIVE);
     auto levelActors = SR_FIELD(SDK::TArray<SDK::AActor*>, ULevel, Actors, PLUGIN_FIELD_NATIVE);
     auto childProperties = SR_FIELD(SDK::FField*, UStruct, ChildProperties, PLUGIN_FIELD_NATIVE);
     auto functionFlags = SR_FIELD(SDK::EFunctionFlags, UFunction, FunctionFlags, PLUGIN_FIELD_NATIVE);
@@ -522,7 +527,7 @@ bool Fingerprints::ResolveMappedWorldContracts(IPluginSelf* self, IPluginHookSca
         worldGameState, worldAuthorityGameMode, worldLevels,
         worldMakingVisibleLevels, worldMakingInvisibleLevels, levelOwningWorld,
         baseGameStateAuthorityGameMode, baseGameStatePlayerArray,
-        actorRole, actorRootComponent, controllerPawn, controllerPlayerState);
+        actorRole, actorRootComponent, controllerPawn, controllerPlayerState, playerSavedWorldTransform);
     const bool levelActorsResolved = PluginMap::ResolveField(scanner, self, levelActors,
         g_levelActorsMetadataRows, static_cast<std::uint32_t>(std::size(g_levelActorsMetadataRows)));
     const bool childPropertiesResolved = PluginMap::ResolveField(scanner, self, childProperties,
@@ -538,7 +543,7 @@ bool Fingerprints::ResolveMappedWorldContracts(IPluginSelf* self, IPluginHookSca
             &worldGameState, &worldAuthorityGameMode, &worldLevels, &worldMakingVisibleLevels,
             &worldMakingInvisibleLevels, &levelOwningWorld, &baseGameStateAuthorityGameMode,
             &baseGameStatePlayerArray, &actorRole, &actorRootComponent, &controllerPawn,
-            &controllerPlayerState
+            &controllerPlayerState, &playerSavedWorldTransform
         };
         const PluginFieldSpec* invocationFields[]{ &levelActors, &childProperties, &functionFlags, &parmsSize };
         ReportUnresolvedFields(self, sdkFields, std::size(sdkFields));
@@ -561,6 +566,7 @@ bool Fingerprints::ResolveMappedWorldContracts(IPluginSelf* self, IPluginHookSca
     addresses.Mapped.ActorRootComponent = actorRootComponent;
     addresses.Mapped.ControllerPawn = controllerPawn;
     addresses.Mapped.ControllerPlayerState = controllerPlayerState;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.PlayerSavedWorldTransform) = playerSavedWorldTransform;
     return true;
 }
 
@@ -1019,6 +1025,20 @@ bool Fingerprints::ResolveMappedPersistentIdFields(IPluginSelf* self, IPluginHoo
 bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
+    static_assert(std::is_same_v<decltype(SDK::Params::Actor_K2_TeleportTo::DestLocation), SDK::FVector>);
+    static_assert(std::is_same_v<decltype(SDK::Params::Actor_K2_TeleportTo::DestRotation), SDK::FRotator>);
+    static_assert(std::is_same_v<decltype(SDK::Params::Actor_K2_TeleportTo::ReturnValue), bool>);
+    auto teleportSize = SR_PARAMS_SIZE(Actor, K2_TeleportTo);
+    auto teleportLocation = SR_PARAM(Actor, K2_TeleportTo, DestLocation);
+    auto teleportRotation = SR_PARAM(Actor, K2_TeleportTo, DestRotation);
+    auto teleportResult = SR_PARAM(Actor, K2_TeleportTo, ReturnValue);
+    // Request exact reflected sizes and a bool property, including its field mask.
+    teleportLocation.flags = PLUGIN_FIELD_FLAG_NONE;
+    teleportLocation.size = sizeof(SDK::FVector);
+    teleportRotation.flags = PLUGIN_FIELD_FLAG_NONE;
+    teleportRotation.size = sizeof(SDK::FRotator);
+    teleportResult.flags = PLUGIN_FIELD_BITFIELD;
+    teleportResult.size = sizeof(bool);
     auto stringToNameSize = SR_PARAMS_SIZE(KismetStringLibrary, Conv_StringToName);
     auto stringToNameInput = SR_PARAM(KismetStringLibrary, Conv_StringToName, InString);
     auto stringToNameOutput = SR_PARAM(KismetStringLibrary, Conv_StringToName, ReturnValue);
@@ -1026,6 +1046,9 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
     auto stringToTextSize = SR_PARAMS_SIZE(KismetTextLibrary, Conv_StringToText);
     auto stringToTextInput = SR_PARAM(KismetTextLibrary, Conv_StringToText, InString);
     auto stringToTextOutput = SR_PARAM(KismetTextLibrary, Conv_StringToText, ReturnValue);
+    auto textToStringSize = SR_PARAMS_SIZE(KismetTextLibrary, Conv_TextToString);
+    auto textToStringInput = SR_PARAM(KismetTextLibrary, Conv_TextToString, InText);
+    auto textToStringOutput = SR_PARAM(KismetTextLibrary, Conv_TextToString, ReturnValue);
 #endif
 #ifdef _DEBUG
     auto storageEmptySize = SR_PARAMS_SIZE(CrStorageAsBuilding, IsStorageEmpty);
@@ -1038,9 +1061,11 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
     PluginMap::ResolveFields(scanner, self,
         g_foundableVisibilitySize, g_foundableVisibilityInput);
     const bool nativeParameterFieldsResolved = PluginMap::ResolveFields(scanner, self,
+        teleportSize, teleportLocation, teleportRotation, teleportResult,
         stringToNameSize, stringToNameInput, stringToNameOutput
 #ifdef MODLOADER_CLIENT_BUILD
         , stringToTextSize, stringToTextInput, stringToTextOutput
+        , textToStringSize, textToStringInput, textToStringOutput
 #endif
 #ifdef _DEBUG
         , storageEmptySize, storageEmptyOutput
@@ -1050,6 +1075,10 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
     {
         return false;
     }
+    static_cast<PluginFieldSpec&>(addresses.TeleportSize) = teleportSize;
+    static_cast<PluginFieldSpec&>(addresses.TeleportLocation) = teleportLocation;
+    static_cast<PluginFieldSpec&>(addresses.TeleportRotation) = teleportRotation;
+    static_cast<PluginFieldSpec&>(addresses.TeleportResult) = teleportResult;
     static_cast<PluginFieldSpec&>(addresses.StringToNameSize) = stringToNameSize;
     static_cast<PluginFieldSpec&>(addresses.StringToNameInput) = stringToNameInput;
     static_cast<PluginFieldSpec&>(addresses.StringToNameOutput) = stringToNameOutput;
@@ -1057,6 +1086,9 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
     static_cast<PluginFieldSpec&>(addresses.StringToTextSize) = stringToTextSize;
     static_cast<PluginFieldSpec&>(addresses.StringToTextInput) = stringToTextInput;
     static_cast<PluginFieldSpec&>(addresses.StringToTextOutput) = stringToTextOutput;
+    static_cast<PluginFieldSpec&>(addresses.TextToStringSize) = textToStringSize;
+    static_cast<PluginFieldSpec&>(addresses.TextToStringInput) = textToStringInput;
+    static_cast<PluginFieldSpec&>(addresses.TextToStringOutput) = textToStringOutput;
 #endif
 #ifdef _DEBUG
     static_cast<PluginFieldSpec&>(addresses.StorageEmptySize) = storageEmptySize;
@@ -1288,6 +1320,40 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         "UWorld::GetPlayerControllerIterator",
         "48 8D 81 70 02 00 00 C7 42 08 00 00 00 00 48 89 02 48 8B C2 C3",
         PLUGIN_SCAN_CODE);
+    addresses.GetCharacterPlayerSaveData = ResolveNativeAddress(scanner, self,
+        "ACrGameStateBase::GetCharacterPlayerSaveData",
+        "48 89 74 24 18 57 48 83 EC 30 49 8B F0 48 8B F9 48 85 D2 0F 84",
+        PLUGIN_SCAN_FUNCTION_START);
+#ifdef MODLOADER_CLIENT_BUILD
+    addresses.LoadPlayerCharacterData = ResolveNativeAddress(scanner, self,
+        "ACrCharacterPlayerBase::LoadPlayerCharacterData",
+        "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? B8 40 13 00 00",
+        PLUGIN_SCAN_FUNCTION_START);
+#else
+    addresses.LoadPlayerCharacterData = ResolveNativeAddress(scanner, self,
+        "ACrCharacterPlayerBase::LoadPlayerCharacterData",
+        "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? B8 90 13 00 00",
+        PLUGIN_SCAN_FUNCTION_START);
+#endif
+#ifdef MODLOADER_CLIENT_BUILD
+    addresses.PreLoginAsync = ResolveNativeAddress(scanner, self,
+        "ACrGameModeBase::PreLoginAsync",
+        "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 78 FE FF FF 48 81 EC 88 02 00 00 48 8B 05 3D 7D D4 06 48 33 C4 48 89 85 70 01 00 00 4C 8B BD F0 01 00 00",
+        PLUGIN_SCAN_FUNCTION_START);
+    addresses.NetConnectionCleanUp = ResolveNativeAddress(scanner, self,
+        "UNetConnection::CleanUp",
+        "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 F8 48 81 EC 08 01 00 00 45 33 F6 48 8B F9 41 8B DE 44 39 71 50 7E 6E 45 8B FE 0F 1F 44 00 00 48 63 57 50 8B CB F7 D1 41 8B C6",
+        PLUGIN_SCAN_FUNCTION_START);
+#else
+    addresses.PreLoginAsync = ResolveNativeAddress(scanner, self,
+        "ACrGameModeBase::PreLoginAsync",
+        "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 28 FE FF FF 48 81 EC D8 02 00 00 48 8B 05 4D 5B 4E 06 48 33 C4 48 89 85 C8 01 00 00 4C 8B BD 40 02 00 00",
+        PLUGIN_SCAN_FUNCTION_START);
+    addresses.NetConnectionCleanUp = ResolveNativeAddress(scanner, self,
+        "UNetConnection::CleanUp",
+        "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D8 48 81 EC 28 01 00 00 45 33 F6 48 8B F9 41 8B DE 44 39 71 50 7E 6E 45 8B FE 0F 1F 44 00 00 48 63 57 50 8B CB F7 D1 41 8B C6",
+        PLUGIN_SCAN_FUNCTION_START);
+#endif
     addresses.HasRequiredCard = ResolveNativeAddress(scanner, self,
         "ACrMegamachineDoor::HasRequiredCard",
         "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",
@@ -1305,6 +1371,10 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         && addresses.GetGameplayTimeSeconds != 0
         && addresses.GetWorldNumPlayerControllers != 0
         && addresses.GetWorldPlayerControllerIterator != 0
+        && addresses.GetCharacterPlayerSaveData != 0
+        && addresses.LoadPlayerCharacterData != 0
+        && addresses.PreLoginAsync != 0
+        && addresses.NetConnectionCleanUp != 0
         && addresses.HasRequiredCard != 0
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
@@ -1439,6 +1509,7 @@ bool Fingerprints::ResolveMassSpawnerFields(IPluginSelf* self, IPluginHookScanne
 {
     using EntityRegistry = SDK::TMap<SDK::FCrMassPersistentEntityID, SDK::FCrEntitySpawnData>;
     using ExecutedSet = SDK::TSet<SDK::FGuid>;
+    // Shared-map rows resolve first; these embedded rows remain offline fallbacks.
     const PluginFieldCandidate entityCandidates[]{
         {Build130045, EntityRegistrationsCandidateOffset, sizeof(EntityRegistry), 0, nullptr},
         {131596, 0x90, 0x50, 0, nullptr}

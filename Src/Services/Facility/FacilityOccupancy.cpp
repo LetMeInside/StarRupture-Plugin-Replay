@@ -22,7 +22,8 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadAggregate(
     AggregateOccupancySnapshot snapshot{};
     const GameplayAuthorityMode mode = GameplayAuthorityService::ReadMode(world);
     if ((mode != GameplayAuthorityMode::Standalone
-            && mode != GameplayAuthorityMode::ListenServer)
+            && mode != GameplayAuthorityMode::ListenServer
+            && mode != GameplayAuthorityMode::DedicatedServer)
         || !GameplayAuthorityService::IsWorldExperienceReady(world))
     {
         return snapshot;
@@ -30,14 +31,19 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadAggregate(
 
     SDK::AGameStateBase* gameState = (*NativeApi::Functions().Mapped.WorldGameState.In(world));
     const std::int32_t controllerCount = NativeApi::Functions().GetWorldNumPlayerControllers(world);
-    if (gameState == nullptr || controllerCount < 0 || controllerCount > MaximumParticipants
-        || (*NativeApi::Functions().Mapped.BaseGameStatePlayerArray.In(gameState)).Num() != controllerCount)
+    if (gameState == nullptr || controllerCount < 0 || controllerCount > MaximumParticipants)
     {
         return snapshot;
     }
 
-    if (controllerCount == 0)
+    if (controllerCount == 0
+        && (*NativeApi::Functions().Mapped.BaseGameStatePlayerArray.In(gameState)).Num() == 0)
     {
+        if (mode == GameplayAuthorityMode::DedicatedServer)
+        {
+            snapshot.RosterComplete = true;
+            snapshot.Classification = OccupancyResult::Outside;
+        }
         return snapshot;
     }
 
@@ -50,13 +56,22 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadAggregate(
 
     using ControllerArray = SDK::TArray<SDK::TWeakObjectPtr<SDK::APlayerController>>;
     const auto* controllers = static_cast<const ControllerArray*>(iterator.ControllerArray);
-    if (controllers->Num() != controllerCount
-        || (controllerCount > 0 && !controllers->IsValid()))
+    const std::int32_t arrayCount = controllers->Num();
+    if (arrayCount < 0 || arrayCount > MaximumParticipants
+        || (arrayCount > 0 && !controllers->IsValid()))
     {
         return snapshot;
     }
 
-    return ReadControllerRoster(world, facility, gameState, controllers, controllerCount);
+    snapshot = ReadControllerRoster(world, facility, gameState, controllers, arrayCount);
+    if (arrayCount != controllerCount)
+    {
+        snapshot.RosterComplete = false;
+        if (snapshot.Classification == OccupancyResult::Outside)
+        {
+            snapshot.Classification = OccupancyResult::Unknown;
+        }
+    }
     return snapshot;
 }
 
@@ -76,6 +91,8 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadControllerRoster(SDK::UWorld* 
     snapshot.Participants.reserve(static_cast<std::size_t>(controllerCount));
     std::vector<SDK::APlayerState*> seenPlayerStates;
     seenPlayerStates.reserve(static_cast<std::size_t>(controllerCount));
+    snapshot.RosterComplete = (*NativeApi::Functions().Mapped.BaseGameStatePlayerArray.In(gameState)).Num()
+        == controllerCount;
     bool unresolvedParticipant = false;
     bool confirmedInside = false;
     for (std::int32_t index = 0; index < controllerCount; ++index)
@@ -83,16 +100,16 @@ AggregateOccupancySnapshot FacilityOccupancy::ReadControllerRoster(SDK::UWorld* 
         if (!ReadParticipant(world, facility, gameState, controllers, index, seenPlayerStates,
             snapshot, unresolvedParticipant, confirmedInside))
         {
-            return AggregateOccupancySnapshot{};
+            snapshot.RosterComplete = false;
+            unresolvedParticipant = true;
         }
     }
 
-    snapshot.RosterComplete = true;
     if (confirmedInside)
     {
         snapshot.Classification = OccupancyResult::Inside;
     }
-    else if (!unresolvedParticipant)
+    else if (snapshot.RosterComplete && !unresolvedParticipant)
     {
         snapshot.Classification = OccupancyResult::Outside;
     }
@@ -133,25 +150,37 @@ bool FacilityOccupancy::AppendParticipant(SDK::UWorld* world,
     AggregateOccupancySnapshot& snapshot, bool& unresolvedParticipant,
     bool& confirmedInside)
 {
-    if (!IsCurrentParticipant(world, gameState, controller))
+    if (controller == nullptr || !IsActorInWorld(controller, world))
     {
         return false;
     }
 
+    SDK::APlayerState* playerState = (*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller));
     for (SDK::APlayerState* seenPlayerState : seenPlayerStates)
     {
-        if (seenPlayerState == (*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)))
+        if (playerState != nullptr && seenPlayerState == playerState)
         {
             return false;
         }
     }
 
-    seenPlayerStates.push_back((*NativeApi::Functions().Mapped.ControllerPlayerState.In(controller)));
+    if (playerState != nullptr)
+    {
+        seenPlayerStates.push_back(playerState);
+    }
     ParticipantOccupancy participant{};
     participant.ParticipantIdentity = reinterpret_cast<std::uintptr_t>(controller);
     participant.PawnIdentity = reinterpret_cast<std::uintptr_t>((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)));
+    participant.Controller = controller;
+    participant.Pawn = (*NativeApi::Functions().Mapped.ControllerPawn.In(controller));
+    const bool currentParticipant = IsCurrentParticipant(world, gameState, controller);
+    if (!currentParticipant)
+    {
+        snapshot.RosterComplete = false;
+    }
     bool inside = false;
-    if ((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)) == nullptr || !facility.TryReadPlayerMembership((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)), inside))
+    if (!currentParticipant || participant.Pawn == nullptr
+        || !facility.TryReadPlayerMembership((*NativeApi::Functions().Mapped.ControllerPawn.In(controller)), inside))
     {
         unresolvedParticipant = true;
     }

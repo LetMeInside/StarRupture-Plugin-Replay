@@ -8,6 +8,7 @@
 #undef min
 #undef max
 #include "CoreUObject_classes.hpp"
+#include "Engine_classes.hpp"
 #include "CoreUObject_structs.hpp"
 #include "AuItems_classes.hpp"
 #include "AuActorPlacement_classes.hpp"
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <new>
 
 namespace Replay
 {
@@ -55,12 +57,19 @@ bool NativeApi::Initialize(const ResolvedAddresses& addresses)
     NativeFunctions candidate{};
     BindGameplay(candidate, addresses);
     BindFoundables(candidate, addresses);
+    candidate.TeleportSize = addresses.TeleportSize;
+    candidate.TeleportLocation = addresses.TeleportLocation;
+    candidate.TeleportRotation = addresses.TeleportRotation;
+    candidate.TeleportResult = addresses.TeleportResult;
     candidate.StringToNameSize = addresses.StringToNameSize;
     candidate.StringToNameInput = addresses.StringToNameInput;
     candidate.StringToNameOutput = addresses.StringToNameOutput;
     candidate.StringToTextSize = addresses.StringToTextSize;
     candidate.StringToTextInput = addresses.StringToTextInput;
     candidate.StringToTextOutput = addresses.StringToTextOutput;
+    candidate.TextToStringSize = addresses.TextToStringSize;
+    candidate.TextToStringInput = addresses.TextToStringInput;
+    candidate.TextToStringOutput = addresses.TextToStringOutput;
 #ifdef _DEBUG
     candidate.StorageEmptySize = addresses.StorageEmptySize;
     candidate.StorageEmptyOutput = addresses.StorageEmptyOutput;
@@ -225,6 +234,13 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
         addresses.GetWorldNumPlayerControllers);
     candidate.GetWorldPlayerControllerIterator = reinterpret_cast<GetWorldPlayerControllerIteratorFunction>(
         addresses.GetWorldPlayerControllerIterator);
+    candidate.GetCharacterPlayerSaveData = reinterpret_cast<GetCharacterPlayerSaveDataFunction>(
+        addresses.GetCharacterPlayerSaveData);
+    candidate.LoadPlayerCharacterData = reinterpret_cast<LoadPlayerCharacterDataFunction>(
+        addresses.LoadPlayerCharacterData);
+    candidate.PreLoginAsync = reinterpret_cast<PreLoginAsyncFunction>(addresses.PreLoginAsync);
+    candidate.NetConnectionCleanUp = reinterpret_cast<NetConnectionCleanUpFunction>(
+        addresses.NetConnectionCleanUp);
     candidate.GetMassEnemySpawnSubsystem = reinterpret_cast<GetMassEnemySpawnSubsystemFunction>(addresses.GetMassEnemySpawnSubsystem);
     candidate.GetMassEnemyAiHandlerSubsystem = reinterpret_cast<GetMassEnemyAiHandlerSubsystemFunction>(addresses.GetMassEnemyAiHandlerSubsystem);
     candidate.GetCrAISpawnRequestSubsystem = reinterpret_cast<GetCrAISpawnRequestSubsystemFunction>(addresses.GetCrAISpawnRequestSubsystem);
@@ -331,6 +347,7 @@ bool NativeApi::ValidateMappedFields(const ResolvedAddresses& addresses, IPlugin
     worldFieldsValid = IsMappedFieldLayout<SDK::USceneComponent*>(addresses.Mapped.ActorRootComponent, self) && worldFieldsValid;
     worldFieldsValid = IsMappedFieldLayout<SDK::APawn*>(addresses.Mapped.ControllerPawn, self) && worldFieldsValid;
     worldFieldsValid = IsMappedFieldLayout<SDK::APlayerState*>(addresses.Mapped.ControllerPlayerState, self) && worldFieldsValid;
+    worldFieldsValid = IsMappedFieldLayout<SDK::FTransform>(addresses.Mapped.PlayerSavedWorldTransform, self) && worldFieldsValid;
     worldFieldsValid = IsMappedFieldLayout<UC::TArray<SDK::AActor*>>(addresses.LevelActorsField, self) && worldFieldsValid;
     worldFieldsValid = IsMappedFieldLayout<SDK::EFunctionFlags>(addresses.FunctionFlagsField, self) && worldFieldsValid;
     worldFieldsValid = IsMappedFieldLayout<SDK::FField*>(addresses.ChildPropertiesField, self) && worldFieldsValid;
@@ -483,6 +500,10 @@ bool NativeApi::AreGameplayBindingsComplete(const NativeFunctions& functions)
         { "UGameplayStatics::GetTimeSeconds", functions.GetGameplayTimeSeconds != nullptr },
         { "UWorld::GetNumPlayerControllers", functions.GetWorldNumPlayerControllers != nullptr },
         { "UWorld::GetPlayerControllerIterator", functions.GetWorldPlayerControllerIterator != nullptr },
+        { "ACrGameStateBase::GetCharacterPlayerSaveData", functions.GetCharacterPlayerSaveData != nullptr },
+        { "ACrCharacterPlayerBase::LoadPlayerCharacterData", functions.LoadPlayerCharacterData != nullptr },
+        { "ACrGameModeBase::PreLoginAsync", functions.PreLoginAsync != nullptr },
+        { "UNetConnection::CleanUp", functions.NetConnectionCleanUp != nullptr },
         { "UWorld::GetSubsystem<UMassEnemySpawnSubsystem>", functions.GetMassEnemySpawnSubsystem != nullptr },
         { "UWorld::GetSubsystem<UMassEnemyAiHandlerSubsystem>", functions.GetMassEnemyAiHandlerSubsystem != nullptr },
         { "UWorld::GetSubsystem<UCrAISpawnRequestSubsystem>", functions.GetCrAISpawnRequestSubsystem != nullptr },
@@ -538,9 +559,88 @@ bool NativeApi::AreSharedBindingsComplete(const NativeFunctions& functions)
     return CheckNativeBindings(bindings, std::size(bindings));
 }
 
+/** Resolves the same UFunction that will receive the mapped parameter block. */
+SDK::UFunction* NativeApi::ResolveActorTeleport(SDK::AActor* actor)
+{
+    if (!IsReady() || actor == nullptr || actor->Class == nullptr)
+    {
+        return nullptr;
+    }
+    return actor->Class->GetFunction("Actor", "K2_TeleportTo");
+}
+
+/** Invokes K2_TeleportTo with loader-resolved parameter locations and bool mask. */
+bool NativeApi::InvokeActorTeleport(SDK::AActor* actor, SDK::UFunction* function,
+    const SDK::FVector& location, const SDK::FRotator& rotation, bool* result)
+{
+    if (!IsReady() || actor == nullptr || function == nullptr || result == nullptr)
+    {
+        return false;
+    }
+
+    const auto& fields = Functions();
+    PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(fields.TeleportSize,
+        { &fields.TeleportLocation, &fields.TeleportRotation, &fields.TeleportResult });
+    auto* destination = parameters.Param("DestLocation");
+    auto* orientation = parameters.Param("DestRotation");
+    auto* output = parameters.Param("ReturnValue");
+    if (!parameters || destination == nullptr || orientation == nullptr || output == nullptr
+        || fields.TeleportLocation.resolvedSize != sizeof(location)
+        || fields.TeleportRotation.resolvedSize != sizeof(rotation)
+        || fields.TeleportResult.resolvedSize != sizeof(bool)
+        || fields.TeleportResult.boolMask != 0xFF
+        || reinterpret_cast<std::uintptr_t>(destination) % alignof(SDK::FVector) != 0
+        || reinterpret_cast<std::uintptr_t>(orientation) % alignof(SDK::FRotator) != 0)
+    {
+        return false;
+    }
+
+    ::new (static_cast<void*>(destination)) SDK::FVector(location);
+    ::new (static_cast<void*>(orientation)) SDK::FRotator(rotation);
+    auto* functionFlags = reinterpret_cast<SDK::EFunctionFlags*>(
+        reinterpret_cast<std::uint8_t*>(function) + fields.FunctionFlagsField.offset);
+    const auto originalFlags = *functionFlags;
+    *functionFlags |= static_cast<SDK::EFunctionFlags>(0x400);
+    try
+    {
+        const bool called = PluginMap::Call(actor, function, parameters);
+        *functionFlags = originalFlags;
+        if (!called)
+        {
+            return false;
+        }
+    }
+    catch (...)
+    {
+        *functionFlags = originalFlags;
+        throw;
+    }
+    *result = (*output & fields.TeleportResult.boolMask) != 0;
+    return true;
+}
+
 /** Checks required StringToName and reflected invocation mappings and layouts. */
 bool NativeApi::AreParameterMappingsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
+    const bool teleportSize = IsResolvedParameter(functions.TeleportSize);
+    const bool teleportLocation = IsResolvedParameter(functions.TeleportLocation);
+    const bool teleportRotation = IsResolvedParameter(functions.TeleportRotation);
+    const bool teleportResult = IsResolvedParameter(functions.TeleportResult);
+    const bool teleportLayout = functions.TeleportLocation.resolvedSize == sizeof(SDK::FVector)
+        && functions.TeleportRotation.resolvedSize == sizeof(SDK::FRotator)
+        && functions.TeleportResult.resolvedSize == sizeof(bool)
+        && functions.TeleportResult.boolMask == 0xFF
+        && static_cast<bool>(PluginMap::ParamsBlockOf(functions.TeleportSize,
+            { &functions.TeleportLocation, &functions.TeleportRotation, &functions.TeleportResult }));
+    if (!teleportLayout && self && self->logger)
+    {
+        self->logger->Error(self,
+            "Replay: K2_TeleportTo mapped layout rejected block=%u location=%d/%u rotation=%d/%u result=%d/%u mask=0x%02X",
+            functions.TeleportSize.resolvedSize, functions.TeleportLocation.offset,
+            functions.TeleportLocation.resolvedSize, functions.TeleportRotation.offset,
+            functions.TeleportRotation.resolvedSize, functions.TeleportResult.offset,
+            functions.TeleportResult.resolvedSize, functions.TeleportResult.boolMask);
+    }
     const bool nameSize = IsResolvedParameter(functions.StringToNameSize);
     const bool nameInput = IsResolvedParameter(functions.StringToNameInput);
     const bool nameOutput = IsResolvedParameter(functions.StringToNameOutput);
@@ -548,7 +648,8 @@ bool NativeApi::AreParameterMappingsComplete(const NativeFunctions& functions, I
     const bool functionFlags = IsMappedFieldLayout<SDK::EFunctionFlags>(functions.FunctionFlagsField, self);
     const bool childProperties = IsMappedFieldLayout<SDK::FField*>(functions.ChildPropertiesField, self);
     const bool parameterSize = IsMappedFieldLayout<std::uint16_t>(functions.ParmsSizeField, self);
-    return nameSize && nameInput && nameOutput && levelActors && functionFlags
+    return teleportSize && teleportLocation && teleportRotation && teleportResult && teleportLayout
+        && nameSize && nameInput && nameOutput && levelActors && functionFlags
         && childProperties && parameterSize;
 }
 
@@ -567,7 +668,11 @@ bool NativeApi::ArePresentationBindingsComplete(const NativeFunctions& functions
     const bool textSize = IsResolvedParameter(functions.StringToTextSize);
     const bool textInput = IsResolvedParameter(functions.StringToTextInput);
     const bool textOutput = IsResolvedParameter(functions.StringToTextOutput);
-    return resolved && textSize && textInput && textOutput;
+    const bool conversionSize = IsResolvedParameter(functions.TextToStringSize);
+    const bool conversionInput = IsResolvedParameter(functions.TextToStringInput);
+    const bool conversionOutput = IsResolvedParameter(functions.TextToStringOutput);
+    return resolved && textSize && textInput && textOutput
+        && conversionSize && conversionInput && conversionOutput;
 }
 #endif
 

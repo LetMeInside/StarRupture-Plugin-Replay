@@ -53,9 +53,6 @@ public:
     /** Assigns a separate identity to one prepared-finale resident continuation. */
     static std::uint64_t BeginFinaleContinuation(FacilityRuntimeState& state);
 
-    /** Allocates identity for one prepared finale handoff independent of its queue ticket. */
-    static std::uint64_t BeginFinaleHandoff(FacilityRuntimeState& state);
-
     /** Advances the native gameplay cooldown and retains expiry until successful regeneration. */
     static void AdvanceRegenerationCooldown(FacilityRuntimeState& state, SDK::UWorld* world,
         double gameplaySeconds);
@@ -68,7 +65,7 @@ public:
     static void AllowCooldownAdmissionRetry(FacilityRuntimeState& state);
 
     /** Retires the prior completion cooldown after a regeneration branch succeeds. */
-    static void RetireRegenerationCooldown(FacilityRuntimeState& state);
+    static bool RetireRegenerationCooldown(FacilityRuntimeState& state);
 
     /** Invalidates timing after a clock discontinuity and requires a new occupancy sample. */
     static void InvalidateClock(FacilityRuntimeState& state);

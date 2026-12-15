@@ -15,18 +15,22 @@ namespace SDK
     enum class EPixelFormat : std::uint8_t;
     class AActor;
     class ACrCharacterPlayerBase;
+    class ACrGameModeBase;
     class ACrGameStateBase;
     class ACrMegamachineDoor;
     class ACrMegamachineMainEngine;
     class ACrPlayerControllerBase;
     struct FAuItemId;
     struct FAuSimpleItem;
+    struct FCrCharacterPlayerBaseSaveDataPerPlayer;
     struct FCrItemsStorageContainer;
     struct FCrStorageItem;
     struct FFastArraySerializer;
     struct FGuid;
     struct FInfectionActorSaveData;
     struct FMassEntityHandle;
+    struct FVector;
+    struct FRotator;
     class FName;
     class FText;
     struct FTimerHandle;
@@ -48,7 +52,10 @@ namespace SDK
     class UPackage;
     class UScriptStruct;
     class UTexture2D;
+    class UNetConnection;
     class UWorld;
+    struct FUniqueNetIdRepl;
+    template <typename Signature> class TDelegate;
 }
 
 namespace Replay
@@ -94,6 +101,14 @@ public:
     using ReadActorNetModeFunction = std::int32_t(__fastcall*)(const SDK::AActor*);
     using GetGameplayTimeSecondsFunction = double(__fastcall*)(const SDK::UObject*);
     using GetWorldNumPlayerControllersFunction = std::int32_t(__fastcall*)(const SDK::UWorld*);
+    using GetCharacterPlayerSaveDataFunction = bool(__fastcall*)(SDK::ACrGameStateBase*,
+        SDK::ACrCharacterPlayerBase*, SDK::FCrCharacterPlayerBaseSaveDataPerPlayer&);
+    using LoadPlayerCharacterDataFunction = void(__fastcall*)(
+        SDK::ACrCharacterPlayerBase*, bool&, bool&);
+    using PreLoginAsyncFunction = void(__fastcall*)(SDK::ACrGameModeBase*,
+        const UC::FString&, const UC::FString&, const SDK::FUniqueNetIdRepl&,
+        const SDK::TDelegate<void(const UC::FString&)>&);
+    using NetConnectionCleanUpFunction = void(__fastcall*)(SDK::UNetConnection*);
 
     /** Matches the native by-value world iterator's verified array pointer and index fields. */
     struct WorldPlayerControllerIterator
@@ -169,6 +184,10 @@ public:
         GetGameplayTimeSecondsFunction GetGameplayTimeSeconds = nullptr;
         GetWorldNumPlayerControllersFunction GetWorldNumPlayerControllers = nullptr;
         GetWorldPlayerControllerIteratorFunction GetWorldPlayerControllerIterator = nullptr;
+        GetCharacterPlayerSaveDataFunction GetCharacterPlayerSaveData = nullptr;
+        LoadPlayerCharacterDataFunction LoadPlayerCharacterData = nullptr;
+        PreLoginAsyncFunction PreLoginAsync = nullptr;
+        NetConnectionCleanUpFunction NetConnectionCleanUp = nullptr;
         GetMassEnemySpawnSubsystemFunction GetMassEnemySpawnSubsystem = nullptr;
         GetMassEnemyAiHandlerSubsystemFunction GetMassEnemyAiHandlerSubsystem = nullptr;
         GetCrAISpawnRequestSubsystemFunction GetCrAISpawnRequestSubsystem = nullptr;
@@ -227,12 +246,19 @@ public:
         ResolvedNativeField FoundableOwnership;
         ResolvedNativeField MassEntities;
         ResolvedNativeField ExecutedSpawnerGuids;
+        PluginFieldSpec TeleportSize;
+        PluginFieldSpec TeleportLocation;
+        PluginFieldSpec TeleportRotation;
+        PluginFieldSpec TeleportResult;
         PluginFieldSpec StringToNameSize;
         PluginFieldSpec StringToNameInput;
         PluginFieldSpec StringToNameOutput;
         PluginFieldSpec StringToTextSize;
         PluginFieldSpec StringToTextInput;
         PluginFieldSpec StringToTextOutput;
+        PluginFieldSpec TextToStringSize;
+        PluginFieldSpec TextToStringInput;
+        PluginFieldSpec TextToStringOutput;
 #ifdef _DEBUG
         PluginFieldSpec StorageEmptySize;
         PluginFieldSpec StorageEmptyOutput;
@@ -262,6 +288,13 @@ public:
 
     /** Borrows the current function table while Replay's native API is active. */
     static const NativeFunctions& Functions();
+
+    /** Resolves the actor's reflected teleport function using the published mapping. */
+    static SDK::UFunction* ResolveActorTeleport(SDK::AActor* actor);
+
+    /** Invokes the resolved function and returns its native boolean result separately. */
+    static bool InvokeActorTeleport(SDK::AActor* actor, SDK::UFunction* function,
+        const SDK::FVector& location, const SDK::FRotator& rotation, bool* result);
 
     /** Acquires the loader's targeted lookup functions at foundable preparation time. */
     static bool BindAssetLookup(const IPluginEngineEvents& engine);

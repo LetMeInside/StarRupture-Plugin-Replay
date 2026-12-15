@@ -1,11 +1,10 @@
 /** Composes FE1 catalogs, membership and existing gameplay entry points. */
 #include "FE1Facility.h"
-#ifdef MODLOADER_CLIENT_BUILD
 #include "FE1Completion.h"
-#endif
 
 #include "FE1Diagnostics.h"
 #include "FE1FacilityBounds.h"
+#include "FE1PlayerRecoveryCatalog.h"
 #include "FE1FinaleSpawnerCatalog.h"
 #include "FE1SpawnerCatalog.h"
 #include "Facilities/FacilityDefinition.h"
@@ -57,8 +56,10 @@ const FacilityDefinition& FE1Facility::Definition()
         FE1Finale::IsExactFinaleStation,
         FE1Progression::CaptureLocalCompletionRecord,
         FE1Progression::ObserveLocalCompletion,
+        &FE1Completion::FlowPolicy(),
         FE1Progression::ResetPlan,
         FE1Progression::ShouldRestrictRedKeycardShortcut,
+        &FE1PlayerRecoveryCatalog::Definition(),
 #ifdef _DEBUG
         FE1Progression::ReportKeycardValidation,
         FE1Progression::ClearKeycardDiagnostics,

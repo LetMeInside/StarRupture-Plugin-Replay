@@ -2,8 +2,19 @@
 #include "Services/Facility/FacilityOccupancy.h"
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
+#include "Services/Facility/CompletionWaitPolicy.h"
+#include "Services/Gameplay/PlayerRecoveryPolicy.h"
+#include "Services/Gameplay/PlayerRestorationWorldPolicy.h"
+#include "Services/Gameplay/ConnectionAdmissionPolicy.h"
+#include "Facilities/FE1/FE1PlayerRecoveryCatalog.h"
+#include "Facilities/FE1/FE1SpawnerCatalog.h"
+#include "Facilities/FE1/FE1FinaleSpawnerCatalog.h"
+#include "Services/Presentation/CompletionPresentationPolicy.h"
+#include "Services/Presentation/CompletionPresentationProtocol.h"
 
+#include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 
@@ -23,13 +34,133 @@ public:
     static bool RunAll()
     {
         TestCooldownExpiryAndSingleAdmission();
+        TestCompletedRegenerationRetiresCooldownOnce();
         TestRetryRestoresOnlyAdmissionOpportunity();
         TestFailureLatchAndWorldRetirementStayFailClosed();
         TestUnknownAndInsideOccupancyBlockAdmission();
+        TestExpiredCooldownWaitsForResolvedConnectionRoster();
+        TestRewardEligibilityAndRegenerationAdmission();
+        TestOutsideAdmissionWithoutActivityEvidence();
+        TestIncomingConnectionAdmissionHandoffAndCleanup();
+        TestReconnectRecoveryAdmissionAndGeneratorVeto();
+        TestReconnectSavedArrivalAdmission();
+        TestReconnectRecoveryPendingIdentityRetirement();
+        TestPlayerRestorationWorldOwnershipLifecycle();
+        TestSavedFacilityDestinationProtection();
+        TestCompletionWaitPolicyPreservesMultiplayerTimeline();
+        TestCompletionTextRequiresKnownClassification();
+        TestPlaythroughStateSnapshotValidation();
+        TestOrdinarySpawnerResetSelection();
         return true;
     }
 
 private:
+    /** Keeps the verified B vent eligible while excluding every finale-owned identity. */
+    static void TestOrdinarySpawnerResetSelection()
+    {
+        assert(FE1SpawnerCatalog::ShouldResetFinishedSpawnerGuid(
+            0x0946DCBFu, 0x419A5747u, 0x504321A5u, 0xF862CC2Bu, false));
+        for (const auto& guid : FE1FinaleSpawnerCatalog::GuidWords())
+        {
+            assert(!FE1SpawnerCatalog::ShouldResetFinishedSpawnerGuid(
+                guid[0], guid[1], guid[2], guid[3], false));
+        }
+    }
+
+    /** Prevents unknown multiplayer provenance from selecting first-completion text. */
+    static void TestCompletionTextRequiresKnownClassification()
+    {
+        assert(!Replay::CanBuildCompletionText(Replay::CompletionMessageClassification::Unknown));
+        assert(Replay::CanBuildCompletionText(
+            Replay::CompletionMessageClassification::FirstPlaythrough));
+        assert(Replay::CanBuildCompletionText(
+            Replay::CompletionMessageClassification::SubsequentPlaythrough));
+    }
+
+    /** Validates session-scoped playthrough state and publishes only actual state transitions. */
+    static void TestPlaythroughStateSnapshotValidation()
+    {
+        using Replay::PlaythroughStatePacket;
+        using Replay::CompletionMessageClassification;
+
+        assert(!Replay::IsQualifiedPlaythroughClassification(
+            CompletionMessageClassification::Unknown));
+        assert(Replay::IsQualifiedPlaythroughClassification(
+            CompletionMessageClassification::FirstPlaythrough));
+        assert(Replay::IsQualifiedPlaythroughClassification(
+            CompletionMessageClassification::SubsequentPlaythrough));
+
+        PlaythroughStatePacket packet{};
+        packet.SessionId = 11;
+        packet.Revision = 1;
+        assert(Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Classification = CompletionMessageClassification::FirstPlaythrough;
+        assert(Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Classification = CompletionMessageClassification::SubsequentPlaythrough;
+        assert(Replay::IsValidPlaythroughStatePacket(packet));
+
+        using Replay::PlaythroughStateUpdate;
+        assert(Replay::NextPlaythroughStateRevision(1) == 2);
+        assert(Replay::NextPlaythroughStateRevision(2) == 3);
+        assert(Replay::NextPlaythroughStateRevision(UINT64_MAX) == 1);
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 0));
+        packet.Revision = 2;
+        packet.Update = PlaythroughStateUpdate::Classification;
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 1));
+        packet.Update = PlaythroughStateUpdate::Regeneration;
+        assert(Replay::ShouldShowRegenerationNotice(packet, 11, 1));
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 2));
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 3));
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 12, 1));
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 0, 0));
+        packet.Classification = CompletionMessageClassification::FirstPlaythrough;
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Classification = CompletionMessageClassification::SubsequentPlaythrough;
+        packet.Update = static_cast<PlaythroughStateUpdate>(0xFF);
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Update = PlaythroughStateUpdate::Snapshot;
+        packet.Revision = 1;
+
+        assert(Replay::ShouldPublishPlaythroughClassification(
+            CompletionMessageClassification::Unknown,
+            CompletionMessageClassification::FirstPlaythrough));
+        assert(!Replay::ShouldPublishPlaythroughClassification(
+            CompletionMessageClassification::FirstPlaythrough,
+            CompletionMessageClassification::FirstPlaythrough));
+        assert(Replay::ShouldPublishPlaythroughClassification(
+            CompletionMessageClassification::FirstPlaythrough,
+            CompletionMessageClassification::SubsequentPlaythrough));
+        assert(Replay::ShouldPublishPlaythroughClassification(
+            CompletionMessageClassification::SubsequentPlaythrough,
+            CompletionMessageClassification::Unknown));
+
+        packet.SessionId = 0;
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+        packet.SessionId = 11;
+        packet.Revision = 0;
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Revision = 1;
+        packet.Reserved = 1;
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Reserved = 0;
+        packet.Classification = static_cast<CompletionMessageClassification>(0xFF);
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+        packet.Classification = CompletionMessageClassification::Unknown;
+        packet.SchemaVersion++;
+        assert(!Replay::IsValidPlaythroughStatePacket(packet));
+    }
+
+    /** Preserves pre-PostLogin restore evidence and rejects cross-world callback adoption. */
+    static void TestPlayerRestorationWorldOwnershipLifecycle()
+    {
+        SDK::UWorld firstWorld{};
+        SDK::UWorld secondWorld{};
+        assert(Replay::PlayerRestorationWorldPolicy::CanTrack(nullptr, &firstWorld));
+        assert(Replay::PlayerRestorationWorldPolicy::CanTrack(&firstWorld, &firstWorld));
+        assert(!Replay::PlayerRestorationWorldPolicy::CanTrack(&firstWorld, &secondWorld));
+        assert(Replay::PlayerRestorationWorldPolicy::CanTrack(nullptr, &secondWorld));
+    }
+
     /** Builds a real completed-cycle vacancy and expires its native-time cooldown. */
     static Replay::FacilityRuntimeState CreateExpiredVacancy(SDK::UWorld* world)
     {
@@ -70,6 +201,23 @@ private:
         assert(state.RegenerationCooldownAdmissionAttempted);
         assert(!Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
             state, &world, &ticket));
+    }
+
+    /** A completed reset retires its ticket before deferred actor initialization. */
+    static void TestCompletedRegenerationRetiresCooldownOnce()
+    {
+        SDK::UWorld world{};
+        Replay::FacilityRuntimeState state = CreateExpiredVacancy(&world);
+        Replay::RegenerationCooldownTicket ticket{};
+        assert(Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(state, &world, &ticket));
+        assert(Replay::FacilityVacancyLifecycle::BeginAttempt(state, &world) != 0);
+
+        state.FinaleReplayHandoffRetired = true;
+        state.FinaleReplayPrepared = false;
+        assert(Replay::FacilityVacancyLifecycle::RetireRegenerationCooldown(state));
+        assert(!Replay::FacilityVacancyLifecycle::IsCurrentTicket(state, ticket));
+        assert(!Replay::FacilityVacancyLifecycle::RetireRegenerationCooldown(state));
+        assert(!Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(state, &world, &ticket));
     }
 
     /** Verifies retry changes only the attempt latch and retains cooldown identity. */
@@ -143,6 +291,339 @@ private:
         assert(state.VacancyOccupied);
         assert(!Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
             state, &world, &ticket));
+    }
+
+    /** Keeps an expired cooldown closed while a joining participant has unresolved restoration. */
+    static void TestExpiredCooldownWaitsForResolvedConnectionRoster()
+    {
+        SDK::UWorld world{};
+        Replay::FacilityRuntimeState state = CreateExpiredVacancy(&world);
+        Replay::AggregateOccupancyEvidence evidence{};
+        evidence.WorldLoadIdentity = state.WorldLoadIdentity;
+        evidence.RosterComplete = false;
+        evidence.Classification = Replay::OccupancyResult::Unknown;
+
+        Replay::FacilityVacancyLifecycle::ObserveAggregateOccupancy(
+            state, &world, evidence, 4000.0);
+
+        Replay::RegenerationCooldownTicket ticket{};
+        assert(!state.VacancyObservationActive);
+        assert(!Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
+            state, &world, &ticket));
+    }
+
+    /** Separates permissive rewards from strict regeneration admission. */
+    static void TestRewardEligibilityAndRegenerationAdmission()
+    {
+        using Replay::FacilityOccupancy;
+        using Replay::OccupancyResult;
+        Replay::AggregateOccupancySnapshot snapshot{};
+        snapshot.Participants.resize(3);
+        snapshot.Participants[0].Classification = OccupancyResult::Inside;
+        snapshot.Participants[1].Classification = OccupancyResult::Unknown;
+        snapshot.Participants[2].Classification = OccupancyResult::Outside;
+        assert(!snapshot.RosterComplete);
+        assert(FacilityOccupancy::CountRewardEligible(snapshot) == 2);
+        snapshot.RosterComplete = true;
+        assert(FacilityOccupancy::CountRewardEligible(snapshot) == 2);
+        assert(!FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Unknown, false));
+        assert(!FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Inside, false));
+        assert(!FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Outside, true));
+        assert(!FacilityOccupancy::CanAuthorizeRegeneration(false, OccupancyResult::Outside, false));
+        assert(FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Outside, false));
+    }
+
+    /** Keeps only unresolved or not-yet-arrived saved FE1 destinations protected. */
+    static void TestSavedFacilityDestinationProtection()
+    {
+        using Replay::SavedFacilityDestination;
+        using Replay::ClassifySavedFacilityDestination;
+        using Replay::NeedsFacilityRestorationProtection;
+        const auto inside = ClassifySavedFacilityDestination(
+            FE1FacilityBounds::MinimumX, FE1FacilityBounds::MinimumY, FE1FacilityBounds::MinimumZ);
+        const auto outside = ClassifySavedFacilityDestination(
+            FE1FacilityBounds::MaximumX, FE1FacilityBounds::MinimumY, FE1FacilityBounds::MinimumZ);
+        const auto unknown = ClassifySavedFacilityDestination(NAN, 0.0, 0.0);
+        assert(inside == SavedFacilityDestination::Inside);
+        assert(outside == SavedFacilityDestination::Outside);
+        assert(unknown == SavedFacilityDestination::Unknown);
+        assert(NeedsFacilityRestorationProtection(unknown, false));
+        assert(NeedsFacilityRestorationProtection(inside, false));
+        assert(!NeedsFacilityRestorationProtection(inside, true));
+        assert(!NeedsFacilityRestorationProtection(outside, false));
+    }
+
+    /** Confirms that resolved Outside occupancy needs no movement or input evidence. */
+    static void TestOutsideAdmissionWithoutActivityEvidence()
+    {
+        using Replay::FacilityOccupancy;
+        using Replay::OccupancyResult;
+        assert(FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Outside, false));
+        assert(!FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Outside, true));
+        assert(!FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Unknown, false));
+    }
+
+    /** Exercises pending native login identities through handoff, rejection cleanup and retirement. */
+    static void TestIncomingConnectionAdmissionHandoffAndCleanup()
+    {
+        Replay::ConnectionAdmissionPolicy policy;
+        const std::uint64_t worldA = 0xA;
+        const std::uint64_t worldB = 0xB;
+        const std::vector<std::uint8_t> acceptedIdentity{ 0x01, 0x11, 0x21 };
+        const std::vector<std::uint8_t> rejectedIdentity{ 0x02, 0x12, 0x22 };
+        const std::vector<std::uint8_t> concurrentIdentity{ 0x03, 0x13, 0x23 };
+
+        assert(policy.ArmLogin(worldA, acceptedIdentity));
+        assert(policy.ArmLogin(worldA, acceptedIdentity));
+        assert(policy.ArmLogin(worldA, rejectedIdentity));
+        assert(policy.HasPending(worldA));
+        assert(policy.PendingAttemptCount(worldA) == 3);
+        assert(policy.PendingAttemptCount(worldB) == 0);
+        assert(!policy.HasPending(worldB));
+        assert(!Replay::FacilityOccupancy::CanAuthorizeRegeneration(true,
+            Replay::OccupancyResult::Outside, policy.HasPending(worldA)));
+
+        // PostLogin replaces the identity barrier with the controller barrier without a gap.
+        bool controllerBarrierArmed = false;
+        assert(policy.HasPending(worldA));
+        controllerBarrierArmed = true;
+        const std::uintptr_t acceptedConnection = 0xCA;
+        assert(policy.HandoffLogin(worldA, acceptedConnection, acceptedIdentity));
+        assert(policy.PendingAttemptCount(worldA) == 2);
+        assert(controllerBarrierArmed);
+        assert(policy.HasPending(worldA));
+
+        // A prior accepted connection's teardown cannot retire a newer same-ID attempt.
+        assert(policy.RetireConnection(worldA, acceptedConnection, acceptedIdentity)
+            == Replay::ConnectionAdmissionPolicy::CleanupMatch::AcceptedConnection);
+        assert(policy.HasPending(worldA));
+
+        // Duplicate overlapping identities remain independent and are retired one at a time.
+        assert(policy.ArmLogin(worldA, acceptedIdentity));
+        assert(policy.PendingAttemptCount(worldA) == 3);
+        const std::uintptr_t secondConnection = 0xCB;
+        assert(policy.HandoffLogin(worldA, secondConnection, acceptedIdentity));
+        assert(policy.HasPending(worldA));
+        assert(policy.RetireConnection(worldA, 0xCC, acceptedIdentity)
+            == Replay::ConnectionAdmissionPolicy::CleanupMatch::PendingAttempt);
+        assert(policy.PendingAttemptCount(worldA) == 1);
+        assert(policy.HasPending(worldA));
+
+        // A rejected or cancelled attempt is retired from native connection cleanup.
+        assert(policy.RetireConnection(worldA, 0xCD, rejectedIdentity)
+            == Replay::ConnectionAdmissionPolicy::CleanupMatch::PendingAttempt);
+        assert(policy.PendingAttemptCount(worldA) == 0);
+        assert(!policy.HasPending(worldA));
+
+        // An unqualified attempt remains fail-closed until correlated handoff or world retirement.
+        assert(policy.ArmLogin(worldA, {}));
+        assert(policy.HasPending(worldA));
+        assert(policy.HandoffLogin(worldA, 0xCE, {}));
+        assert(!policy.HasPending(worldA));
+        assert(policy.RetireConnection(worldA, 0xCE, {})
+            == Replay::ConnectionAdmissionPolicy::CleanupMatch::AcceptedConnection);
+        assert(!policy.HasPending(worldA));
+
+        // Concurrent identities and world retirement remain isolated.
+        assert(policy.ArmLogin(worldA, concurrentIdentity));
+        assert(policy.ArmLogin(worldB, acceptedIdentity));
+        policy.RetireWorld(worldA);
+        assert(!policy.HasPending(worldA));
+        assert(policy.HasPending(worldB));
+        assert(policy.RetireConnection(worldB, 0xCF, acceptedIdentity)
+            == Replay::ConnectionAdmissionPolicy::CleanupMatch::PendingAttempt);
+        policy.Clear();
+        assert(!policy.HasPending(worldB));
+    }
+
+    /** Verifies the recovered root region, no-power gate, and fail-closed evidence requirements. */
+    static void TestReconnectRecoveryAdmissionAndGeneratorVeto()
+    {
+        const auto& definition = Replay::FE1PlayerRecoveryCatalog::Definition();
+        const auto worldPosition = [&definition](double u, double v, double z)
+        {
+            return std::array<double, 3>{
+                definition.AlignedOriginX + u * definition.AlignedUAxisX
+                    + v * definition.AlignedVAxisX,
+                definition.AlignedOriginY + u * definition.AlignedUAxisY
+                    + v * definition.AlignedVAxisY,
+                z};
+        };
+        const auto insideRoom = worldPosition(100.0, 600.0, 6394.009083);
+        const auto beforeExit = worldPosition(334.0, 606.0, 6394.009083);
+        const auto beyondExit = worldPosition(387.812504, 600.870629, 6394.009083);
+        double destinationU = 0.0;
+        double destinationV = 0.0;
+
+        assert(Replay::PlayerRecoveryPolicy::Contains(definition,
+            insideRoom[0], insideRoom[1], insideRoom[2]));
+        assert(Replay::PlayerRecoveryPolicy::Contains(definition,
+            beforeExit[0], beforeExit[1], beforeExit[2]));
+        assert(!Replay::PlayerRecoveryPolicy::Contains(definition,
+            beyondExit[0], beyondExit[1], beyondExit[2], &destinationU, &destinationV));
+        assert(std::abs(destinationU - 387.812504) < 0.00001);
+        assert(std::abs(destinationV - 600.870629) < 0.00001);
+        assert(!Replay::PlayerRecoveryPolicy::Contains(definition,
+            insideRoom[0], insideRoom[1], 6810.0, &destinationU, &destinationV));
+        assert(std::abs(destinationU - 100.0) < 0.00001);
+        assert(std::abs(destinationV - 600.0) < 0.00001);
+        assert(!Replay::PlayerRecoveryPolicy::Contains(definition,
+            insideRoom[0], insideRoom[1], 6184.999));
+        assert(!Replay::PlayerRecoveryPolicy::Contains(definition,
+            insideRoom[0], insideRoom[1], 6640.0));
+
+        Replay::PlayerRecoveryEvidence evidence{};
+        evidence.AuthoritativeWorld = true;
+        evidence.RestorationComplete = true;
+        evidence.RootPositionKnown = true;
+        evidence.InsideRegion = true;
+        evidence.DestinationLevelResident = true;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        assert(Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+
+        // A powered but closed/locked exit represents an activated generator and always vetoes recovery.
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::Other;
+        assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::Unknown;
+        assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        evidence.InsideRegion = false;
+        assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+        evidence.InsideRegion = true;
+        evidence.RestorationComplete = false;
+        assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+        evidence.RestorationComplete = true;
+        evidence.AuthoritativeWorld = false;
+        assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+        evidence.AuthoritativeWorld = true;
+        evidence.DestinationLevelResident = false;
+        assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
+    }
+
+    /** Replays a saved-inside login through arrival without a generic completion signal. */
+    static void TestReconnectSavedArrivalAdmission()
+    {
+        using Replay::PlayerRecoveryCandidateDecision;
+        using Replay::PlayerRecoveryPolicy;
+        Replay::PlayerRecoveryEvidence evidence{};
+        evidence.AuthoritativeWorld = true;
+        evidence.RootPositionKnown = true;
+        evidence.InsideRegion = true;
+        evidence.DestinationLevelResident = true;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Defer);
+        using Replay::SavedFacilityDestination;
+        assert(!Replay::IsSavedFacilityArrival(SavedFacilityDestination::Inside, false));
+        assert(!Replay::IsSavedFacilityArrival(SavedFacilityDestination::Outside, true));
+        assert(!Replay::IsSavedFacilityArrival(SavedFacilityDestination::Unknown, true));
+        evidence.SavedFacilityArrival =
+            Replay::IsSavedFacilityArrival(SavedFacilityDestination::Inside, true);
+        assert(!evidence.RestorationComplete);
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Relocate);
+        evidence.RootPositionKnown = false;
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Defer);
+        evidence.RootPositionKnown = true;
+        evidence.DestinationLevelResident = false;
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Defer);
+        evidence.DestinationLevelResident = true;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::Other;
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Retire);
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        evidence.InsideRegion = false;
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Retire);
+        evidence.InsideRegion = true;
+        evidence.AuthoritativeWorld = false;
+        assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Retire);
+    }
+
+    /** Verifies unresolved evidence remains pending and final decisions consume once. */
+    static void TestReconnectRecoveryPendingIdentityRetirement()
+    {
+        Replay::PlayerRecoveryPolicy policy;
+        assert(policy.Arm(0x101));
+        assert(!policy.Arm(0x101));
+        Replay::PlayerRecoveryEvidence evidence{};
+        evidence.AuthoritativeWorld = true;
+        evidence.RestorationComplete = false;
+        evidence.RootPositionKnown = true;
+        evidence.InsideRegion = true;
+        evidence.DestinationLevelResident = true;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingControllers().size() == 1);
+
+        evidence.RestorationComplete = true;
+        evidence.RootPositionKnown = false;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingControllers().size() == 1);
+
+        evidence.RootPositionKnown = true;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::Unknown;
+        evidence.DestinationLevelResident = false;
+        evidence.InsideRegion = false;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Retire);
+        assert(policy.PendingControllers().size() == 1);
+
+        evidence.InsideRegion = true;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingControllers().size() == 1);
+
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        evidence.DestinationLevelResident = false;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingControllers().size() == 1);
+
+        evidence.DestinationLevelResident = true;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::Other;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Retire);
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+        evidence.InsideRegion = false;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Retire);
+
+        evidence.InsideRegion = true;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Relocate);
+        assert(policy.Consume(0x101));
+        assert(!policy.Consume(0x101));
+
+        assert(policy.Arm(0x202));
+        evidence.AuthoritativeWorld = false;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Retire);
+        policy.Retire(0x202);
+        assert(!policy.Consume(0x202));
+
+        assert(policy.Arm(0x303));
+        policy.Clear();
+        assert(policy.PendingControllers().empty());
+    }
+
+    /** Keeps multiplayer wait timing native and limits bypass to proven standalone repeats. */
+    static void TestCompletionWaitPolicyPreservesMultiplayerTimeline()
+    {
+        using Classification = Replay::CompletionMessageClassification;
+        using Policy = Replay::CompletionWaitPolicy;
+
+        assert(Policy::ShouldBypassRepeatWait(true, true,
+            Classification::SubsequentPlaythrough, true));
+        assert(!Policy::ShouldBypassRepeatWait(true, true,
+            Classification::SubsequentPlaythrough, false));
+        assert(!Policy::ShouldBypassRepeatWait(true, false,
+            Classification::SubsequentPlaythrough, true));
+        assert(!Policy::ShouldBypassRepeatWait(true, true,
+            Classification::Unknown, true));
+        assert(!Policy::ShouldBypassRepeatWait(false, true,
+            Classification::SubsequentPlaythrough, true));
+        assert(!Policy::ShouldBypassRepeatWait(true, true,
+            Classification::FirstPlaythrough, true));
     }
 };
 

@@ -1,5 +1,6 @@
 /** Restores the authored FE1 station, timelines and completion provenance. */
 #include "FE1Finale.h"
+#include "Config/Config.h"
 #include "FE1Facility.h"
 #include "FE1Progression.h"
 #include "FE1FinaleSpawnerCatalog.h"
@@ -11,6 +12,7 @@
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "Services/GameplayAuthorityService.h"
+#include "Services/Presentation/CompletionPresentationNetwork.h"
 #include "Services/Regeneration/SpawnerRegeneration.h"
 #include "Services/Regeneration/TimelineOperations.h"
 #include "plugin_helpers.h"
@@ -48,6 +50,8 @@ namespace Replay
 bool FE1Finale::_incompleteReplayRestorationPrepared = false;
 std::uint8_t FE1Finale::_incompleteReplayTargetState = 0;
 bool FE1Finale::_incompleteReplayTargetActivated = false;
+std::uint64_t FE1Finale::_notifiedWorldLoadIdentity = 0;
+std::uint64_t FE1Finale::_notifiedRegenerationAttemptIdentity = 0;
 std::uint64_t FE1Finale::_incompleteReplayWorldLoadIdentity = 0;
 std::uint64_t FE1Finale::_incompleteReplayAttemptIdentity = 0;
 SDK::UClass* FE1Finale::_timelineEventClass = nullptr;
@@ -96,10 +100,6 @@ void FE1Finale::RunPendingFinaleActorInitialization(void* context)
     {
         ApplyIncompleteReplayRestorationToResidentActors(world, level);
     }
-    else
-    {
-        ApplyPreparedFinaleToResidentActors(world, level);
-    }
 }
 
 /** Arms one restoration only for the exact saved pre-finale stage and current authoritative load. */
@@ -125,6 +125,7 @@ bool FE1Finale::PrepareIncompleteReplayRestoration(SDK::UWorld* world,
     facilityState.IncompleteReplayStreamingWatch = true;
     facilityState.IncompleteReplayCellResidencyKnown = true;
     facilityState.IncompleteReplayCellResident = false;
+    facilityState.IncompleteReplayRestoredGeneration = 0;
     if (facilityState.IncompleteReplayRestorationGeneration == 0)
     {
         facilityState.IncompleteReplayRestorationGeneration = 1;
@@ -141,62 +142,27 @@ bool FE1Finale::PrepareIncompleteReplayRestoration(SDK::UWorld* world,
     return true;
 }
 
-/** Re-arms the natural actor handoff without repeating committed facility work. */
+/** Converts a prior staged save without repeating regeneration mutations. */
 bool FE1Finale::ResumePendingFinaleHandoff(SDK::UWorld* world)
 {
-    auto& facilityState = FE1Facility::RuntimeState();
     auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
+        : static_cast<SDK::ACrGameStateBase*>(*NativeApi::Functions().Mapped.WorldGameState.In(world));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     bool globalActive = false;
-    const bool ownerStateValid = world != nullptr
-        && world == FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
-        && GameplayAuthorityService::AllowsGameplayMutation(world)
-        && gameState != nullptr && (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) == SDK::ENetRole::ROLE_Authority
-        && FE1Progression::IsForgottenEngineActive(gameState, &globalActive)
-        && globalActive && FE1Progression::ReadStationRecord(gameState, &record)
-        && record != nullptr && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))
-        && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == SDK::ECrMegamachineDeviceState::Running
-        && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f
-        && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
-        && REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) >= 0;
-    if (!ownerStateValid)
+    if (world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
+        || !GameplayAuthorityService::AllowsGameplayMutation(world) || gameState == nullptr
+        || *NativeApi::Functions().Mapped.ActorRole.In(gameState) != SDK::ENetRole::ROLE_Authority
+        || !FE1Progression::IsForgottenEngineActive(gameState, &globalActive) || !globalActive
+        || !FE1Progression::ReadStationRecord(gameState, &record) || record == nullptr
+        || REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) != SDK::ECrMegamachineDeviceState::Running
+        || !REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))
+        || REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) != 0.0f)
     {
-        LOG_WARN("Replay: saved pending finale handoff could not be resumed; exact Running/activated/zero station record or authority is unavailable");
+        LOG_WARN("Replay: saved staged finale record is unavailable or changed");
         return false;
     }
 
-    const int32_t radiation = REPLAY_MAPPED_VALUE(RadiationLevel,
-        REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState,
-            SDK::ACrMapMenuDataReplicationHelper*),
-        decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated));
-    ArmPendingFinaleHandoff(world, radiation);
-
-    SDK::ULevel* residentLevel = nullptr;
-    if (FindResidentFinaleCell(world, &residentLevel) && residentLevel != nullptr)
-    {
-        facilityState.FinaleReplayLevel = residentLevel;
-        ApplyPreparedFinaleToResidentActors(world, residentLevel);
-    }
-
-    LOG_INFO("Replay: saved pending finale handoff resumed from native station record; ordinary regeneration and Mass retirement were not repeated");
-    return true;
-}
-
-/** Restores only transient ownership for a handoff already represented by the native save record. */
-void FE1Finale::ArmPendingFinaleHandoff(SDK::UWorld* world, int32_t radiation)
-{
-    auto& facilityState = FE1Facility::RuntimeState();
-    CancelIncompleteReplayRestoration(nullptr);
-    facilityState.FinaleReplayAttempted = true;
-    facilityState.FinaleReplayPrepared = true;
-    facilityState.FinaleReplayHandoffRetired = false;
-    facilityState.FinaleReplayWorld = world;
-    facilityState.FinaleReplayLevel = nullptr;
-    facilityState.FinaleActorBeginPlayMask = 0;
-    facilityState.FinaleChildTimelineMask = 0;
-    facilityState.FinaleRadiationBefore = radiation;
-    FacilityVacancyLifecycle::BeginFinaleHandoff(facilityState);
+    return CommitUnloadedFinaleRecord(world, record);
 }
 
 /** Adapts the shared completion read used by the exact finale-spawner selection. */
@@ -361,9 +327,8 @@ bool FE1Finale::IsRestorationGenerationAlreadyApplied()
 bool FE1Finale::IsFinaleActorInitializationArmed()
 {
     auto& facilityState = FE1Facility::RuntimeState();
-    return facilityState.FinaleReplayPrepared
-        || (_incompleteReplayRestorationPrepared
-            && facilityState.IncompleteReplayStreamingWatch);
+    return _incompleteReplayRestorationPrepared
+        && facilityState.IncompleteReplayStreamingWatch;
 }
 
 /** Observes natural cell residency and rejects duplicate callbacks for a restored generation. */
@@ -493,7 +458,7 @@ void FE1Finale::ObserveReplayCellResidency(SDK::UWorld* world)
 void FE1Finale::ObserveSameSessionInterruptedFinale(SDK::UWorld* world)
 {
     auto& facilityState = FE1Facility::RuntimeState();
-    if (world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
+    if (!ReplayConfig::IsEnabled() || world == nullptr || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || facilityState.RegenerationAttemptIdentity == 0
         || !facilityState.FinaleReplayAttempted
         || (facilityState.FinaleReplayPrepared && !facilityState.FinaleReplayHandoffRetired)
@@ -792,7 +757,6 @@ bool FE1Finale::ArmIncompleteReplayRestoration(SDK::UWorld* world,
     facilityState.FinaleRecoveryAttemptIdentity = facilityState.RegenerationAttemptIdentity;
     facilityState.FinaleReplayLevel = nullptr;
     facilityState.FinaleActorBeginPlayMask = 0;
-    facilityState.FinaleChildTimelineMask = 0;
     auto* gameState = static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     facilityState.FinaleRadiationBefore = gameState != nullptr
         && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
@@ -1005,19 +969,38 @@ bool FE1Finale::ResetIncompleteReplayTimelines(SDK::UWorld* world,
     auto& facilityState = FE1Facility::RuntimeState();
     for (std::size_t index = 0; index < childTimelines.size(); ++index)
     {
+#ifdef _DEBUG
+        LOG_INFO("Replay: resident finale child reset entering index=%llu", static_cast<unsigned long long>(index));
+#endif
         if (!TimelineOperations::ResetInactiveTimeline(childTimelines[index]))
         {
             return FailIncompleteReplayRestoration(world, "child timeline reset failed after preflight");
         }
     }
 
-    if (!TimelineOperations::ResetInactiveTimeline(station)
-        || !SetIncompleteReplayStationState(station, stateSetter))
+#ifdef _DEBUG
+    LOG_INFO("Replay: resident finale parent reset entering");
+#endif
+    if (!TimelineOperations::ResetInactiveTimeline(station))
     {
-        return FailIncompleteReplayRestoration(world, "parent timeline or authored station setter failed");
+        return FailIncompleteReplayRestoration(world, "parent timeline reset failed");
     }
 
+#ifdef _DEBUG
+    LOG_INFO("Replay: resident finale station setter entering");
+#endif
+    if (!SetIncompleteReplayStationState(station, stateSetter))
+    {
+        return FailIncompleteReplayRestoration(world, "authored station setter failed");
+    }
+
+#ifdef _DEBUG
+    LOG_INFO("Replay: resident finale state save entering");
+#endif
     station->SaveMachineState();
+#ifdef _DEBUG
+    LOG_INFO("Replay: resident finale state save returned");
+#endif
     if (!VerifyIncompleteReplayRestoration(world, station))
     {
         return FailIncompleteReplayRestoration(world, "native station record did not verify after publication");
@@ -1162,11 +1145,10 @@ bool FE1Finale::PrepareFinaleReplayForWorld(SDK::UWorld* world)
     return ApplyFinaleReplayPreparation(world, record, radiation);
 }
 
-/** Holds station interaction closed until its resident timeline set is ready. */
+/** Commits the native pre-finale record and leaves actor restoration to streaming. */
 bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
     SDK::FMegamachineTimelineDeviceSaveData* record, int32_t radiation)
 {
-    auto& facilityState = Replay::FE1Facility::RuntimeState();
     if (world == nullptr || record == nullptr || radiation < 0)
     {
         return false;
@@ -1177,27 +1159,37 @@ bool FE1Finale::ApplyFinaleReplayPreparation(SDK::UWorld* world,
     if (!InspectFinaleReplayOwnerState(world, &currentRecord, &currentRadiation)
         || currentRecord != record || currentRadiation != radiation)
     {
-        LOG_WARN("Replay: finale resident handoff denied; authoritative native state changed");
+        LOG_WARN("Replay: finale preparation denied; authoritative native state changed");
         return false;
     }
 
-    REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) = SDK::ECrMegamachineDeviceState::Running;
-    REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) = 0.0f;
-    facilityState.FinaleRadiationBefore = radiation;
-    facilityState.FinaleReplayPrepared = true;
-    facilityState.FinaleReplayHandoffRetired = false;
-    FacilityVacancyLifecycle::BeginFinaleHandoff(facilityState);
-    facilityState.FinaleChildTimelineMask = 0;
-    LOG_INFO("Replay: finale reset preparation passed; station record held Running at time 0 while the original restore path settles, global Active=yes radiation=%d; awaiting natural station and three child BeginPlay callbacks",
-        radiation);
-    if (!VerifyPreparedFinaleState(world, radiation, false))
+    return CommitUnloadedFinaleRecord(world, record);
+}
+
+/** Restores the native saved stage and arms the existing resident-actor restoration. */
+bool FE1Finale::CommitUnloadedFinaleRecord(SDK::UWorld* world,
+    SDK::FMegamachineTimelineDeviceSaveData* record)
+{
+    if (world == nullptr || record == nullptr)
     {
-        facilityState.FinaleReplayPrepared = false;
-        facilityState.PreparedFinaleHandoffIdentity = 0;
-        LOG_WARN("Replay: finale reset denied after preparation; authoritative state verification failed");
         return false;
     }
 
+    REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) = SDK::ECrMegamachineDeviceState::MissingParts;
+    REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) = 0.0f;
+    REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) = false;
+
+    const auto missingParts = static_cast<std::uint8_t>(SDK::ECrMegamachineDeviceState::MissingParts);
+    if (!PrepareIncompleteReplayRestoration(world, missingParts, false))
+    {
+        LOG_ERROR("Replay: native pre-finale record written but deferred actor restoration could not be armed");
+        return false;
+    }
+
+    auto& state = FE1Facility::RuntimeState();
+    state.FinaleReplayPrepared = false;
+    state.FinaleReplayHandoffRetired = true;
+    LOG_INFO("Replay: FE1 native pre-finale record committed; resident actor initialization deferred");
     return true;
 }
 
@@ -1275,6 +1267,9 @@ bool FE1Finale::RetireInactiveFinaleSpawnerWork(SDK::UWorld* world)
         Replay::FE1Facility::Definition().FinaleSpawnerGuids.begin(),
         Replay::FE1Facility::Definition().FinaleSpawnerGuids.end());
     auto spawners = FE1Progression::OrdinarySpawnerOperations();
+#ifdef _DEBUG
+    LOG_INFO("Replay: inactive finale Mass retirement entering");
+#endif
     if (!spawners.RetireInactiveSpawnerBatch(world, finaleGuids))
     {
         LOG_ERROR("Replay: inactive timeline-owned Mass retirement failed; finale station rearm stopped");
@@ -1596,194 +1591,25 @@ bool FE1Finale::IsExactFinaleStation(const SDK::AActor* actor)
         && static_cast<std::uint32_t>(station->Guid.D) == 0xE5D0CD88u;
 }
 
-/** Validates the complete resident actor set before rewinding any sequence. */
-bool FE1Finale::ValidateResidentFinaleActors(
-    SDK::ACrMegamachineMainEngine* station,
-    const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
+/** Publishes one confirmed regeneration through the shared playthrough state. */
+void FE1Finale::NotifyRegenerationSucceeded(SDK::UWorld* world)
 {
-    if (station == nullptr || !IsExactFinaleStation(station))
+    auto& state = FE1Facility::RuntimeState();
+    const std::uint64_t loadIdentity = state.WorldLoadIdentity;
+    const std::uint64_t attemptIdentity = state.RegenerationAttemptIdentity;
+    if (world == nullptr || loadIdentity == 0 || attemptIdentity == 0
+        || !GameplayAuthorityService::AllowsGameplayMutation(world)
+        || (_notifiedWorldLoadIdentity == loadIdentity
+            && _notifiedRegenerationAttemptIdentity == attemptIdentity))
     {
-        LOG_WARN("Replay: finale resident preflight denied; exact placed station identity is unavailable");
-        return false;
+        return;
     }
 
-    if (!station->bWasActivated || REPLAY_MAPPED_VALUE(ItemNeededToUnlock, station, decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)).Get() == nullptr
-        || station->State != SDK::ECrMegamachineDeviceState::Running || station->bIsLoading
-        || REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState)) != SDK::ECrTimelineState::Stopped
-        || REPLAY_MAPPED_VALUE(RegisteredSpawners, station, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() != 0 || REPLAY_MAPPED_VALUE(ActiveSpawners, station, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() != 0)
+    if (CompletionPresentationNetwork::PublishSuccessfulRegeneration(world))
     {
-        LOG_WARN("Replay: finale station preflight activated=%s prerequisite=%s native-state=%d loading=%s timeline-state=%d registered/active=%d/%d",
-            station->bWasActivated ? "yes" : "no",
-            REPLAY_MAPPED_VALUE(ItemNeededToUnlock, station, decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)).Get() != nullptr ? "present" : "missing",
-            static_cast<int32_t>(station->State), station->bIsLoading ? "yes" : "no",
-            static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineCurrentState, station, decltype(SDK::ACrTimelineEvent::CurrentState))), REPLAY_MAPPED_VALUE(RegisteredSpawners, station, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num(),
-            REPLAY_MAPPED_VALUE(ActiveSpawners, station, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num());
-        return false;
+        _notifiedWorldLoadIdentity = loadIdentity;
+        _notifiedRegenerationAttemptIdentity = attemptIdentity;
     }
-
-    for (std::size_t index = 0; index < childTimelines.size(); ++index)
-    {
-        SDK::ACrTimelineEvent* timeline = childTimelines[index];
-        if (timeline != nullptr && REPLAY_MAPPED_VALUE(TimelineCurrentState, timeline, decltype(SDK::ACrTimelineEvent::CurrentState)) == SDK::ECrTimelineState::Stopped
-            && REPLAY_MAPPED_VALUE(RegisteredSpawners, timeline, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() == 0 && REPLAY_MAPPED_VALUE(ActiveSpawners, timeline, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() == 0)
-        {
-            continue;
-        }
-
-        LOG_WARN("Replay: finale child preflight index=%llu timeline-state=%d registered/active=%d/%d",
-            static_cast<unsigned long long>(index + 1),
-            timeline != nullptr ? static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineCurrentState, timeline, decltype(SDK::ACrTimelineEvent::CurrentState))) : -1,
-            timeline != nullptr ? REPLAY_MAPPED_VALUE(RegisteredSpawners, timeline, decltype(SDK::ACrTimelineEvent::RegisteredSpawners)).Num() : -1,
-            timeline != nullptr ? REPLAY_MAPPED_VALUE(ActiveSpawners, timeline, decltype(SDK::ACrTimelineEvent::ActiveSpawners)).Num() : -1);
-        return false;
-    }
-
-    return true;
-}
-
-/** Resets each original wave timeline and records one successful initialization per wave. */
-bool FE1Finale::RearmResidentFinaleChildren(
-    const std::array<SDK::ACrTimelineEvent*, 3>& childTimelines)
-{
-    auto& facilityState = Replay::FE1Facility::RuntimeState();
-    for (std::size_t index = 0; index < childTimelines.size(); ++index)
-    {
-        const std::uint8_t childBit = static_cast<std::uint8_t>(1u << index);
-        if ((facilityState.FinaleChildTimelineMask & childBit) != 0)
-        {
-            continue;
-        }
-
-        if (!TimelineOperations::ResetStoppedTimeline(childTimelines[index]))
-        {
-            LOG_WARN("Replay: finale reset denied; authored child timeline failed its Stopped/zero-playhead validation");
-            return false;
-        }
-
-        facilityState.FinaleChildTimelineMask = static_cast<std::uint8_t>(facilityState.FinaleChildTimelineMask | childBit);
-        LOG_INFO("Replay: original finale child timeline %llu reset and checkpointed at zero through native timeline operations",
-            static_cast<unsigned long long>(index + 1));
-    }
-
-    return facilityState.FinaleChildTimelineMask == 0x07;
-}
-
-/** Applies the prepared rearm once the exact station and all three waves are resident. */
-bool FE1Finale::ApplyPreparedFinaleToResidentActors(SDK::UWorld* world,
-    SDK::ULevel* level)
-{
-    auto& facilityState = Replay::FE1Facility::RuntimeState();
-    SDK::ACrMegamachineMainEngine* station = nullptr;
-    std::array<SDK::ACrTimelineEvent*, 3> children{};
-    if (!CollectResidentFinaleActors(world, level, &station, &children))
-    {
-        LOG_INFO("Replay: finale resident initialization waiting for the exact station and all three original wave actors");
-        return false;
-    }
-
-    if (!VerifyPreparedFinaleState(world, facilityState.FinaleRadiationBefore, false))
-    {
-        LOG_WARN("Replay: finale resident rearm denied; prepared station record or global progression changed before actor initialization");
-        facilityState.FinaleReplayPrepared = false;
-        facilityState.PreparedFinaleHandoffIdentity = 0;
-        return false;
-    }
-
-    if (!ValidateResidentFinaleActors(station, children))
-    {
-        LOG_WARN("Replay: finale resident rearm denied; station prerequisite, loading, timeline state, or owned spawner arrays are inconsistent");
-        facilityState.FinaleReplayPrepared = false;
-        facilityState.PreparedFinaleHandoffIdentity = 0;
-        return false;
-    }
-
-    if (!RearmResidentFinaleChildren(children))
-    {
-        return false;
-    }
-
-    if (!RearmResidentFinaleStation(world, station))
-    {
-        facilityState.FinaleReplayPrepared = false;
-        facilityState.PreparedFinaleHandoffIdentity = 0;
-        return false;
-    }
-
-    return CompletePreparedFinaleHandoff(world, level);
-}
-
-/** Finishes the native rearm and retains a bounded watch for later cell generations. */
-bool FE1Finale::CompletePreparedFinaleHandoff(SDK::UWorld* world, SDK::ULevel* level)
-{
-    auto& facilityState = FE1Facility::RuntimeState();
-    const bool continuityArmed = ArmReplayStreamingContinuity(world, level);
-    facilityState.FinaleReplayPrepared = false;
-    facilityState.PreparedFinaleHandoffIdentity = 0;
-    facilityState.FinaleReplayHandoffRetired = true;
-    if (!continuityArmed)
-    {
-        LOG_WARN("Replay: regenerated replay succeeded, but same-session streaming correction could not be armed");
-    }
-
-    LOG_INFO("Replay: local Control Station core requirement restored and original finale timelines reset; ready for native core acceptance before ACTIVATE");
-    if (facilityState.RegenerationCooldownExpired
-        && facilityState.RegenerationCooldownIdentity != 0)
-    {
-        LOG_INFO("Replay: FE1 vacancy regeneration succeeded after natural station and child-timeline handoff attempt=%llu",
-            static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
-        FacilityVacancyLifecycle::RetireRegenerationCooldown(facilityState);
-    }
-
-    return true;
-}
-
-/** Watches the regenerated pre-finale stage across future natural cell lifetimes. */
-bool FE1Finale::ArmReplayStreamingContinuity(SDK::UWorld* world, SDK::ULevel* level)
-{
-    auto& facilityState = FE1Facility::RuntimeState();
-    const auto missingParts = static_cast<std::uint8_t>(
-        SDK::ECrMegamachineDeviceState::MissingParts);
-    if (!ArmIncompleteReplayRestoration(world, missingParts, false))
-    {
-        return false;
-    }
-
-    facilityState.FinaleReplayLevel = level;
-    facilityState.FinaleActorBeginPlayMask = 0x0F;
-    facilityState.IncompleteReplayStreamingWatch = true;
-    facilityState.IncompleteReplayCellResidencyKnown = true;
-    facilityState.IncompleteReplayCellResident = true;
-    facilityState.IncompleteReplayRestorationGeneration = 1;
-    facilityState.IncompleteReplayRestoredGeneration = 1;
-    facilityState.FinaleReplayPrepared = false;
-    facilityState.FinaleReplayHandoffRetired = true;
-    LOG_INFO("Replay: same-session FE1 streaming continuity armed world/load/attempt=%p/%llu/%llu",
-        static_cast<void*>(world), static_cast<unsigned long long>(facilityState.WorldLoadIdentity),
-        static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
-    return true;
-}
-
-/** Rewinds the parent and restores the local station's authored core requirement. */
-bool FE1Finale::RearmResidentFinaleStation(SDK::UWorld* world,
-    SDK::ACrMegamachineMainEngine* station)
-{
-    auto& facilityState = Replay::FE1Facility::RuntimeState();
-    SDK::UFunction* stateSetter = FindVerifiedStationStateSetter(station);
-    if (world == nullptr || !stateSetter || facilityState.FinaleChildTimelineMask != 0x07
-        || !TimelineOperations::ResetStoppedTimeline(station)
-        || !SetFinaleStationMissingParts(station, stateSetter))
-    {
-        return false;
-    }
-
-    station->SaveMachineState();
-    if (!VerifyPreparedFinaleState(world, facilityState.FinaleRadiationBefore, true))
-    {
-        LOG_WARN("Replay: finale reset denied after resident rearm; station record or global progression verification failed");
-        return false;
-    }
-
-    return true;
 }
 
 /** Resolves the exact placed Blueprint setter using only the supplied station's class metadata. */
@@ -1798,51 +1624,6 @@ SDK::UFunction* FE1Finale::FindVerifiedStationStateSetter(SDK::ACrMegamachineMai
         "BP_EngineControlStation_Sequencer_C", "SetState");
     return NativeApi::VerifyBlueprintInput(stateSetter, NativeApi::BlueprintInputLayout::DeviceState)
         ? stateSetter : nullptr;
-}
-
-/** Dispatches the verified station setter with the native missing-parts enum value. */
-bool FE1Finale::SetFinaleStationMissingParts(
-    SDK::ACrMegamachineMainEngine* station, SDK::UFunction* stateSetter)
-{
-    std::uint64_t stateParameter = static_cast<std::uint8_t>(
-        SDK::ECrMegamachineDeviceState::MissingParts);
-    station->ProcessEvent(stateSetter, &stateParameter);
-    station->bWasActivated = false;
-    return station->State == SDK::ECrMegamachineDeviceState::MissingParts
-        && !station->bWasActivated;
-}
-
-/** Confirms local station phase and unchanged Active/radiation after each preparation stage. */
-bool FE1Finale::VerifyPreparedFinaleState(SDK::UWorld* world,
-    int32_t radiationBefore, bool localCoreRequirementRestored)
-{
-    auto& facilityState = Replay::FE1Facility::RuntimeState();
-    auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
-    SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
-    bool globalActive = false;
-    const bool completionKnown = FE1Progression::IsForgottenEngineActive(gameState, &globalActive);
-    const bool recordKnown = FE1Progression::ReadStationRecord(gameState, &record);
-    const int32_t radiationAfter = gameState != nullptr
-        && REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*) != nullptr
-        ? REPLAY_MAPPED_VALUE(RadiationLevel, REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState, SDK::ACrMapMenuDataReplicationHelper*), decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)) : -1;
-    const SDK::ECrMegamachineDeviceState expectedState = localCoreRequirementRestored
-        ? SDK::ECrMegamachineDeviceState::MissingParts
-        : facilityState.FinaleChildTimelineMask == 0x07
-            ? SDK::ECrMegamachineDeviceState::ReadyToStart
-            : SDK::ECrMegamachineDeviceState::Running;
-    const bool stationActivationValid = record != nullptr
-        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)) != localCoreRequirementRestored;
-    const bool stationRecordValid = recordKnown && record != nullptr && stationActivationValid
-        && REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)) == expectedState && REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) == 0.0f;
-    LOG_INFO("Replay: finale state verification station=%s local-core-required=%s record-state=%d time=%.3f FE-active=%s radiation-before/after=%d/%d",
-        stationRecordValid ? "valid" : "invalid",
-        localCoreRequirementRestored ? "yes" : "no",
-        record != nullptr ? static_cast<int32_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State))) : -1,
-        record != nullptr ? REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)) : -1.0f,
-        completionKnown && globalActive ? "Active" : "changed/unknown",
-        radiationBefore, radiationAfter);
-    return completionKnown && globalActive && stationRecordValid
-        && radiationBefore >= 0 && radiationAfter == radiationBefore;
 }
 
 /** Queues one post-tick scan after all four original finale actors begin play. */
@@ -1885,7 +1666,7 @@ void FE1Finale::ObserveFacilityTimelineBeginPlay(SDK::AActor* actor)
         return;
     }
 
-    if (!_incompleteReplayRestorationPrepared && !allActorsObserved)
+    if (!allActorsObserved)
     {
         return;
     }
@@ -1925,7 +1706,6 @@ bool FE1Finale::RecordFinaleActorBeginPlay(SDK::AActor* actor, std::uint8_t acto
     {
         LOG_WARN("Replay: finale BeginPlay actor denied; its direct level relationship is not the expected original generated cell");
         facilityState.FinaleReplayPrepared = false;
-        facilityState.PreparedFinaleHandoffIdentity = 0;
         return false;
     }
 
@@ -1935,7 +1715,6 @@ bool FE1Finale::RecordFinaleActorBeginPlay(SDK::AActor* actor, std::uint8_t acto
         {
             LOG_WARN("Replay: finale BeginPlay actors resolved to more than one resident level");
             facilityState.FinaleReplayPrepared = false;
-            facilityState.PreparedFinaleHandoffIdentity = 0;
             return false;
         }
 

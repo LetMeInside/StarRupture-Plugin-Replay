@@ -98,7 +98,6 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
     state.IncompleteReplayCellResident = false;
     state.FinaleReplayLevel = nullptr;
     state.FinaleActorBeginPlayMask = 0;
-    state.FinaleChildTimelineMask = 0;
     state.FinaleRadiationBefore = -1;
     state.FinaleReplayWorld = nullptr;
     state.FinaleRecoveryWorldLoadIdentity = 0;
@@ -160,7 +159,6 @@ void FacilityLifecycle::Cancel(FacilityRuntimeState& state, SDK::UWorld* world)
         state.FinaleReplayPrepared = false;
         state.FinaleReplayHandoffRetired = false;
         state.FinaleActorEvaluationQueued = false;
-        state.FinaleChildTimelineMask = 0;
         state.FinaleReplayLevel = nullptr;
         state.FinaleActorBeginPlayMask = 0;
         state.FinaleReplayWorld = nullptr;

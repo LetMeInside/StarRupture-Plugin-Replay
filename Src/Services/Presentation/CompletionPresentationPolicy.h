@@ -7,24 +7,22 @@
 
 namespace Replay
 {
+/** Limits text construction to an explicit native completion classification. */
+constexpr bool CanBuildCompletionText(CompletionMessageClassification classification)
+{
+    return classification == CompletionMessageClassification::FirstPlaythrough
+        || classification == CompletionMessageClassification::SubsequentPlaythrough;
+}
 }
 
 #ifdef MODLOADER_CLIENT_BUILD
-namespace SDK
-{
-    class AActor;
-    class UCrFlowEventBase;
-}
-
 namespace Replay
 {
 class CompletionArtwork;
 
-/** Borrows immutable authored text and matchers and references one facility's artwork cache. */
+/** Borrows approved authored text and references one facility's artwork cache. */
 struct CompletionPresentationPolicy
 {
-    const wchar_t* FlowName;
-    bool (*MatchesPopup)(const SDK::UCrFlowEventBase* event);
     const wchar_t* ReplayTitle;
     const wchar_t* ReplayBody;
     const wchar_t* ReplayRewardAppend;

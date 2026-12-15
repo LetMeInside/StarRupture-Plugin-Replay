@@ -50,15 +50,18 @@ public:
     /** Allows Replay gameplay mutations in supported standalone and listen-host worlds. */
     static bool AllowsGameplayMutation(SDK::UWorld* world);
 
-private:
-    /** Confirms the world is the loader's current SDK world and game-thread context. */
+    /** Confirms a world is the loader's current game-thread world without requiring experience readiness. */
     static bool IsCurrentGameThreadWorld(SDK::UWorld* world);
 
+    /** Resolves the actor's actual owning world through its level's qualified mapped field. */
+    static SDK::UWorld* ActorOwningWorld(const SDK::AActor* actor);
+
+    /** Confirms a native actor is owned by the supplied world. */
+    static bool IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* world);
+
+private:
     /** Confirms the authoritative GameMode and GameState belong to this world. */
     static bool HasAuthoritativeGameModePair(SDK::UWorld* world);
-
-    /** Validates an actor's level ownership against the supplied gameplay world. */
-    static bool IsActorInWorld(const SDK::AActor* actor, SDK::UWorld* world);
 
     static IPluginSelf* _self;
     static SDK::UWorld* _readinessWorld;

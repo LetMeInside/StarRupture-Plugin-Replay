@@ -51,13 +51,16 @@ public:
     /** Submits one expired cooldown to current occupancy, cell and native transaction admission. */
     static void OnRegenerationCooldownAdmission(const RegenerationCooldownTicket& ticket);
 
-    /** Accepts the shared native completion and reports whether its replay reward was fully delivered. */
+    /** Accepts the shared native completion and performs its existing reward insertion policy. */
     static bool ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* station,
-        CompletionMessageClassification classification, bool* replayRewardGranted);
+        CompletionMessageClassification classification);
 
     /** Captures scalar FE1 station state before shared native OnCompleted forwarding. */
     static CompletionMessageClassification CaptureLocalCompletionRecord(
         SDK::ACrMegamachineMainEngine* station);
+
+    /** Reads the current authoritative playthrough from the validated FE1 GameState helper. */
+    static CompletionMessageClassification ReadPlaythroughClassification(SDK::UWorld* world);
 
     /** Validates the exact station record at the next supported game-thread publication boundary. */
     static void ValidatePendingLocalCompletion(SDK::UWorld* world);
@@ -112,7 +115,7 @@ private:
     /** Publishes one accepted native completion and awards its replay reward at most once per cycle. */
     static void CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
         SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world,
-        CompletionMessageClassification classification, bool* replayRewardGranted);
+        CompletionMessageClassification classification);
 
     /** Represents FE1 local progress only when existing native save records are unambiguous. */
     enum class SavedProgressionClassification : std::uint8_t

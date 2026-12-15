@@ -121,6 +121,11 @@
     <ClInclude Include="Services\Facility\FacilityInspection.h" />
     <ClInclude Include="Services\Facility\FacilityOccupancy.h" />
     <ClInclude Include="Services\GameplayAuthorityService.h" />
+    <ClInclude Include="Services\Gameplay\ConnectionAdmissionPolicy.h" />
+    <ClInclude Include="Services\Gameplay\PlayerRecoveryPolicy.h" />
+    <ClInclude Include="Services\Gameplay\PlayerRecoveryService.h" />
+    <ClInclude Include="Services\Gameplay\PlayerRestorationService.h" />
+    <ClInclude Include="Services\Gameplay\PlayerRestorationWorldPolicy.h" />
     <ClInclude Include="Facilities\FacilityDefinition.h" />
     <ClInclude Include="Facilities\FacilityRegistry.h" />
     <ClInclude Include="Facilities\FE1\FE1Facility.h" />
@@ -134,9 +139,12 @@
     <ClInclude Include="Facilities\FE1\FE1Completion.h" />
     <ClInclude Include="Services\Presentation\CompletionArtwork.h" />
     <ClInclude Include="Services\Presentation\CompletionPresentation.h" />
+    <ClInclude Include="Services\Presentation\CompletionPresentationNetwork.h" />
     <ClInclude Include="Services\Presentation\CompletionPresentationPolicy.h" />
+    <ClInclude Include="Services\Presentation\CompletionPresentationProtocol.h" />
     <ClInclude Include="Resources\ReplayCompletionArtworkResource.h" />
     <ClInclude Include="Facilities\FE1\FE1FacilityBounds.h" />
+    <ClInclude Include="Facilities\FE1\FE1PlayerRecoveryCatalog.h" />
     <ClInclude Include="Facilities\FE1\FE1SpawnerCatalog.h" />
     <ClInclude Include="Facilities\FE1\FE1FinaleSpawnerCatalog.h" />
     <ClInclude Include="Services\Loot\LemCatalog.h" />
@@ -174,6 +182,9 @@
     <ClCompile Include="Services\Facility\FacilityInspection.cpp" />
     <ClCompile Include="Services\Facility\FacilityOccupancy.cpp" />
     <ClCompile Include="Services\GameplayAuthorityService.cpp" />
+    <ClCompile Include="Services\Gameplay\PlayerRecoveryPolicy.cpp" />
+    <ClCompile Include="Services\Gameplay\PlayerRecoveryService.cpp" />
+    <ClCompile Include="Services\Gameplay\PlayerRestorationService.cpp" />
     <ClCompile Include="Facilities\FacilityRegistry.cpp" />
     <ClCompile Include="Facilities\FE1\FE1Facility.cpp" />
     <ClCompile Include="Facilities\FE1\FE1VacancyOccupancyProvider.cpp" />
@@ -192,6 +203,7 @@
     <ClCompile Include="Facilities\FE1\FE1Completion.cpp" />
     <ClCompile Include="Services\Presentation\CompletionArtwork.cpp" />
     <ClCompile Include="Services\Presentation\CompletionPresentation.cpp" />
+    <ClCompile Include="Services\Presentation\CompletionPresentationNetwork.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="resource.rc" />

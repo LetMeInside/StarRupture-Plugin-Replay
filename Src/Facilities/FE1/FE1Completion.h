@@ -1,7 +1,8 @@
-/** Declares the immutable presentation policy for FE1's authored completion. */
+/** Declares FE1's common completion-flow identity and optional presentation policy. */
 #pragma once
 
-#ifdef MODLOADER_CLIENT_BUILD
+#include "Facilities/FacilityDefinition.h"
+
 namespace SDK
 {
     class UCrFlowEventBase;
@@ -9,18 +10,24 @@ namespace SDK
 
 namespace Replay
 {
+#ifdef MODLOADER_CLIENT_BUILD
 struct CompletionPresentationPolicy;
+#endif
 
-/** Supplies current FE1 completion identities, exact approved text and artwork selection. */
+/** Supplies the shared authored FE1 flow identity and exact popup matcher. */
 class FE1Completion final
 {
 public:
-    /** Returns the FE1 policy to its registered facility definition. */
+    /** Returns the common FE1 completion-flow contract. */
+    static const CompletionFlowPolicy& FlowPolicy();
+
+#ifdef MODLOADER_CLIENT_BUILD
+    /** Returns the Client's approved completion text and artwork policy. */
     static const CompletionPresentationPolicy& Policy();
+#endif
 
 private:
-    /** Matches only the authored FE1 popup event, its flow outer, and its context. */
+    /** Matches only the authored FE1 popup event, its cooked image, and its context. */
     static bool MatchesPopup(const SDK::UCrFlowEventBase* event);
 };
 }
-#endif
