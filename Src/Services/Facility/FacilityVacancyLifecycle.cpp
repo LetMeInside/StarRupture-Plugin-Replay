@@ -46,6 +46,14 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.VacancyDepartureQualified = false;
     state.VacancyFailureLatched = false;
     state.RegenerationAttemptIdentity = 0;
+    state.PendingLocalCompletionWorldLoadIdentity = 0;
+    state.PendingLocalCompletionAttemptIdentity = 0;
+    state.PendingCompletionDepartureQualified = false;
+    state.ProgressionClassificationInitialized = false;
+    state.CompletedSaveAdmissionEligible = false;
+    state.PlaythroughClassification = CompletionMessageClassification::Unknown;
+    state.PlaythroughClassificationWorld = nullptr;
+    state.LocalCompletionPriorClassification = 0;
     state.ResetLastCompletedStage = ResetMutationStage::None;
     state.ResetBatchMutationStarted = false;
     state.FoundableRepresentationRetryPending = false;
@@ -53,14 +61,10 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.FoundableRepresentationPersistentId = 0;
     state.FoundableRepresentationSpawnerGuid = {};
     state.QueuedContinuationIdentity = 0;
-    state.PendingLocalCompletionWorldLoadIdentity = 0;
-    state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;
     state.LocalCompletionPriorAttemptIdentity = 0;
-    state.PendingCompletionPriorRecordKnown = false;
     state.PendingCompletionDepartureQualified = false;
     state.LocalCompletionPriorGlobalCompletionKnown = false;
-    state.LocalCompletionPriorRecordKnown = false;
 }
 
 /** Applies one complete aggregate sample for the matching authoritative world load. */
@@ -126,7 +130,7 @@ void FacilityVacancyLifecycle::ObserveInsideOccupancy(FacilityRuntimeState& stat
     state.PendingCompletionDepartureQualified = false;
 }
 
-/** Associates a departure transition with the current pending local completion identity. */
+/** Associates an aggregate departure with the native completion currently forwarding. */
 void FacilityVacancyLifecycle::MarkPendingCompletionDeparture(FacilityRuntimeState& state)
 {
     if (state.PendingLocalCompletionWorldLoadIdentity == state.WorldLoadIdentity
@@ -204,10 +208,6 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
         && state.PendingCompletionDepartureQualified
         && state.VacancyDepartureQualified
         && !(state.VacancyOccupancyKnown && state.VacancyOccupied);
-    if (attemptIdentity == 0)
-    {
-        state.RegenerationAttemptIdentity = NextIdentity();
-    }
     state.VacancyCycleComplete = true;
     state.VacancyEntryObserved = state.VacancyOccupancyKnown && state.VacancyOccupied;
     state.VacancyDepartureQualified = departureObservedDuringPendingCompletion;
@@ -221,10 +221,10 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
     state.RegenerationCooldownExpired = false;
     state.RegenerationCooldownAdmissionWaiting = false;
     state.RegenerationCooldownAdmissionAttempted = false;
-    state.PendingCompletionDepartureQualified = false;
+    ClearPendingCompletion(state, world);
     if (departureObservedDuringPendingCompletion)
     {
-        LOG_INFO("Replay: facility completion validated after its aggregate departure; cooldown can start on confirmed Outside occupancy");
+        LOG_INFO("Replay: facility completion retained its aggregate departure during native forwarding");
     }
     else
     {
@@ -232,6 +232,18 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
             static_cast<unsigned long long>(attemptIdentity));
     }
     return true;
+}
+
+/** Clears pending completion evidence without changing aggregate departure state. */
+void FacilityVacancyLifecycle::ClearPendingCompletion(FacilityRuntimeState& state,
+    SDK::UWorld* world)
+{
+    if (world == nullptr || state.VacancyWorld == world)
+    {
+        state.PendingLocalCompletionWorldLoadIdentity = 0;
+        state.PendingLocalCompletionAttemptIdentity = 0;
+        state.PendingCompletionDepartureQualified = false;
+    }
 }
 
 /** Creates a distinct attempt identity after a coordinator admission begins. */
@@ -386,14 +398,17 @@ void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld
     state.VacancyEntryObserved = false;
     state.VacancyDepartureQualified = false;
     state.ResetLastCompletedStage = ResetMutationStage::None;
-    state.PendingLocalCompletionWorldLoadIdentity = 0;
-    state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;
     state.LocalCompletionPriorAttemptIdentity = 0;
-    state.PendingCompletionPriorRecordKnown = false;
+    state.PendingLocalCompletionWorldLoadIdentity = 0;
+    state.PendingLocalCompletionAttemptIdentity = 0;
     state.PendingCompletionDepartureQualified = false;
     state.LocalCompletionPriorGlobalCompletionKnown = false;
-    state.LocalCompletionPriorRecordKnown = false;
+    state.ProgressionClassificationInitialized = false;
+    state.CompletedSaveAdmissionEligible = false;
+    state.PlaythroughClassification = CompletionMessageClassification::Unknown;
+    state.PlaythroughClassificationWorld = nullptr;
+    state.LocalCompletionPriorClassification = 0;
     state.ResetCellResidencyKnown = false;
     state.ResetRelevantCellsResident = false;
 }

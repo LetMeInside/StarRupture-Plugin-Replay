@@ -13,6 +13,8 @@ $finale = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1Fin
 $timelineDevice = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Regeneration\TimelineDeviceRegeneration.cpp') -Raw
 $runtimeState = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facility\FacilityRuntimeState.h') -Raw
 $vacancyLifecycle = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facility\FacilityVacancyLifecycle.cpp') -Raw
+$network = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Presentation\CompletionPresentationNetwork.cpp') -Raw
+$networkProtocol = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Presentation\CompletionPresentationProtocol.h') -Raw
 
 function Assert-FE1SourceMatch([string] $Source, [string] $Pattern, [string] $Failure)
 {
@@ -35,6 +37,26 @@ function Assert-FE1SourceOrder([string] $Source, [string[]] $Patterns, [string] 
 
 Assert-FE1SourceMatch $policy 'ClassifyCompletedSave\(bool globalActive,\s*bool exactStationRecord, State state, bool activated\)' 'Completed-save policy must use only the approved four semantic inputs.'
 Assert-FE1SourceMatch $policy 'globalActive\s*&&\s*exactStationRecord\s*&&\s*activated\s*&&\s*state\s*==\s*State::Running' 'Completed-save policy must require Active and the exact activated Running station record.'
+Assert-FE1SourceMatch $policy 'ClassifyInactiveProgression\(bool globalInactive,\s*bool replicatedInactive,\s*std::int8_t radiation,\s*bool exactStationClaimsCompletion\)' 'Inactive progression must use the approved native-state and exact radiation classification.'
+Assert-FE1SourceMatch $progression 'using DeviceState = decltype\(SDK::FMegamachineTimelineDeviceSaveData::State\);[\s\S]{0,800}== DeviceState::Running' 'Saved station state must use its declared native device-state enum.'
+Assert-FE1SourceAbsent $progression 'SDK::ECrTimelineState::Running' 'Timeline playback state must not be used to classify saved device state.'
+Assert-FE1SourceMatch $policy 'ToPresentationClassification\(\s*Classification classification\)' 'Initial presentation classification must follow the production native-save classification.'
+Assert-FE1SourceMatch $policy 'IsCompletedSaveEligible\(bool completedSaveClassification,\s*bool authoritative,\s*bool initializedForWorld,\s*bool sameWorld\)' 'Startup reset admission must use the production semantic save classification and world lifetime.'
+Assert-FE1SourceMatch $policy 'AcceptNativeCompletion\(CompletionMessageClassification capturedClassification' 'Native completion acceptance must use a testable production policy.'
+Assert-FE1SourceMatch $progression 'ClassifyPlaythroughAtReadiness\s*\(\s*SDK::UWorld\* world\)' 'World classification must be established at experience readiness.'
+Assert-FE1SourceMatch $progression 'if \(state\.ProgressionClassificationInitialized[\s\S]{0,100}return state\.PlaythroughClassification;[\s\S]{0,300}ClassifySavedProgression\(world\)' 'Experience readiness must classify each loaded world only once.'
+Assert-FE1SourceMatch $bridge 'ClassifyPlaythroughAtReadiness\(world\)' 'Initial synchronization must classify only after experience readiness.'
+Assert-FE1SourceMatch $progression 'ProgressionClassificationInitialized\s*&&\s*state\.PlaythroughClassificationWorld\s*==\s*world' 'Runtime classification reads must use the cached world-scoped result.'
+Assert-FE1SourceMatch $progression 'CompletedSaveAdmissionEligible = false;[\s\S]{0,180}CompletionMessageClassification::SubsequentPlaythrough' 'Successful regeneration must establish subsequent classification before notification.'
+Assert-FE1SourceAbsent $progression 'RegenerationAttemptIdentity\s*!=\s*0\s*&&\s*!state\.VacancyCycleComplete' 'Loaded regenerated saves must not need a reset attempt identity for Red Keycard restriction.'
+Assert-FE1SourceMatch $progression 'bool FE1Progression::IsRedKeycardReplayArmed\(SDK::UWorld\* world\)[\s\S]{0,900}state\.VacancyWorld == world && !state\.VacancyCycleComplete[\s\S]{0,160}ReadPlaythroughClassification\(world\)[\s\S]{0,100}SubsequentPlaythrough' 'Red Keycard restriction must consume transient classification and stop after accepted completion.'
+Assert-FE1SourceMatch $progression 'LocalCompletionPriorClassification[\s\S]{0,1000}return state\.PlaythroughClassification' 'Native completion must retain its captured pre-completion classification.'
+Assert-FE1SourceMatch $vacancyLifecycle 'state\.VacancyCycleComplete = true;' 'Native completion must mark its cycle complete.'
+Assert-FE1SourceMatch $progression 'PendingLocalCompletionWorldLoadIdentity = state\.WorldLoadIdentity;[\s\S]{0,160}PendingCompletionDepartureQualified = false;' 'The native completion boundary must open the existing pending-departure safeguard before forwarding.'
+Assert-FE1SourceMatch $vacancyLifecycle 'MarkPendingCompletionDeparture\(state\);' 'Aggregate Outside transitions must be retained while native completion forwards.'
+Assert-FE1SourceAbsent $vacancyLifecycle 'if \(attemptIdentity == 0\)[\s\S]{0,100}RegenerationAttemptIdentity = NextIdentity' 'A loaded regenerated cycle must not fabricate a regeneration attempt identity.'
+Assert-FE1SourceMatch $networkProtocol 'PlaythroughStateUpdate::Regeneration' 'The existing transport must keep genuine regeneration as a distinct update.'
+Assert-FE1SourceMatch $network 'PublishSuccessfulRegeneration\(SDK::UWorld\* world\)' 'Successful reset must reuse the existing presentation transport.'
 Assert-FE1SourceAbsent $policy 'checkpoint|wave.?door|PendingFinaleHandoff|IsTerminalCheckpoint' 'Checkpoint, wave-door, and handoff classification concepts are obsolete.'
 Assert-FE1SourceAbsent $progression 'IsTerminalCheckpoint|IsTerminalStationCheckpoint|PublishTerminalStationCheckpoint|CheckpointReached\s*\(|SaveMachineState\s*\(' 'Progression must not publish or classify completion by a terminal checkpoint.'
 Assert-FE1SourceAbsent $bridge 'ValidatePendingLocalCompletion' 'Completion polling for terminal station-record publication must be absent.'
@@ -60,7 +82,7 @@ Assert-FE1SourceMatch $coordinator 'VerifyFinalNativeState\([^;]+;|return Verify
 Assert-FE1SourceMatch $coordinator 'if \(!NativeApi::SetForgottenEngineState\([\s\S]{0,180}return false;' 'Setter failure must fail the operation after a possible native write.'
 Assert-FE1SourceMatch $coordinator 'if \(!verified\)[\s\S]{0,220}return false;' 'Post-write verification failure must suppress complete-operation success.'
 Assert-FE1SourceMatch $coordinator 'if \(!facilityState\.ResetBatchApplied && facilityState\.ResetBatchMutationStarted\)[\s\S]{0,180}VacancyFailureLatched = true' 'Any failed operation after mutation begins must latch further automatic retries.'
-Assert-FE1SourceMatch $progression 'if \(resetApplied\)[\s\S]{0,240}NotifyRegenerationSucceeded' 'Save-load success notification must follow complete coordinator verification.'
+Assert-FE1SourceMatch $progression 'if \(resetApplied\)[\s\S]{0,700}NotifyRegenerationSucceeded' 'Save-load success notification must follow complete coordinator verification.'
 Assert-FE1SourceMatch $progression 'if \(resetOutcome != VacancyResetOutcome::Succeeded\)[\s\S]{0,420}return;' 'Cooldown failure and deferral must not publish regeneration success.'
 Assert-FE1SourceMatch $timelineDevice 'RefreshAfterMapMutation|VerifyTargetAbsent' 'TimelineDeviceRegeneration must validate exact map removal and target absence.'
 Assert-FE1SourceMatch $coordinator 'station\.VerifyUnrelatedEntries\(\)' 'Final verification must confirm unrelated native map entries remain preserved.'

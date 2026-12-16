@@ -1,6 +1,10 @@
 /** Classifies FE1 completion from the native progression and station evidence. */
 #pragma once
 
+#include "Facilities/FacilityDefinition.h"
+
+#include <cstdint>
+
 namespace Replay
 {
 /** Owns pure policy decisions for native FE1 save-state completion evidence. */
@@ -27,6 +31,63 @@ public:
         }
 
         return Classification::Unknown;
+    }
+
+    /** Distinguishes the two qualified inactive CL-131596 FE1 progression states. */
+    static Classification ClassifyInactiveProgression(bool globalInactive,
+        bool replicatedInactive, std::int8_t radiation,
+        bool exactStationClaimsCompletion)
+    {
+        if (!globalInactive || !replicatedInactive || exactStationClaimsCompletion)
+        {
+            return Classification::Unknown;
+        }
+        if (radiation == 0)
+        {
+            return Classification::OriginalProgression;
+        }
+        if (radiation == 1)
+        {
+            return Classification::RegeneratedProgression;
+        }
+        return Classification::Unknown;
+    }
+
+    /** Maps the qualified native save state to its captured completion presentation. */
+    static CompletionMessageClassification ToPresentationClassification(
+        Classification classification)
+    {
+        switch (classification)
+        {
+        case Classification::OriginalProgression:
+            return CompletionMessageClassification::FirstPlaythrough;
+        case Classification::RegeneratedProgression:
+        case Classification::CompletedLocalPlaythrough:
+            return CompletionMessageClassification::SubsequentPlaythrough;
+        default:
+            return CompletionMessageClassification::Unknown;
+        }
+    }
+
+    /** Allows startup reset admission only for a qualified completed authoritative save. */
+    static bool IsCompletedSaveEligible(bool completedSaveClassification,
+        bool authoritative, bool initializedForWorld, bool sameWorld)
+    {
+        return authoritative && initializedForWorld && sameWorld
+            && completedSaveClassification;
+    }
+
+    /** Accepts only one native completion transition from a qualified captured cycle. */
+    static bool AcceptNativeCompletion(CompletionMessageClassification capturedClassification,
+        bool sameWorldLoad, bool sameAttempt, bool cycleComplete,
+        bool priorGlobalActive, bool currentGlobalActive, bool stationLoading)
+    {
+        const bool qualifiedClassification =
+            capturedClassification == CompletionMessageClassification::FirstPlaythrough
+            || capturedClassification == CompletionMessageClassification::SubsequentPlaythrough;
+        return qualifiedClassification && sameWorldLoad && sameAttempt
+            && !cycleComplete && !priorGlobalActive && currentGlobalActive
+            && !stationLoading;
     }
 
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <vector>
+#include "Facilities/FacilityDefinition.h"
 
 namespace SDK
 {
@@ -42,6 +43,12 @@ struct FacilityRuntimeState
     bool ResetBatchAttempted = false;
     bool ResetBatchApplied = false;
     bool ResetBatchMutationStarted = false;
+    bool ProgressionClassificationInitialized = false;
+    bool CompletedSaveAdmissionEligible = false;
+    CompletionMessageClassification PlaythroughClassification =
+        CompletionMessageClassification::Unknown;
+    SDK::UWorld* PlaythroughClassificationWorld = nullptr;
+    std::uint8_t LocalCompletionPriorClassification = 0;
     ResetMutationStage ResetLastCompletedStage = ResetMutationStage::None;
     bool FoundableRepresentationRetryPending = false;
     bool FoundableRepresentationUsesInputContainer = false;
@@ -60,17 +67,12 @@ struct FacilityRuntimeState
     std::uint64_t PendingLocalCompletionAttemptIdentity = 0;
     std::uint64_t LocalCompletionPriorWorldLoadIdentity = 0;
     std::uint64_t LocalCompletionPriorAttemptIdentity = 0;
-    std::uint8_t PendingCompletionPriorRecordState = 0;
-    float PendingCompletionPriorRecordTime = 0.0f;
-    bool PendingCompletionPriorRecordActivated = false;
-    bool PendingCompletionPriorRecordKnown = false;
     bool PendingCompletionDepartureQualified = false;
     bool LocalCompletionPriorGlobalCompletionActive = false;
     bool LocalCompletionPriorGlobalCompletionKnown = false;
-    std::uint8_t LocalCompletionPriorRecordState = 0;
-    float LocalCompletionPriorRecordTime = 0.0f;
+    std::int32_t LocalCompletionPriorRecordState = -1;
+    float LocalCompletionPriorRecordTime = -1.0f;
     bool LocalCompletionPriorRecordActivated = false;
-    bool LocalCompletionPriorRecordKnown = false;
     double RegenerationCooldownStartGameplaySeconds = 0.0;
     bool RegenerationCooldownArmed = false;
     bool RegenerationCooldownExpired = false;

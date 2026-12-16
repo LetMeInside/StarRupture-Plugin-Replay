@@ -36,6 +36,7 @@ public:
     {
         TestCooldownExpiryAndSingleAdmission();
         TestCompletedRegenerationRetiresCooldownOnce();
+        TestCompletionDepartureDuringNativeForwarding();
         TestRetryRestoresOnlyAdmissionOpportunity();
         TestFailureLatchAndWorldRetirementStayFailClosed();
         TestUnknownAndInsideOccupancyBlockAdmission();
@@ -83,6 +84,53 @@ private:
             == Classification::Unknown);
         assert(classify(true, true, State::Running, false)
             == Classification::Unknown);
+        assert(Policy::ClassifyInactiveProgression(true, true, 0, false)
+            == Classification::OriginalProgression);
+        assert(Policy::ClassifyInactiveProgression(true, true, 1, false)
+            == Classification::RegeneratedProgression);
+        assert(Policy::ClassifyInactiveProgression(true, true, 2, false)
+            == Classification::Unknown);
+        assert(Policy::ClassifyInactiveProgression(true, false, 1, false)
+            == Classification::Unknown);
+        assert(Policy::ClassifyInactiveProgression(false, true, 0, false)
+            == Classification::Unknown);
+        assert(Policy::ClassifyInactiveProgression(true, true, 0, true)
+            == Classification::Unknown);
+        assert(Policy::ToPresentationClassification(
+            Classification::OriginalProgression)
+            == Replay::CompletionMessageClassification::FirstPlaythrough);
+        assert(Policy::ToPresentationClassification(
+            Classification::RegeneratedProgression)
+            == Replay::CompletionMessageClassification::SubsequentPlaythrough);
+        assert(Policy::ToPresentationClassification(
+            Classification::CompletedLocalPlaythrough)
+            == Replay::CompletionMessageClassification::SubsequentPlaythrough);
+        assert(Policy::ToPresentationClassification(Classification::Unknown)
+            == Replay::CompletionMessageClassification::Unknown);
+        assert(!Policy::IsCompletedSaveEligible(false, true, true, true));
+        assert(!Policy::IsCompletedSaveEligible(false, false, true, true));
+        assert(!Policy::IsCompletedSaveEligible(false, true, false, true));
+        assert(Policy::IsCompletedSaveEligible(true, true, true, true));
+
+        using Completion = Replay::CompletionMessageClassification;
+        assert(Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            true, true, false, false, true, false));
+        assert(Policy::AcceptNativeCompletion(Completion::SubsequentPlaythrough,
+            true, true, false, false, true, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::Unknown,
+            true, true, false, false, true, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            false, true, false, false, true, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            true, false, false, false, true, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            true, true, true, false, true, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            true, true, false, true, true, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            true, true, false, false, false, false));
+        assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
+            true, true, false, false, true, true));
     }
 
     /** Keeps the verified B vent eligible while excluding every finale-owned identity. */
@@ -139,7 +187,9 @@ private:
         assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 1));
         packet.Update = PlaythroughStateUpdate::Regeneration;
         assert(Replay::ShouldShowRegenerationNotice(packet, 11, 1));
-        assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 2));
+        packet.Revision = 3;
+        assert(Replay::ShouldShowRegenerationNotice(packet, 11, 2));
+        assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 3));
         assert(!Replay::ShouldShowRegenerationNotice(packet, 11, 3));
         assert(!Replay::ShouldShowRegenerationNotice(packet, 12, 1));
         assert(!Replay::ShouldShowRegenerationNotice(packet, 0, 0));
@@ -197,6 +247,7 @@ private:
         Replay::FacilityRuntimeState state{};
         Replay::FacilityVacancyLifecycle::BeginWorld(state, world);
         assert(Replay::FacilityVacancyLifecycle::MarkCycleComplete(state, world, 0));
+        assert(state.RegenerationAttemptIdentity == 0);
 
         Replay::AggregateOccupancyEvidence evidence{};
         evidence.WorldLoadIdentity = state.WorldLoadIdentity;
@@ -246,6 +297,35 @@ private:
         assert(!Replay::FacilityVacancyLifecycle::IsCurrentTicket(state, ticket));
         assert(!Replay::FacilityVacancyLifecycle::RetireRegenerationCooldown(state));
         assert(!Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(state, &world, &ticket));
+    }
+
+    /** Retains Outside evidence observed reentrantly while native completion forwards. */
+    static void TestCompletionDepartureDuringNativeForwarding()
+    {
+        SDK::UWorld world{};
+        Replay::FacilityRuntimeState state{};
+        Replay::FacilityVacancyLifecycle::BeginWorld(state, &world);
+        Replay::AggregateOccupancyEvidence evidence{};
+        evidence.WorldLoadIdentity = state.WorldLoadIdentity;
+        evidence.RosterComplete = true;
+        evidence.Classification = Replay::OccupancyResult::Inside;
+        Replay::FacilityVacancyLifecycle::ObserveAggregateOccupancy(
+            state, &world, evidence, 10.0);
+
+        state.PendingLocalCompletionWorldLoadIdentity = state.WorldLoadIdentity;
+        state.PendingLocalCompletionAttemptIdentity = state.RegenerationAttemptIdentity;
+        evidence.Classification = Replay::OccupancyResult::Outside;
+        Replay::FacilityVacancyLifecycle::ObserveAggregateOccupancy(
+            state, &world, evidence, 20.0);
+        assert(state.PendingCompletionDepartureQualified);
+        assert(Replay::FacilityVacancyLifecycle::MarkCycleComplete(
+            state, &world, state.RegenerationAttemptIdentity));
+        assert(state.VacancyDepartureQualified);
+        assert(state.PendingLocalCompletionWorldLoadIdentity == 0);
+
+        Replay::FacilityVacancyLifecycle::ObserveAggregateOccupancy(
+            state, &world, evidence, 21.0);
+        assert(state.RegenerationCooldownArmed);
     }
 
     /** Verifies retry changes only the attempt latch and retains cooldown identity. */

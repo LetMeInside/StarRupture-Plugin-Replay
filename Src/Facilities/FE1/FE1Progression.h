@@ -60,8 +60,11 @@ public:
     static CompletionMessageClassification CaptureLocalCompletionRecord(
         SDK::ACrMegamachineMainEngine* station);
 
-    /** Reads the current authoritative playthrough from the validated FE1 GameState helper. */
+    /** Returns the transient world-scoped classification captured at experience readiness. */
     static CompletionMessageClassification ReadPlaythroughClassification(SDK::UWorld* world);
+
+    /** Classifies native progression once at the authoritative experience-ready boundary. */
+    static CompletionMessageClassification ClassifyPlaythroughAtReadiness(SDK::UWorld* world);
 
     /** Reads global completion from the existing GameState replication helper. */
     static bool IsForgottenEngineActive(SDK::ACrGameStateBase* gameState,
@@ -134,7 +137,7 @@ private:
     static void RunAdmittedRegenerationCooldown(
         const RegenerationCooldownTicket& ticket);
 
-    /** Requires an authoritative world and natively distinguishable completed progression. */
+    /** Requires authority and the cached completed-save classification for this world. */
     static bool IsCompletedSaveEligible(SDK::UWorld* world);
 
     /** Defers a completed save until aggregate occupancy is Outside and reset cells are unloaded. */
@@ -176,8 +179,7 @@ private:
     static void EvaluatePendingSaveLoad();
 
     /** Continues one validated completed-save admission after the cell-unloaded gate. */
-    static void AdmitCompletedSaveRegeneration(SDK::UWorld* world,
-        std::uint8_t classification);
+    static void AdmitCompletedSaveRegeneration(SDK::UWorld* world);
 
     /** Denies the reset if the authored generator actor is resident in either FE1 cell. */
     static bool ConfirmNoResidentBackupGenerator(IPluginSelf* self, SDK::UWorld* world);
@@ -202,7 +204,7 @@ private:
      */
     static int32_t GetRedKeycardShortcutIndex(const SDK::FGuid& guid);
 
-    /** Uses global Active and the local station record, without adding replay persistence. */
+    /** Uses cached subsequent classification and existing entrance evidence. */
     static bool IsRedKeycardReplayArmed(SDK::UWorld* world);
 
     /** Reads the persistent historical-open bit, then the validated resident actor if needed. */

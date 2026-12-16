@@ -235,6 +235,11 @@ void FE1Progression::RunAdmittedRegenerationCooldown(
 
     LOG_INFO("Replay: FE1 complete native regeneration succeeded attempt=%llu",
         static_cast<unsigned long long>(facilityState.RegenerationAttemptIdentity));
+    facilityState.CompletedSaveAdmissionEligible = false;
+    facilityState.PlaythroughClassification =
+        CompletionMessageClassification::SubsequentPlaythrough;
+    facilityState.ProgressionClassificationInitialized = true;
+    facilityState.PlaythroughClassificationWorld = ticket.World;
     if (FacilityVacancyLifecycle::RetireRegenerationCooldown(facilityState))
     {
         FE1Finale::NotifyRegenerationSucceeded(ticket.World);
@@ -273,7 +278,9 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
     SDK::ACrMegamachineMainEngine* station)
 {
     auto& state = FE1Facility::RuntimeState();
-    state.LocalCompletionPriorRecordKnown = false;
+    state.LocalCompletionPriorRecordState = -1;
+    state.LocalCompletionPriorRecordTime = -1.0f;
+    state.LocalCompletionPriorRecordActivated = false;
     state.LocalCompletionPriorGlobalCompletionKnown = false;
     state.LocalCompletionPriorWorldLoadIdentity = 0;
     state.LocalCompletionPriorAttemptIdentity = 0;
@@ -283,6 +290,9 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
     if (station == nullptr || station->bIsLoading || world == nullptr
         || state.VacancyWorld != world || state.WorldLoadIdentity == 0
+        || !state.ProgressionClassificationInitialized
+        || state.PlaythroughClassificationWorld != world
+        || !IsQualifiedPlaythroughClassification(state.PlaythroughClassification)
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || gameState == nullptr || (*NativeApi::Functions().Mapped.ActorRole.In(gameState)) != SDK::ENetRole::ROLE_Authority
         || REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState, SDK::ACrForgottenEngineReplicationHelper*) == nullptr
@@ -301,58 +311,55 @@ CompletionMessageClassification FE1Progression::CaptureLocalCompletionRecord(
         return CompletionMessageClassification::Unknown;
     }
 
-    state.LocalCompletionPriorRecordState = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
+    state.LocalCompletionPriorRecordState = static_cast<std::int32_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
     state.LocalCompletionPriorRecordTime = REPLAY_MAPPED_VALUE(TimelineDeviceTime, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
     state.LocalCompletionPriorRecordActivated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record, decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
-    state.LocalCompletionPriorRecordKnown = true;
+    state.LocalCompletionPriorClassification = static_cast<std::uint8_t>(
+        state.PlaythroughClassification);
     state.LocalCompletionPriorGlobalCompletionActive = globalState
         == SDK::ECrMegamachineState::Active;
     state.LocalCompletionPriorGlobalCompletionKnown = true;
     state.LocalCompletionPriorWorldLoadIdentity = state.WorldLoadIdentity;
     state.LocalCompletionPriorAttemptIdentity = state.RegenerationAttemptIdentity;
-    if (globalState == SDK::ECrMegamachineState::Inactive)
-    {
-        return CompletionMessageClassification::FirstPlaythrough;
-    }
-
-    if (globalState == SDK::ECrMegamachineState::Active)
-    {
-        return CompletionMessageClassification::SubsequentPlaythrough;
-    }
-
-    return CompletionMessageClassification::Unknown;
+    state.PendingLocalCompletionWorldLoadIdentity = state.WorldLoadIdentity;
+    state.PendingLocalCompletionAttemptIdentity = state.RegenerationAttemptIdentity;
+    state.PendingCompletionDepartureQualified = false;
+    return state.PlaythroughClassification;
 }
 
-/** Reads the current FE1 playthrough without inferring completion from presentation events. */
+/** Returns the transient world-scoped classification captured at experience readiness. */
 CompletionMessageClassification FE1Progression::ReadPlaythroughClassification(SDK::UWorld* world)
 {
-    if (!GameplayAuthorityService::AllowsGameplayMutation(world))
-    {
-        return CompletionMessageClassification::Unknown;
-    }
+    const FacilityRuntimeState& state = FE1Facility::RuntimeState();
+    return state.ProgressionClassificationInitialized
+            && state.PlaythroughClassificationWorld == world
+        ? state.PlaythroughClassification
+        : CompletionMessageClassification::Unknown;
+}
 
-    auto* gameState = static_cast<SDK::ACrGameStateBase*>(
-        (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
-    auto* helper = gameState != nullptr
-        ? REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
-            SDK::ACrForgottenEngineReplicationHelper*)
-        : nullptr;
-    if (helper == nullptr)
+/** Classifies native progression once after experience and save readiness. */
+CompletionMessageClassification FE1Progression::ClassifyPlaythroughAtReadiness(
+    SDK::UWorld* world)
+{
+    auto& state = FE1Facility::RuntimeState();
+    if (state.ProgressionClassificationInitialized
+        && state.PlaythroughClassificationWorld == world)
     {
-        return CompletionMessageClassification::Unknown;
+        return state.PlaythroughClassification;
     }
-
-    const SDK::ECrMegamachineState state = REPLAY_MAPPED_VALUE(ForgottenEngineState,
-        helper, decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState));
-    if (state == SDK::ECrMegamachineState::Inactive)
-    {
-        return CompletionMessageClassification::FirstPlaythrough;
-    }
-    if (state == SDK::ECrMegamachineState::Active)
-    {
-        return CompletionMessageClassification::SubsequentPlaythrough;
-    }
-    return CompletionMessageClassification::Unknown;
+    state.ProgressionClassificationInitialized = true;
+    state.PlaythroughClassificationWorld = world;
+    const SavedProgressionClassification classification = GameplayAuthorityService::AllowsGameplayMutation(world)
+        ? ClassifySavedProgression(world) : SavedProgressionClassification::Unknown;
+    state.CompletedSaveAdmissionEligible = classification
+        == SavedProgressionClassification::CompletedLocalPlaythrough;
+    state.PlaythroughClassification =
+        FE1CompletedSavePolicy::ToPresentationClassification(classification);
+    LOG_INFO("Replay: FE1 initial progression classification=%u presentation=%u world-load=%llu",
+        static_cast<unsigned>(classification),
+        static_cast<unsigned>(state.PlaythroughClassification),
+        static_cast<unsigned long long>(state.WorldLoadIdentity));
+    return state.PlaythroughClassification;
 }
 
 /** Marks a terminal station cycle pending after shared native forwarding returns. */
@@ -371,6 +378,7 @@ bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
         || world == nullptr || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf()))
     {
         LOG_WARN("Replay: FE1 native completion lacked exact terminal state or current-world ownership");
+        FacilityVacancyLifecycle::ClearPendingCompletion(facilityState, world);
         return false;
     }
 
@@ -383,6 +391,7 @@ bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
     if (!MatchesCapturedLocalCompletion(facilityState, station, currentGlobalActive))
     {
         LogRejectedLocalCompletion(facilityState, station, currentGlobalActive);
+        FacilityVacancyLifecycle::ClearPendingCompletion(facilityState, world);
         return false;
     }
 
@@ -394,13 +403,8 @@ bool FE1Progression::ObserveLocalCompletion(SDK::ACrMegamachineMainEngine* stati
 void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
     SDK::UWorld* world, CompletionMessageClassification classification)
 {
-    const bool rewardNotAttemptedForCycle = state.PendingLocalCompletionWorldLoadIdentity
-            != state.WorldLoadIdentity
-        || state.PendingLocalCompletionAttemptIdentity
-            != state.RegenerationAttemptIdentity;
     CommitNativeCompletionCycle(state, world);
-    if (classification != CompletionMessageClassification::SubsequentPlaythrough
-        || !rewardNotAttemptedForCycle)
+    if (classification != CompletionMessageClassification::SubsequentPlaythrough)
     {
         return;
     }
@@ -416,12 +420,12 @@ void FE1Progression::CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
         eligibleParticipants);
 }
 
-/** Logs the record and attempt evidence used by the local completion acceptance predicate. */
+/** Logs captured record and lifecycle evidence for one rejected native completion. */
 void FE1Progression::LogRejectedLocalCompletion(const FacilityRuntimeState& state,
     const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive)
 {
-    LOG_WARN("Replay: FE1 native completion callback rejected state=%u time=%.6f activated=%s attempt=%llu/%llu world-load=%llu/%llu global-known=%s prior-active=%s current-active=%s cycle-complete=%s loading=%s",
-        static_cast<unsigned int>(state.LocalCompletionPriorRecordState),
+    LOG_WARN("Replay: FE1 native completion callback rejected state=%d time=%.6f activated=%s attempt=%llu/%llu world-load=%llu/%llu global-known=%s prior-active=%s current-active=%s cycle-complete=%s loading=%s",
+        state.LocalCompletionPriorRecordState,
         state.LocalCompletionPriorRecordTime,
         state.LocalCompletionPriorRecordActivated ? "yes" : "no",
         static_cast<unsigned long long>(state.LocalCompletionPriorAttemptIdentity),
@@ -478,7 +482,6 @@ void FE1Progression::EvaluatePendingSaveLoad()
         return;
     }
 
-    const SavedProgressionClassification classification = ClassifySavedProgression(requestedWorld);
     if (!IsCompletedSaveEligible(requestedWorld))
     {
         Replay::FacilityLifecycle::ConsumeSaveLoad(Replay::FE1Facility::RuntimeState());
@@ -498,18 +501,14 @@ void FE1Progression::EvaluatePendingSaveLoad()
         return;
     }
 
-    AdmitCompletedSaveRegeneration(requestedWorld,
-        static_cast<std::uint8_t>(classification));
+    AdmitCompletedSaveRegeneration(requestedWorld);
 }
 
-/** Commits the existing coordinator path after classifying the completed native record. */
-void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world,
-    std::uint8_t classificationValue)
+/** Commits the existing coordinator path after cached completed-save admission. */
+void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world)
 {
     auto& facilityState = FE1Facility::RuntimeState();
-    const auto classification = static_cast<SavedProgressionClassification>(classificationValue);
-    LOG_INFO("Replay: FE save-load regeneration admitted through semantic completion classification=%u",
-        static_cast<unsigned>(classification));
+    LOG_INFO("Replay: FE save-load regeneration admitted through the cached completed-save classification");
 
     FacilityResetCoordinator coordinator(FacilityLifecycle::RuntimeSelf(),
         FE1Facility::Definition().ResetPlan(), facilityState);
@@ -524,9 +523,12 @@ void FE1Progression::AdmitCompletedSaveRegeneration(SDK::UWorld* world,
     Replay::FacilityLifecycle::ConsumeSaveLoad(facilityState);
     if (resetApplied)
     {
+        facilityState.CompletedSaveAdmissionEligible = false;
+        facilityState.PlaythroughClassification =
+            CompletionMessageClassification::SubsequentPlaythrough;
+        facilityState.ProgressionClassificationInitialized = true;
+        facilityState.PlaythroughClassificationWorld = world;
         FE1Finale::NotifyRegenerationSucceeded(world);
-        CompletionPresentationNetwork::SetAuthoritativeClassification(world,
-            CompletionMessageClassification::SubsequentPlaythrough);
     }
 }
 
@@ -767,13 +769,21 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifySavedProg
     }
     if (nativeState == SDK::ECrMegamachineState::Inactive)
     {
-        if (radiation == 0)
+        using DeviceState = decltype(SDK::FMegamachineTimelineDeviceSaveData::State);
+        SDK::FMegamachineTimelineDeviceSaveData* stationRecord = nullptr;
+        if (!ReadStationRecord(gameState, &stationRecord))
         {
-            return SavedProgressionClassification::OriginalProgression;
+            return SavedProgressionClassification::Unknown;
         }
-        return radiation == 1
-            ? SavedProgressionClassification::RegeneratedProgression
-            : SavedProgressionClassification::Unknown;
+        const bool stationClaimsCompletion = stationRecord != nullptr
+            && REPLAY_MAPPED_VALUE(TimelineDeviceState, stationRecord,
+                decltype(SDK::FMegamachineTimelineDeviceSaveData::State))
+                == DeviceState::Running
+            && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, stationRecord,
+                decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+        return FE1CompletedSavePolicy::ClassifyInactiveProgression(true,
+            replicatedState == SDK::ECrMegamachineState::Inactive, radiation,
+            stationClaimsCompletion);
     }
     if (nativeState != SDK::ECrMegamachineState::Active)
     {
@@ -823,14 +833,16 @@ bool FE1Progression::IsCompletedStationRecord(SDK::UWorld* world,
 bool FE1Progression::MatchesCapturedLocalCompletion(const FacilityRuntimeState& state,
     const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive)
 {
-    const bool capturedCurrentCycle = state.LocalCompletionPriorGlobalCompletionKnown
-        && state.LocalCompletionPriorWorldLoadIdentity == state.WorldLoadIdentity
-        && state.LocalCompletionPriorAttemptIdentity == state.RegenerationAttemptIdentity
-        && !state.VacancyCycleComplete;
-    const bool nativeCompletionTransition = !state.LocalCompletionPriorGlobalCompletionActive
-        && currentGlobalActive;
-    return capturedCurrentCycle && nativeCompletionTransition
-        && station != nullptr && !station->bIsLoading;
+    const auto classification = static_cast<CompletionMessageClassification>(
+        state.LocalCompletionPriorClassification);
+    return FE1CompletedSavePolicy::AcceptNativeCompletion(classification,
+        state.LocalCompletionPriorWorldLoadIdentity == state.WorldLoadIdentity,
+        state.LocalCompletionPriorAttemptIdentity == state.RegenerationAttemptIdentity,
+        state.VacancyCycleComplete,
+        !state.LocalCompletionPriorGlobalCompletionKnown
+            || state.LocalCompletionPriorGlobalCompletionActive,
+        currentGlobalActive,
+        station == nullptr || station->bIsLoading);
 }
 
 /** Commits the cycle at the accepted native completion boundary. */
@@ -841,26 +853,31 @@ void FE1Progression::CommitNativeCompletionCycle(FacilityRuntimeState& state,
     const bool cycleMarked = FacilityVacancyLifecycle::MarkCycleComplete(
         state, world, attemptIdentity);
     state.LocalCompletionPriorGlobalCompletionKnown = false;
-    state.LocalCompletionPriorRecordKnown = false;
     if (cycleMarked)
     {
+        state.CompletedSaveAdmissionEligible = false;
+        state.PlaythroughClassification = static_cast<CompletionMessageClassification>(
+            state.LocalCompletionPriorClassification);
+        state.ProgressionClassificationInitialized = true;
+        state.PlaythroughClassificationWorld = world;
         LOG_INFO("Replay: FE1 native completion accepted without publishing a terminal checkpoint attempt=%llu",
             static_cast<unsigned long long>(attemptIdentity));
     }
 }
 
-/** Requires authoritative world state and completed progression for save-load eligibility. */
+/** Requires authority and the completed-save classification captured at readiness. */
 bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     const SDK::ENetRole role = gameState == nullptr
         ? SDK::ENetRole::ROLE_None : (*NativeApi::Functions().Mapped.ActorRole.In(gameState));
-    const SavedProgressionClassification classification = ClassifySavedProgression(world);
+    const FacilityRuntimeState& facilityState = FE1Facility::RuntimeState();
     const bool authoritative = role == SDK::ENetRole::ROLE_Authority;
-    const bool completedLocalPlaythrough = classification
-        == SavedProgressionClassification::CompletedLocalPlaythrough;
-    const bool eligible = authoritative && completedLocalPlaythrough;
+    const bool eligible = FE1CompletedSavePolicy::IsCompletedSaveEligible(
+        facilityState.CompletedSaveAdmissionEligible, authoritative,
+        facilityState.ProgressionClassificationInitialized,
+        facilityState.PlaythroughClassificationWorld == world);
 #ifdef _DEBUG
     if (eligible)
     {
@@ -874,7 +891,7 @@ bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
             REPLAY_MAPPED_VALUE(TimelineDeviceActivated, record,
                 decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated))) : -1;
         LOG_INFO("Replay: FE completed-save eligibility accepted classification=%u authority=yes native-global=Active exact-station=%s station-state=%d activated=%d",
-            static_cast<unsigned>(classification), exactRecord ? "yes" : "no",
+            static_cast<unsigned>(facilityState.PlaythroughClassification), exactRecord ? "yes" : "no",
             stationState, activated);
     }
 #endif
@@ -899,7 +916,8 @@ bool FE1Progression::IsCompletedSaveEligible(SDK::UWorld* world)
             : globalState != static_cast<int>(SDK::ECrMegamachineState::Active) ? "global-not-active"
             : !hasRecord ? "station-record-unavailable" : "station-record-not-completed";
         LOG_WARN("Replay: FE completed-save eligibility rejected reason=%s authority=%s classification=%u global=%d station=%d activated=%d time=%.9g",
-            reason, authoritative ? "yes" : "no", static_cast<unsigned>(classification),
+            reason, authoritative ? "yes" : "no",
+            static_cast<unsigned>(facilityState.PlaythroughClassification),
             globalState, stationState, activated, time);
     }
 
@@ -1062,7 +1080,7 @@ int32_t FE1Progression::GetRedKeycardShortcutIndex(const SDK::FGuid& guid)
     return -1;
 }
 
-/** Uses global Active and the local station record, without adding replay persistence. */
+/** Uses the cached subsequent classification without polling native progression. */
 bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
@@ -1077,8 +1095,9 @@ bool FE1Progression::IsRedKeycardReplayArmed(SDK::UWorld* world)
 
 
     const FacilityRuntimeState& state = FE1Facility::RuntimeState();
-    return state.VacancyWorld == world && state.WorldLoadIdentity != 0
-        && state.RegenerationAttemptIdentity != 0 && !state.VacancyCycleComplete;
+    return state.VacancyWorld == world && !state.VacancyCycleComplete
+        && ReadPlaythroughClassification(world)
+            == CompletionMessageClassification::SubsequentPlaythrough;
 }
 
 /** Reads the persistent historical-open bit, then the validated resident actor if needed. */

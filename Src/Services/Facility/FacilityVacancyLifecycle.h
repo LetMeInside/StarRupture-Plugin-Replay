@@ -44,6 +44,9 @@ public:
     static bool MarkCycleComplete(FacilityRuntimeState& state, SDK::UWorld* world,
         std::uint64_t attemptIdentity);
 
+    /** Clears only the pending native completion captured for the matching world. */
+    static void ClearPendingCompletion(FacilityRuntimeState& state, SDK::UWorld* world);
+
     /** Creates a distinct attempt identity after a coordinator admission begins. */
     static std::uint64_t BeginAttempt(FacilityRuntimeState& state, SDK::UWorld* world);
 
@@ -91,11 +94,11 @@ private:
     /** Records entry and clears any prior vacancy qualification. */
     static void ObserveInsideOccupancy(FacilityRuntimeState& state);
 
-    /** Associates a newly observed aggregate departure with the matching pending completion. */
-    static void MarkPendingCompletionDeparture(FacilityRuntimeState& state);
-
     /** Qualifies departure after Inside or a resolved Unknown interval and starts at most one cooldown. */
     static void ObserveOutsideOccupancy(FacilityRuntimeState& state, double gameplaySeconds);
+
+    /** Retains a resolved Outside transition only while its matching native completion forwards. */
+    static void MarkPendingCompletionDeparture(FacilityRuntimeState& state);
 
     static std::uint64_t _nextIdentity;
 };

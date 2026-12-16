@@ -295,7 +295,7 @@ void FacilityEventBridge::HandleExperienceLoadComplete()
     GameplayAuthorityService::MarkWorldExperienceReady(world);
     const GameplayAuthorityMode mode = GameplayAuthorityService::ReadMode(world);
     const CompletionMessageClassification classification =
-        FE1Progression::ReadPlaythroughClassification(world);
+        FE1Progression::ClassifyPlaythroughAtReadiness(world);
     CompletionPresentationNetwork::BeginSession(world, mode, classification);
     FE1VacancyOccupancyProvider::NotifyExperienceReady(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
