@@ -8,11 +8,26 @@
 namespace SDK
 {
     class UWorld;
-    class ULevel;
 }
 
 namespace Replay
 {
+/** Records the last fully verified native regeneration stage for failure diagnostics. */
+enum class ResetMutationStage : std::uint8_t
+{
+    None,
+    OrdinarySpawners,
+    Doors,
+    BackupGenerator,
+    Infections,
+    Foundables,
+    OrdinaryMassSpawner,
+    FinaleMassSpawners,
+    ControlStation,
+    GlobalProgression,
+    Complete
+};
+
 /** Owns copied GUID observations and world-keyed guards for one registered facility.
  * World and level references are borrowed and validated by their existing consumers.
  */
@@ -27,41 +42,20 @@ struct FacilityRuntimeState
     bool ResetBatchAttempted = false;
     bool ResetBatchApplied = false;
     bool ResetBatchMutationStarted = false;
+    ResetMutationStage ResetLastCompletedStage = ResetMutationStage::None;
     bool FoundableRepresentationRetryPending = false;
     bool FoundableRepresentationUsesInputContainer = false;
     bool RuntimeEvaluationQueued = false;
-    bool FinaleReplayAttempted = false;
-    bool FinaleReplayPrepared = false;
-    bool FinaleReplayHandoffRetired = false;
-    bool FinaleActorEvaluationQueued = false;
-    bool FinaleRecoveryPending = false;
-    bool FinaleRecoveryMutationStarted = false;
-    bool FinaleRecoveryAdmissionConsumed = false;
-    bool FinaleRecoveryPriorActivated = false;
-    bool IncompleteReplayRestorationFailed = false;
-    bool IncompleteReplayStreamingWatch = false;
-    bool IncompleteReplayCellResidencyKnown = false;
-    bool IncompleteReplayCellResident = false;
-    std::int32_t FinaleRadiationBefore = -1;
+    std::int32_t RegenerationRadiationBefore = -1;
     SDK::UWorld* PendingRearmWorld = nullptr;
     SDK::UWorld* EligibleWorld = nullptr;
     SDK::UWorld* ResetBatchWorld = nullptr;
     std::uint32_t FoundableRepresentationPersistentId = 0;
     std::array<std::uint32_t, 4> FoundableRepresentationSpawnerGuid{};
-    SDK::UWorld* FinaleReplayWorld = nullptr;
-    SDK::ULevel* FinaleReplayLevel = nullptr;
-    std::uint8_t FinaleActorBeginPlayMask = 0;
     std::uint64_t WorldLoadIdentity = 0;
     std::uint64_t RegenerationCooldownIdentity = 0;
     std::uint64_t RegenerationAttemptIdentity = 0;
     std::uint64_t QueuedContinuationIdentity = 0;
-    std::uint64_t FinaleContinuationIdentity = 0;
-    std::uint64_t FinaleRecoveryWorldLoadIdentity = 0;
-    std::uint64_t FinaleRecoveryAttemptIdentity = 0;
-    std::uint8_t FinaleRecoveryPriorState = 0;
-    float FinaleRecoveryPriorTime = 0.0f;
-    std::uint64_t IncompleteReplayRestorationGeneration = 0;
-    std::uint64_t IncompleteReplayRestoredGeneration = 0;
     std::uint64_t PendingLocalCompletionWorldLoadIdentity = 0;
     std::uint64_t PendingLocalCompletionAttemptIdentity = 0;
     std::uint64_t LocalCompletionPriorWorldLoadIdentity = 0;
@@ -86,7 +80,7 @@ struct FacilityRuntimeState
     bool VacancyCycleComplete = false;
     bool VacancyEntryObserved = false;
     bool VacancyDepartureQualified = false;
-    bool VacancyFailureLatched = false;
+    bool VacancyFailureLatched = false; // Cleared when BeginWorld starts a new transient world-load lifetime.
     SDK::UWorld* VacancyWorld = nullptr;
     std::vector<std::array<std::uint32_t, 4>> ObservedSpawnerGuids{};
     std::vector<std::array<std::uint32_t, 4>> ResetSpawnerGuids{};

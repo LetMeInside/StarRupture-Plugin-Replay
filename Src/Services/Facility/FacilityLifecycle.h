@@ -16,7 +16,6 @@ struct FacilityRuntimeState;
 enum class SaveLoadAdmission
 {
     OrdinaryAttempted,
-    FinaleAttempted,
     Pending,
     WorldUnavailable
 };
@@ -34,7 +33,7 @@ public:
     /** Cancels facility state and retires the gameplay hook before clearing the runtime interface. */
     static void ShutdownRuntime();
 
-    /** Marks a new request unless this world has already attempted either reset. */
+    /** Marks a new request unless this world has already attempted regeneration. */
     static SaveLoadAdmission MarkSaveLoaded(FacilityRuntimeState& state, SDK::UWorld* currentWorld);
 
     /** Consumes the pending flag and borrowed world at the existing evaluation boundary. */

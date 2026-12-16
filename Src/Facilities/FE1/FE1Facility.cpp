@@ -140,7 +140,6 @@ bool FE1Facility::IsReadyPlayerPawn(const SDK::AActor* pawn)
 void FE1Facility::ObserveActor(IPluginSelf* self, SDK::AActor* actor)
 {
     FE1Progression::ObserveFacilitySpawnerBeginPlay(actor);
-    FE1Finale::ObserveFacilityTimelineBeginPlay(actor);
 #ifdef _DEBUG
     FE1Diagnostics diagnostics(self);
     diagnostics.ObserveActor(actor);

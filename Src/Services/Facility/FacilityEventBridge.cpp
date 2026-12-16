@@ -214,7 +214,6 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
 
     PlayerRestorationService::ObserveFacilityDestinations(world);
     FE1VacancyOccupancyProvider::ObserveTick(world);
-    FE1Progression::ValidatePendingLocalCompletion(world);
     FE1Progression::ObserveResetCellResidency(world);
 
     ProcessRegenerationCooldowns(world);

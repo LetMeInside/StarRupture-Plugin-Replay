@@ -46,15 +46,13 @@ void FacilityVacancyLifecycle::BeginWorld(FacilityRuntimeState& state, SDK::UWor
     state.VacancyDepartureQualified = false;
     state.VacancyFailureLatched = false;
     state.RegenerationAttemptIdentity = 0;
-    state.IncompleteReplayRestorationFailed = false;
+    state.ResetLastCompletedStage = ResetMutationStage::None;
     state.ResetBatchMutationStarted = false;
     state.FoundableRepresentationRetryPending = false;
     state.FoundableRepresentationUsesInputContainer = false;
     state.FoundableRepresentationPersistentId = 0;
     state.FoundableRepresentationSpawnerGuid = {};
-    state.FinaleReplayHandoffRetired = false;
     state.QueuedContinuationIdentity = 0;
-    state.FinaleContinuationIdentity = 0;
     state.PendingLocalCompletionWorldLoadIdentity = 0;
     state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;
@@ -251,7 +249,6 @@ std::uint64_t FacilityVacancyLifecycle::BeginAttempt(FacilityRuntimeState& state
     state.VacancyEntryObserved = false;
     state.VacancyDepartureQualified = false;
     state.QueuedContinuationIdentity = 0;
-    state.FinaleContinuationIdentity = 0;
     return state.RegenerationAttemptIdentity;
 }
 
@@ -260,13 +257,6 @@ std::uint64_t FacilityVacancyLifecycle::BeginContinuation(FacilityRuntimeState& 
 {
     state.QueuedContinuationIdentity = NextIdentity();
     return state.QueuedContinuationIdentity;
-}
-
-/** Assigns a separate identity to one prepared-finale resident continuation. */
-std::uint64_t FacilityVacancyLifecycle::BeginFinaleContinuation(FacilityRuntimeState& state)
-{
-    state.FinaleContinuationIdentity = NextIdentity();
-    return state.FinaleContinuationIdentity;
 }
 
 /** Advances the native gameplay cooldown without coupling it to current occupancy. */
@@ -395,7 +385,7 @@ void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld
     state.VacancyCycleComplete = false;
     state.VacancyEntryObserved = false;
     state.VacancyDepartureQualified = false;
-    state.FinaleContinuationIdentity = 0;
+    state.ResetLastCompletedStage = ResetMutationStage::None;
     state.PendingLocalCompletionWorldLoadIdentity = 0;
     state.PendingLocalCompletionAttemptIdentity = 0;
     state.LocalCompletionPriorWorldLoadIdentity = 0;

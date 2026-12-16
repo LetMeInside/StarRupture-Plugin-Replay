@@ -66,11 +66,6 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
         return SaveLoadAdmission::OrdinaryAttempted;
     }
 
-    if (state.FinaleReplayAttempted && state.FinaleReplayWorld == currentWorld)
-    {
-        return SaveLoadAdmission::FinaleAttempted;
-    }
-
     state.EligibleWorld = nullptr;
     state.ObservedSpawnerGuids.clear();
     state.ResetBatchAttempted = false;
@@ -82,31 +77,9 @@ SaveLoadAdmission FacilityLifecycle::MarkSaveLoaded(FacilityRuntimeState& state,
     state.FoundableRepresentationSpawnerGuid = {};
     state.ResetBatchWorld = nullptr;
     state.ResetSpawnerGuids.clear();
-    state.FinaleReplayAttempted = false;
-    state.FinaleReplayPrepared = false;
-    state.FinaleReplayHandoffRetired = false;
-    state.FinaleActorEvaluationQueued = false;
-    state.FinaleRecoveryPending = false;
-    state.FinaleRecoveryMutationStarted = false;
-    state.FinaleRecoveryAdmissionConsumed = false;
-    state.FinaleRecoveryPriorActivated = false;
-    state.IncompleteReplayRestorationFailed = false;
-    state.FinaleRecoveryPriorState = 0;
-    state.FinaleRecoveryPriorTime = 0.0f;
-    state.IncompleteReplayStreamingWatch = false;
-    state.IncompleteReplayCellResidencyKnown = false;
-    state.IncompleteReplayCellResident = false;
-    state.FinaleReplayLevel = nullptr;
-    state.FinaleActorBeginPlayMask = 0;
-    state.FinaleRadiationBefore = -1;
-    state.FinaleReplayWorld = nullptr;
-    state.FinaleRecoveryWorldLoadIdentity = 0;
-    state.FinaleRecoveryAttemptIdentity = 0;
-    state.IncompleteReplayRestorationGeneration = 0;
-    state.IncompleteReplayRestoredGeneration = 0;
+    state.RegenerationRadiationBefore = -1;
     state.RuntimeEvaluationQueued = false;
     state.QueuedContinuationIdentity = 0;
-    state.FinaleContinuationIdentity = 0;
     state.PendingRearmWorld = currentWorld;
     state.SaveLoadRearmPending = state.PendingRearmWorld != nullptr;
     state.SaveLoadAdmissionDeferred = false;
@@ -153,30 +126,5 @@ void FacilityLifecycle::Cancel(FacilityRuntimeState& state, SDK::UWorld* world)
         state.ResetSpawnerGuids.clear();
     }
 
-    if (world == nullptr || world == state.FinaleReplayWorld)
-    {
-        state.FinaleReplayAttempted = false;
-        state.FinaleReplayPrepared = false;
-        state.FinaleReplayHandoffRetired = false;
-        state.FinaleActorEvaluationQueued = false;
-        state.FinaleReplayLevel = nullptr;
-        state.FinaleActorBeginPlayMask = 0;
-        state.FinaleReplayWorld = nullptr;
-        state.FinaleRecoveryPending = false;
-        state.FinaleRecoveryMutationStarted = false;
-        state.FinaleRecoveryAdmissionConsumed = false;
-        state.FinaleRecoveryPriorActivated = false;
-        state.IncompleteReplayRestorationFailed = false;
-        state.FinaleRecoveryPriorState = 0;
-        state.FinaleRecoveryPriorTime = 0.0f;
-        state.FinaleRecoveryWorldLoadIdentity = 0;
-        state.FinaleRecoveryAttemptIdentity = 0;
-        state.IncompleteReplayStreamingWatch = false;
-        state.IncompleteReplayCellResidencyKnown = false;
-        state.IncompleteReplayCellResident = false;
-        state.IncompleteReplayRestorationGeneration = 0;
-        state.IncompleteReplayRestoredGeneration = 0;
-        state.FinaleContinuationIdentity = 0;
-    }
 }
 }

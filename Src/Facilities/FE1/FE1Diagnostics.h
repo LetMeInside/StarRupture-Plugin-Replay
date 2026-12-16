@@ -36,26 +36,10 @@ public:
     void ObserveActor(SDK::AActor* actor);
 
 private:
-    /** Reports station state at ModLoader's AActor::BeginPlay callback boundary. */
-    /** @param station Known placed station supplied by the actor lifecycle callback. */
-    /** @param className Direct reflected class name of `station`. */
-    void ObserveStation(SDK::AActor* station, const std::string& className);
-
     /** Reports the exterior panel's properties without changing its interaction behavior. */
     /** @param panel Panel supplied by the actor lifecycle callback. */
     /** @param className Direct reflected class name of `panel`. */
     void ObserveAccessPanel(SDK::AActor* panel, const std::string& className);
-
-    /** Reports a child timeline only when its live asset is one of the authored waves. */
-    /** @param timeline Child timeline supplied by the actor lifecycle callback. */
-    /** @param className Direct reflected class name of `timeline`. */
-    void ObserveChildTimeline(SDK::AActor* timeline, const std::string& className);
-
-    /** Reports direct member identities from one timeline-owned spawner array. */
-    /** @param timeline Timeline whose reflected array is inspected synchronously. */
-    /** @param propertyName RegisteredSpawners or ActiveSpawners. */
-    /** @param label Short name used to group the output. */
-    void ObserveSpawnerArray(SDK::AActor* timeline, const char* propertyName, const char* label);
 
     /** Resolves an actor's world through its native level relationship. */
     /** @param actor Live actor valid for the current callback. */

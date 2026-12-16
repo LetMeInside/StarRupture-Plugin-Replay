@@ -8,11 +8,15 @@
 #include <algorithm>
 #include <cstring>
 #include <cstddef>
+#include <utility>
 
 #include "plugin.h"
 
 #include "Chimera_classes.hpp"
 #include "Chimera_structs.hpp"
+
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<const Type*>(NativeApi::Functions().Mapped.Field.In(Object)))
 
 namespace Replay
 {
@@ -63,6 +67,13 @@ namespace Replay
         }
 
         _targetPresent = targetIndex >= 0;
+        _targetValueKnown = !_targetPresent
+            || ReadTargetValue(targetIndex, &_targetState, &_targetTime,
+                &_targetActivated);
+        if (!_targetValueKnown)
+        {
+            return false;
+        }
         _prepared = true;
         return true;
     }
@@ -88,6 +99,87 @@ namespace Replay
         return ReadMapSnapshot(&entryCount, &targetIndex, &unrelatedGuids)
             && entryCount == _entryCount
             && (targetIndex >= 0) == _targetPresent
+            && _targetValueKnown
+            && TargetValueMatches(targetIndex)
+            && unrelatedGuids == _unrelatedGuids;
+    }
+
+    /** Re-snapshots unrelated map keys after another prepared target is removed. */
+    bool TimelineDeviceRegeneration::RefreshAfterMapMutation(
+        SDK::ACrGameStateBase* gameState,
+        const std::array<std::uint32_t, 4>& removedGuid)
+    {
+        if (!_prepared || gameState != _gameState || _property == nullptr
+            || _self == nullptr || _self->hooks == nullptr
+            || _self->hooks->ObjectProperties == nullptr
+            || _self->hooks->ObjectProperties->GetPropertyRawPtr(gameState, _property)
+                != _map)
+        {
+            return false;
+        }
+
+        std::size_t entryCount = 0;
+        std::int32_t targetIndex = -1;
+        std::vector<GuidWords> unrelatedGuids;
+        std::vector<GuidWords> expectedUnrelated = _unrelatedGuids;
+        const auto removedEntry = std::find(expectedUnrelated.begin(),
+            expectedUnrelated.end(), removedGuid);
+        if (removedEntry == expectedUnrelated.end())
+        {
+            return false;
+        }
+        expectedUnrelated.erase(removedEntry);
+        if (!ReadMapSnapshot(&entryCount, &targetIndex, &unrelatedGuids)
+            || entryCount + 1 != _entryCount
+            || (targetIndex >= 0) != _targetPresent
+            || !TargetValueMatches(targetIndex)
+            || unrelatedGuids != expectedUnrelated)
+        {
+            return false;
+        }
+
+        _entryCount = entryCount;
+        _unrelatedGuids = std::move(unrelatedGuids);
+        return true;
+    }
+
+    /** Confirms the prepared target key is absent after its commit. */
+    bool TimelineDeviceRegeneration::VerifyTargetAbsent() const
+    {
+        if (!_prepared || !_targetPresent || _gameState == nullptr
+            || _property == nullptr || _map == nullptr || _self == nullptr
+            || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr
+            || _self->hooks->ObjectProperties->GetPropertyRawPtr(_gameState, _property)
+                != _map)
+        {
+            return false;
+        }
+
+        std::size_t entryCount = 0;
+        std::int32_t targetIndex = -1;
+        std::vector<GuidWords> unrelatedGuids;
+        return ReadMapSnapshot(&entryCount, &targetIndex, &unrelatedGuids)
+            && targetIndex < 0;
+    }
+
+    /** Confirms the committed map retains exactly its prepared unrelated entries. */
+    bool TimelineDeviceRegeneration::VerifyUnrelatedEntries() const
+    {
+        if (!_prepared || !_targetPresent || _gameState == nullptr
+            || _property == nullptr || _map == nullptr || _self == nullptr
+            || _self->hooks == nullptr || _self->hooks->ObjectProperties == nullptr
+            || _self->hooks->ObjectProperties->GetPropertyRawPtr(_gameState, _property)
+                != _map)
+        {
+            return false;
+        }
+
+        std::size_t entryCount = 0;
+        std::int32_t targetIndex = -1;
+        std::vector<GuidWords> unrelatedGuids;
+        const std::size_t expectedEntryCount = _entryCount - 1;
+        return ReadMapSnapshot(&entryCount, &targetIndex, &unrelatedGuids)
+            && targetIndex < 0 && entryCount == expectedEntryCount
             && unrelatedGuids == _unrelatedGuids;
     }
 
@@ -109,6 +201,7 @@ namespace Replay
         if (!ReadMapSnapshot(&entryCount, &targetIndex, &unrelatedGuids)
             || entryCount != _entryCount
             || (targetIndex >= 0) != _targetPresent
+            || !TargetValueMatches(targetIndex)
             || unrelatedGuids != _unrelatedGuids)
         {
             return result;
@@ -141,6 +234,46 @@ namespace Replay
             && entryCount == _entryCount - (_targetPresent ? 1u : 0u)
             && unrelatedGuids == _unrelatedGuids;
         return result;
+    }
+
+    /** Reads the target's mapped native state, time, and activation values. */
+    bool TimelineDeviceRegeneration::ReadTargetValue(std::int32_t internalIndex,
+        std::uint8_t* state, float* time, bool* activated) const
+    {
+        auto* typedMap = static_cast<SDK::TMap<SDK::FGuid,
+            SDK::FMegamachineTimelineDeviceSaveData>*>(_map);
+        if (typedMap == nullptr || internalIndex < 0
+            || !typedMap->IsValidIndex(internalIndex) || state == nullptr
+            || time == nullptr || activated == nullptr)
+        {
+            return false;
+        }
+
+        const auto& record = (*typedMap)[internalIndex].Value();
+        *state = static_cast<std::uint8_t>(REPLAY_MAPPED_VALUE(TimelineDeviceState,
+            &record, decltype(SDK::FMegamachineTimelineDeviceSaveData::State)));
+        *time = REPLAY_MAPPED_VALUE(TimelineDeviceTime, &record,
+            decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime));
+        *activated = REPLAY_MAPPED_VALUE(TimelineDeviceActivated, &record,
+            decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
+        return true;
+    }
+
+    /** Confirms that the exact target value still matches its preflight snapshot. */
+    bool TimelineDeviceRegeneration::TargetValueMatches(std::int32_t internalIndex) const
+    {
+        if (!_targetPresent)
+        {
+            return internalIndex < 0;
+        }
+
+        std::uint8_t state = 0;
+        float time = 0.0f;
+        bool activated = false;
+        return _targetValueKnown
+            && ReadTargetValue(internalIndex, &state, &time, &activated)
+            && state == _targetState && time == _targetTime
+            && activated == _targetActivated;
     }
 
     /** Identifies the supplied target without calling SDK GetGuid wrappers. */

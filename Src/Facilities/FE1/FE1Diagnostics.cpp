@@ -33,15 +33,7 @@
 
 namespace
 {
-    constexpr char StationClassName[] = "BP_EngineControlStation_Sequencer_C";
     constexpr char AccessPanelClassName[] = "BP_ForgottenEngine_EntryTerminal_C";
-    constexpr char ChildTimelineClassPrefix[] = "BP_MainEngine_Event_WavE_";
-    constexpr char ChildSequenceNames[][48] =
-    {
-        "LS_FE_MainEngineActivation_Wave_1",
-        "LS_FE_MainEngineActivation_Wave_2",
-        "LS_FE_MainEngineActivation_Wave_3"
-    };
 }
 
 namespace Replay
@@ -55,49 +47,10 @@ FE1Diagnostics::FE1Diagnostics(IPluginSelf* self)
 void FE1Diagnostics::ObserveActor(SDK::AActor* actor)
 {
     const std::string className = actor->Class->GetName();
-    if (className == StationClassName)
-    {
-        ObserveStation(actor, className);
-        return;
-    }
-
     if (className == AccessPanelClassName)
     {
         ObserveAccessPanel(actor, className);
-        return;
     }
-
-    if (className.find(ChildTimelineClassPrefix) == 0)
-    {
-        ObserveChildTimeline(actor, className);
-    }
-}
-
-/** Reports the placed station's sequence and current interaction state. */
-void FE1Diagnostics::ObserveStation(SDK::AActor* station, const std::string& className)
-{
-    const std::string actorName = station->GetFullName();
-    const std::string parentSequenceName = ReadObjectName(station, "LevelSequenceAsset");
-    Logf("station AActor::BeginPlay callback class=%s actor=%s parent-asset=%s", className.c_str(), actorName.c_str(),
-        parentSequenceName.empty() ? "<unavailable>" : parentSequenceName.c_str());
-    ReportCurrentWorldMatch(station, "station");
-    WritePropertyLine(station, "State", "native State");
-    WritePropertyLine(station, "LoadedState", "Blueprint LoadedState");
-    WritePropertyLine(station, "CurrentState", "native timeline CurrentState");
-    WritePropertyLine(station, "bWasActivated", "bWasActivated");
-    WritePropertyLine(station, "bIsLoading", "bIsLoading");
-    WritePropertyLine(station, "bSkipFightSequence", "bSkipFightSequence");
-    WritePropertyLine(station, "bDebugSkipCombat", "bDebugSkipCombat");
-    WritePropertyLine(station, "ItemNeededToUnlock", "station ItemNeededToUnlock");
-    WritePropertyLine(station, "CurrentlyInteractingActor", "CurrentlyInteractingActor");
-    WritePropertyLine(station, "Default_Lights_DL", "Default_Lights_DL reference");
-    WritePropertyLine(station, "StartingEngine_Lights_DL", "StartingEngine_Lights_DL reference");
-    WritePropertyLine(station, "ActiveLightDL", "ActiveLightDL reference");
-    WritePropertyLine(station, "Alarm_Lights_DL", "Alarm_Lights_DL reference");
-    ObserveSpawnerArray(station, "RegisteredSpawners", "parent registered");
-    ObserveSpawnerArray(station, "ActiveSpawners", "parent active");
-    WriteLine("interaction predicate omitted: the available player context and Blueprint override are not safely supplied here");
-    WriteLine("checkpoint and private encounter cleanup queue are not exposed by the supported reflected surface");
 }
 
 /** Reports the exact exterior panel identity and its unchanged native transaction fields. */
@@ -110,66 +63,6 @@ void FE1Diagnostics::ObserveAccessPanel(SDK::AActor* panel, const std::string& c
     WritePropertyLine(panel, "State", "panel State");
     WritePropertyLine(panel, "Recipe", "panel Recipe");
     WriteLine("panel interaction and Power Cell transaction are observed only; Replay does not modify them");
-}
-
-/** Reports a child timeline only when its live asset is one of the three authored waves. */
-void FE1Diagnostics::ObserveChildTimeline(SDK::AActor* timeline, const std::string& className)
-{
-    const std::string sequenceName = ReadObjectName(timeline, "LevelSequenceAsset");
-    bool isKnownSequence = false;
-    for (const char* childSequenceName : ChildSequenceNames)
-    {
-        if (sequenceName == childSequenceName)
-        {
-            isKnownSequence = true;
-            break;
-        }
-    }
-
-    if (!isKnownSequence)
-    {
-        return;
-    }
-
-    SDK::AActor* owner = timeline->GetOwner();
-    const std::string ownerName = owner != nullptr ? owner->GetFullName() : "<none>";
-    Logf("child timeline BeginPlay class=%s actor=%s owner=%s asset=%s", className.c_str(),
-        timeline->GetFullName().c_str(), ownerName.c_str(), sequenceName.c_str());
-    ReportCurrentWorldMatch(timeline, "child timeline");
-    WritePropertyLine(timeline, "CurrentState", "child CurrentState");
-    WritePropertyLine(timeline, "bSkipFightSequence", "child bSkipFightSequence");
-    WritePropertyLine(timeline, "EventVolume", "child EventVolume");
-    ObserveSpawnerArray(timeline, "RegisteredSpawners", "child registered");
-    ObserveSpawnerArray(timeline, "ActiveSpawners", "child active");
-}
-
-/** Reports the target timeline's direct authored spawner membership without a world search. */
-void FE1Diagnostics::ObserveSpawnerArray(SDK::AActor* timeline, const char* propertyName, const char* label)
-{
-    PluginPropertyHandle property = FindProperty(timeline, propertyName);
-    if (property == nullptr || _self->hooks->ObjectProperties->GetPropertyKind(property) != PluginPropertyKind::Array)
-    {
-        Logf("%s spawner array unavailable", label);
-        return;
-    }
-
-    void* rawArray = _self->hooks->ObjectProperties->GetPropertyRawPtr(timeline, property);
-    if (rawArray == nullptr || _self->hooks->ObjectProperties->GetPropertySize(property) != sizeof(UC::TArray<SDK::ACrAISpawner*>))
-    {
-        Logf("%s spawner array layout mismatch", label);
-        return;
-    }
-
-    const auto* spawners = static_cast<const UC::TArray<SDK::ACrAISpawner*>*>(rawArray);
-    Logf("%s spawners=%d", label, spawners->Num());
-    for (int index = 0; index < spawners->Num(); ++index)
-    {
-        SDK::ACrAISpawner* spawner = spawners->operator[](index);
-        if (spawner != nullptr)
-        {
-            Logf("%s spawner[%d]=%s", label, index, spawner->GetFullName().c_str());
-        }
-    }
 }
 
 /** Resolves an actor's world through the mapped native level relationship. */

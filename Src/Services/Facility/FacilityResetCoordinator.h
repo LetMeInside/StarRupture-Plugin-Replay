@@ -17,6 +17,7 @@ struct FacilityResetPlan
 {
     SpawnerResetSelection Spawners;
     std::array<std::uint32_t, 4> TimelineDeviceGuid;
+    std::array<std::uint32_t, 4> ControlStationGuid;
     std::span<const DoorResetTarget> Doors;
     std::span<const InfectionPlacement> Cysts;
     std::span<const InfectionAreaPlacement> Controllers;
@@ -27,6 +28,8 @@ struct FacilityResetPlan
     bool (*HasSharedRegenerationAdmission)(SDK::UWorld* world);
     bool (*ConfirmNoResidentTimelineDevice)(IPluginSelf* self, SDK::UWorld* world);
     bool (*ConfirmNoResidentDoors)(SDK::UWorld* world);
+    bool (*PreflightFinaleMassRetirement)(SDK::UWorld* world);
+    bool (*RetireFinaleMassSpawners)(SDK::UWorld* world);
     const char* FacilityName;
     const char* TimelineDeviceName;
     const char* TimelineDeviceShortName;
@@ -41,13 +44,12 @@ public:
     FacilityResetCoordinator(IPluginSelf* self, const FacilityResetPlan& plan, FacilityRuntimeState& state);
 
     /** Runs the admitted unloaded enemy and foundable reset for one authoritative world. */
-    bool ResetOrdinarySpawnerBatch(SDK::UWorld* world, bool& cancelFinalePreparation,
+    bool ResetRegeneration(SDK::UWorld* world,
         bool vacancyAdmission = false);
 
 private:
     /** Enforces one attempt per authoritative world and the evidence-backed save admission. */
-    bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission,
-        bool& cancelFinalePreparation);
+    bool AdmitOrdinarySpawnerBatch(SDK::UWorld* world, bool vacancyAdmission);
 
     /** Applies the supplied facility-independent shared regeneration admission contract. */
     bool HasSharedResetAdmission(SDK::UWorld* world) const;
@@ -66,22 +68,35 @@ private:
         SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
         const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
-        bool disableDoorResets, bool& cancelFinalePreparation);
+        bool disableDoorResets);
 
     /** Stages facility-local devices, doors, infections, and foundables before commit. */
     bool PrepareAndApplyRegenerationBatches(SDK::UWorld* world,
         SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
         const std::vector<std::array<std::uint32_t, 4>>& selectedGuids,
         const std::vector<std::array<std::uint32_t, 4>>& preservedGuids,
-        bool globalActive, int32_t radiation, bool disableDoorResets,
-        bool& cancelFinalePreparation);
+        bool globalActive, int32_t radiation, bool disableDoorResets);
+
+    /** Removes the station record, applies Inactive last, and verifies the whole operation. */
+    bool CommitStationAndProgressionTransition(SDK::UWorld* world,
+        Replay::TimelineDeviceRegeneration& generator,
+        Replay::TimelineDeviceRegeneration& station);
+
+    /** Revalidates authority, native ownership, Active progression, and original radiation. */
+    bool ValidateFinalTransitionContext(SDK::UWorld* world,
+        SDK::ACrGameStateBase* gameState) const;
+
+    /** Verifies the final native progression, helper, radiation, and both removed records. */
+    bool VerifyFinalNativeState(SDK::UWorld* world,
+        SDK::ACrGameStateBase* gameState,
+        Replay::TimelineDeviceRegeneration& generator,
+        Replay::TimelineDeviceRegeneration& station);
 
     /** Commits prepared infection state before its linked foundable inventories. */
     bool CommitInfectionAndFoundableBatches(
         Replay::InfectionRegeneration& infections,
         Replay::FoundableRegeneration& foundables,
-        bool timelineRecordRemoved, std::size_t selectedEnemyTargets,
-        bool& cancelFinalePreparation);
+        bool timelineRecordRemoved, std::size_t selectedEnemyTargets);
 
     /** Commits the staged timeline device record and ordinary reset after final validation. */
     bool CommitTimelineAndOrdinaryReset(SDK::UWorld* world,
@@ -92,25 +107,21 @@ private:
         Replay::TimelineDeviceRegeneration& timelineDevice,
         Replay::DoorRegeneration& doors,
         Replay::InfectionRegeneration& infections, bool disableDoorResets,
-        bool* timelineRecordRemoved,
-        bool& cancelFinalePreparation);
+        bool* timelineRecordRemoved);
 
-    /** Cancels finale preparation and reports an ordinary reset failure after device commit. */
-    void ReportOrdinaryResetFailure(bool timelineRecordRemoved,
-        bool& cancelFinalePreparation);
+    /** Reports failure while resetting ordinary Mass state. */
+    void ReportOrdinaryResetFailure();
 
     /** Validates the live world and native subsystem required by the commit stage. */
     bool ValidateTimelineResetCommitContext(SDK::UWorld* world,
-        SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids,
-        bool& cancelFinalePreparation);
+        SDK::UMassEnemySpawnSubsystem* subsystem, void* finishedSpawnerGuids);
 
     /** Commits verified door and timeline records after validating the staged reset state. */
     bool CommitDoorAndTimelineDeviceReset(SDK::UWorld* world,
         Replay::TimelineDeviceRegeneration& timelineDevice,
         Replay::DoorRegeneration& doors,
         Replay::InfectionRegeneration& infections, bool disableDoorResets,
-        bool* timelineRecordRemoved,
-        bool& cancelFinalePreparation);
+        bool* timelineRecordRemoved);
 
     /** Revalidates every staged map and the authoritative world before mutation. */
     bool ValidatePreparedRegenerationBatches(SDK::UWorld* world,
@@ -120,7 +131,7 @@ private:
 
     /** Removes verified door records and confirms all unrelated saved entries remain intact. */
     bool CommitDoorRegenerationBatch(
-        Replay::DoorRegeneration& doors, bool& cancelFinalePreparation);
+        Replay::DoorRegeneration& doors);
 
     /** Emits one bounded summary of the timeline device record mutation result. */
     void LogTimelineDeviceCommitResult(
@@ -132,22 +143,20 @@ private:
         Replay::TimelineDeviceRegeneration& timelineDevice,
         Replay::DoorRegeneration& doors,
         Replay::InfectionRegeneration& infections,
-        Replay::FoundableRegeneration& foundables, bool disableDoorResets,
-        bool& cancelFinalePreparation);
+        Replay::FoundableRegeneration& foundables, bool disableDoorResets);
 
     /** Prepares the generator and optional door records without changing persistent state. */
     bool PrepareTimelineAndDoorBatches(
         SDK::ACrGameStateBase* gameState,
         Replay::TimelineDeviceRegeneration& timelineDevice,
-        Replay::DoorRegeneration& doors, bool disableDoorResets,
-        bool& cancelFinalePreparation);
+        Replay::DoorRegeneration& doors, bool disableDoorResets);
 
     /** Stages cysts, optional door-controller records, and foundable inventories before mutation. */
     bool PrepareEncounterRegenerationBatches(SDK::UWorld* world,
         void* entityManager, std::size_t selectedEnemyTargets,
         Replay::InfectionRegeneration& infections,
         Replay::FoundableRegeneration& foundables,
-        bool disableDoorResets, bool& cancelFinalePreparation);
+        bool disableDoorResets);
     IPluginSelf* _self;
     const FacilityResetPlan& _plan;
     FacilityRuntimeState& _state;

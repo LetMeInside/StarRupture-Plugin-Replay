@@ -46,6 +46,16 @@ namespace Replay
         /** Confirms the live map still matches the prepared key and entry snapshot. */
         bool ValidatePreparedState() const;
 
+        /** Re-snapshots unrelated map keys after another prepared target is removed. */
+        bool RefreshAfterMapMutation(SDK::ACrGameStateBase* gameState,
+            const std::array<std::uint32_t, 4>& removedGuid);
+
+        /** Confirms the prepared target key is absent after its commit. */
+        bool VerifyTargetAbsent() const;
+
+        /** Confirms the committed map retains exactly its prepared unrelated entries. */
+        bool VerifyUnrelatedEntries() const;
+
         /** Removes only the target key and verifies unrelated keys remain present. */
         CommitResult Commit();
 
@@ -63,6 +73,13 @@ namespace Replay
         bool ReadMapSnapshot(std::size_t* entryCount,
             std::int32_t* targetInternalIndex,
             std::vector<GuidWords>* unrelatedGuids) const;
+
+        /** Reads the target's mapped native state, time, and activation values. */
+        bool ReadTargetValue(std::int32_t internalIndex, std::uint8_t* state,
+            float* time, bool* activated) const;
+
+        /** Confirms that the exact target value still matches its preflight snapshot. */
+        bool TargetValueMatches(std::int32_t internalIndex) const;
 
         /** Validates the reflected key/value types and returns their native properties. */
         bool ValidateMapProperties(void* mapProperty, void** keyProperty, void** valueProperty) const;
@@ -84,6 +101,10 @@ namespace Replay
         std::size_t _entryCount = 0;
         bool _targetPresent = false;
         bool _prepared = false;
+        bool _targetValueKnown = false;
+        std::uint8_t _targetState = 0;
+        float _targetTime = 0.0f;
+        bool _targetActivated = false;
         std::vector<GuidWords> _unrelatedGuids;
 
     };

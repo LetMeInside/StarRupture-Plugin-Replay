@@ -4,7 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include "Facilities/FE1/FE1StationCheckpointPolicy.h"
+#include "Facilities/FE1/FE1CompletedSavePolicy.h"
 
 struct IPluginSelf;
 
@@ -63,9 +63,6 @@ public:
     /** Reads the current authoritative playthrough from the validated FE1 GameState helper. */
     static CompletionMessageClassification ReadPlaythroughClassification(SDK::UWorld* world);
 
-    /** Validates the exact station record at the next supported game-thread publication boundary. */
-    static void ValidatePendingLocalCompletion(SDK::UWorld* world);
-
     /** Reads global completion from the existing GameState replication helper. */
     static bool IsForgottenEngineActive(SDK::ACrGameStateBase* gameState,
         bool* active);
@@ -83,8 +80,9 @@ public:
     static bool ReadStationRecord(SDK::ACrGameStateBase* gameState,
         SDK::FMegamachineTimelineDeviceSaveData** record);
 
-    /** Reports whether the station record matches a completed local or legacy vanilla playthrough. */
-    static bool IsCompletedStationRecord(const SDK::FMegamachineTimelineDeviceSaveData& record);
+    /** Requires matching Active progression and the exact activated Running station record. */
+    static bool IsCompletedStationRecord(SDK::UWorld* world,
+        const SDK::FMegamachineTimelineDeviceSaveData& record);
 
     /** Limits replay card denial to the three FE1 card doors before powered entrance access. */
     static bool ShouldRestrictRedKeycardShortcut(
@@ -115,11 +113,10 @@ private:
 
     /** Publishes one accepted native completion and awards its replay reward at most once per cycle. */
     static void CommitAcceptedLocalCompletion(FacilityRuntimeState& state,
-        SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world,
-        CompletionMessageClassification classification);
+        SDK::UWorld* world, CompletionMessageClassification classification);
 
     /** Shares the native station interpretation across admission and completion. */
-    using SavedProgressionClassification = FE1StationCheckpointPolicy::Classification;
+    using SavedProgressionClassification = FE1CompletedSavePolicy::Classification;
 
     /** Separates a harmless deferral, rejected preflight, success and uncertain mutation. */
     enum class VacancyResetOutcome : std::uint8_t
@@ -131,19 +128,11 @@ private:
     };
 
     /** Runs one coordinator attempt and preserves its pre-write versus uncertain outcome. */
-    static VacancyResetOutcome RunVacancyOrdinaryReset(SDK::UWorld* world,
-        bool* cancelFinalePreparation);
+    static VacancyResetOutcome RunVacancyRegeneration(SDK::UWorld* world);
 
     /** Runs admitted ordinary and finale branches after the cooldown ticket is validated. */
     static void RunAdmittedRegenerationCooldown(
         const RegenerationCooldownTicket& ticket);
-
-    /** Prepares one independent finale branch and latches uncertain native failure. */
-    static bool PrepareVacancyFinale(SDK::UWorld* world);
-
-    /** Requires a changed exact FE1 record with the established terminal value shape. */
-    static bool HasNewTerminalStationRecord(SDK::UWorld* world,
-        const FacilityRuntimeState& state);
 
     /** Requires an authoritative world and natively distinguishable completed progression. */
     static bool IsCompletedSaveEligible(SDK::UWorld* world);
@@ -167,38 +156,6 @@ private:
     /** Classifies only local progression states that native save records distinguish reliably. */
     static SavedProgressionClassification ClassifySavedProgression(SDK::UWorld* world);
 
-    /** Rejects contradictory local completion records when permanent progression is Inactive. */
-    static SavedProgressionClassification ClassifyOriginalProgression(
-        SDK::ACrGameStateBase* gameState);
-
-    /** Classifies exact local station progress after global Active is established.
-     * @param record Existing native FE1 station record read by its authored GUID.
-     * @return One terminal, pending-handoff, replay, or unknown progression classification.
-     */
-    static SavedProgressionClassification ClassifyActiveStationRecord(
-        const SDK::FMegamachineTimelineDeviceSaveData& record);
-
-    /** Recognizes the authored parent-timeline endpoint checkpoint on a completed station record. */
-    static bool IsTerminalStationCheckpoint(
-        const SDK::FMegamachineTimelineDeviceSaveData& record);
-
-    /** Publishes the native timeline endpoint only after an authoritative local completion. */
-    static bool PublishTerminalStationCheckpoint(
-        SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world);
-
-    /** Recognizes exact local replay reset/start records that cannot occur after vanilla completion. */
-    static bool HasUnambiguousIncompleteReplayRecord(
-        std::uint8_t recordState, float checkpointSeconds, bool activated);
-
-    /** Recognizes one active replay record while excluding the authored terminal endpoint.
-     * @param recordState Native saved station-device stage captured before completion forwarding.
-     * @param checkpointSeconds Native station checkpoint captured before completion forwarding.
-     * @param activated Whether the native record says the station was activated.
-     * @return True only for an activated, finite, nonterminal replay stage.
-     */
-    static bool IsActiveReplayCompletionRecord(
-        std::uint8_t recordState, float checkpointSeconds, bool activated);
-
     /** Matches one captured terminal callback to the current native completion cycle.
      * @param state Current FE1 lifecycle identities and pre-forward station snapshot.
      * @param station Exact native station whose OnCompleted callback is being processed.
@@ -208,23 +165,15 @@ private:
     static bool MatchesCapturedLocalCompletion(const FacilityRuntimeState& state,
         const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive);
 
-    /** Stores accepted completion evidence and publishes the native terminal checkpoint.
-     * @param state FE1 lifecycle state receiving the pending local-completion identity.
-     * @param station Exact native station that reached its completed timeline state.
-     * @param world Current authoritative FE1 world.
-     */
-    static void StagePendingLocalCompletion(FacilityRuntimeState& state,
-        SDK::ACrMegamachineMainEngine* station, SDK::UWorld* world);
+    /** Commits the accepted native completion at its authoritative event boundary. */
+    static void CommitNativeCompletionCycle(FacilityRuntimeState& state,
+        SDK::UWorld* world);
 
     /** Receives ModLoader's game-thread continuation without retaining a callback-owned world. */
     static void RunPendingSaveLoadEvaluation(void* context);
 
     /** Consumes the matching request and invokes the reset's callback-independent entry point. */
     static void EvaluatePendingSaveLoad();
-
-    /** Restores only recognized zero-checkpoint pre-finale replay stages. */
-    static void HandleIncompleteReplaySaveLoad(SDK::UWorld* world,
-        std::uint8_t classification);
 
     /** Continues one validated completed-save admission after the cell-unloaded gate. */
     static void AdmitCompletedSaveRegeneration(SDK::UWorld* world,

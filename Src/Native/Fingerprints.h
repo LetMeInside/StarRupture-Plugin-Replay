@@ -61,9 +61,7 @@ struct MappedReplayFields
     PluginField<void> MegamachineTimelineDevices;
     PluginField<void> RadiationLevel;
     PluginField<void> ItemNeededToUnlock;
-    PluginField<void> ActiveSpawners;
     PluginField<void> TimelineCurrentState;
-    PluginField<void> RegisteredSpawners;
     PluginField<void> SimpleItemCount;
     PluginField<void> SimpleItemDataBase;
     PluginField<void> SimpleItemId;
@@ -94,6 +92,12 @@ struct MappedReplayFields
     PluginField<void> TimelineDeviceTime;
     PluginField<void> TimelineDeviceState;
     PluginField<void> TimelineDeviceActivated;
+    PluginField<void> MegamachineGetStateSize;
+    PluginField<void> MegamachineGetStateType;
+    PluginField<void> MegamachineGetStateReturn;
+    PluginField<void> MegamachineSetStateSize;
+    PluginField<void> MegamachineSetStateType;
+    PluginField<void> MegamachineSetStateValue;
     PluginField<void> ItemMaxStack;
     PluginField<void> ItemStackingType;
     PluginField<void> ItemUiType;
@@ -144,6 +148,7 @@ struct ResolvedAddresses
     std::uintptr_t GetMassEnemySpawnSubsystem = 0;
     std::uintptr_t GetMassEnemyAiHandlerSubsystem = 0;
     std::uintptr_t GetCrAISpawnRequestSubsystem = 0;
+    std::uintptr_t GetCrMegamachinesSubsystem = 0;
     std::uintptr_t GetMassEntitySubsystem = 0;
     std::uintptr_t IsMassEntityValid = 0;
     std::uintptr_t BatchDestroyMassEntities = 0;
@@ -282,6 +287,10 @@ private:
     static bool ResolveMappedTimelineFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
+    /** Resolves mapped parameter layouts for native megamachine progression calls. */
+    static bool ResolveMegamachineParameters(IPluginSelf* self,
+        IPluginHookScanner* scanner, ResolvedAddresses& addresses);
+
     /** Resolves public flow, wait and popup identity fields for mapped consumers. */
     static bool ResolveMappedPublicFlowFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
@@ -376,6 +385,10 @@ private:
     /** Checks the native enemy finished set and per-GUID unregister operation. */
     static bool ResolveOrdinarySpawner(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
+
+    /** Resolves the required authoritative Forgotten Engine subsystem getter. */
+    static bool ResolveMegamachinesSubsystem(IPluginSelf* self,
+        IPluginHookScanner* scanner, ResolvedAddresses& addresses);
 
     /** Checks the live door latch layout used by keycard validation. */
     static bool ResolveLiveDoorField(IPluginSelf* self, IPluginHookScanner* scanner,

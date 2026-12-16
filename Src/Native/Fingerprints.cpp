@@ -580,6 +580,8 @@ bool Fingerprints::ResolveMappedFacilityContracts(IPluginSelf* self, IPluginHook
     const bool spawnerAndInfectionResolved = ResolveMappedSpawnerAndInfectionFields(self, scanner, addresses);
     const bool massActorFragmentResolved = ResolveMappedMassActorFragment(self, scanner, addresses);
     const bool flowPrivateFieldsResolved = ResolveFlowFields(self, scanner, addresses);
+    const bool megamachineParametersResolved = ResolveMegamachineParameters(
+        self, scanner, addresses);
     if (!gameStateResolved) ReportResolutionFailure(self, "ACrGameStateBase mapped fields");
     if (!savedFacilityResolved) ReportResolutionFailure(self, "saved facility fields");
     if (!timelineResolved) ReportResolutionFailure(self, "timeline event fields");
@@ -587,8 +589,38 @@ bool Fingerprints::ResolveMappedFacilityContracts(IPluginSelf* self, IPluginHook
     if (!spawnerAndInfectionResolved) ReportResolutionFailure(self, "spawner and infection fields");
     if (!massActorFragmentResolved) ReportResolutionFailure(self, "FMassActorFragment::Actor and size");
     if (!flowPrivateFieldsResolved) ReportResolutionFailure(self, "private Flow fields or bounds");
+    if (!megamachineParametersResolved) ReportResolutionFailure(self,
+        "Forgotten Engine native parameter mappings");
     return gameStateResolved && savedFacilityResolved && timelineResolved && publicFlowResolved
-        && spawnerAndInfectionResolved && massActorFragmentResolved && flowPrivateFieldsResolved;
+        && spawnerAndInfectionResolved && massActorFragmentResolved && flowPrivateFieldsResolved
+        && megamachineParametersResolved;
+}
+
+bool Fingerprints::ResolveMegamachineParameters(IPluginSelf* self,
+    IPluginHookScanner* scanner, ResolvedAddresses& addresses)
+{
+    auto getSize = SR_PARAMS_SIZE(CrMegamachinesSubsystem, GetMegamachineState);
+    auto getType = SR_PARAM(CrMegamachinesSubsystem, GetMegamachineState, InMegamachineType);
+    auto getReturn = SR_PARAM(CrMegamachinesSubsystem, GetMegamachineState, ReturnValue);
+    auto setSize = SR_PARAMS_SIZE(CrMegamachinesSubsystem, SetMegamachineState);
+    auto setType = SR_PARAM(CrMegamachinesSubsystem, SetMegamachineState, InMegamachineType);
+    auto setState = SR_PARAM(CrMegamachinesSubsystem, SetMegamachineState, InState);
+    if (!PluginMap::ResolveFields(scanner, self, getSize, getType, getReturn,
+        setSize, setType, setState))
+    {
+        const PluginFieldSpec* fields[]{
+            &getSize, &getType, &getReturn, &setSize, &setType, &setState
+        };
+        ReportUnresolvedFields(self, fields, std::size(fields));
+        return false;
+    }
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineGetStateSize) = getSize;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineGetStateType) = getType;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineGetStateReturn) = getReturn;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineSetStateSize) = setSize;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineSetStateType) = setType;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineSetStateValue) = setState;
+    return true;
 }
 
 bool Fingerprints::ResolveMappedSpawnerAndInfectionFields(IPluginSelf* self,
@@ -760,20 +792,14 @@ bool Fingerprints::ResolveMappedSavedFacilityFields(IPluginSelf* self, IPluginHo
 bool Fingerprints::ResolveMappedTimelineFields(IPluginSelf* self, IPluginHookScanner* scanner,
     ResolvedAddresses& addresses)
 {
-    auto registered = SR_FIELD(decltype(SDK::ACrTimelineEvent::RegisteredSpawners),
-        ACrTimelineEvent, RegisteredSpawners, 0);
-    auto active = SR_FIELD(decltype(SDK::ACrTimelineEvent::ActiveSpawners),
-        ACrTimelineEvent, ActiveSpawners, 0);
     auto state = SR_FIELD(decltype(SDK::ACrTimelineEvent::CurrentState),
         ACrTimelineEvent, CurrentState, 0);
-    if (!PluginMap::ResolveFields(scanner, self, registered, active, state))
+    if (!PluginMap::ResolveFields(scanner, self, state))
     {
-        const PluginFieldSpec* fields[]{ &registered, &active, &state };
+        const PluginFieldSpec* fields[]{ &state };
         ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
     }
-    static_cast<PluginFieldSpec&>(addresses.Mapped.RegisteredSpawners) = registered;
-    static_cast<PluginFieldSpec&>(addresses.Mapped.ActiveSpawners) = active;
     static_cast<PluginFieldSpec&>(addresses.Mapped.TimelineCurrentState) = state;
     return true;
 }
@@ -1107,8 +1133,6 @@ bool Fingerprints::VerifyNativeParameterLayouts(IPluginSelf* self, IPluginHookSc
         REPLAY_NATIVE_PARAM(Chimera, CrCharacterPlayerBase_GetCrAbilitySystemComponent, ReturnValue),
         REPLAY_NATIVE_PARAMS(Chimera, CrMegamachineDoor_GetState),
         REPLAY_NATIVE_PARAM(Chimera, CrMegamachineDoor_GetState, ReturnValue),
-        REPLAY_NATIVE_PARAMS(Chimera, CrTimelineEvent_GetProgress),
-        REPLAY_NATIVE_PARAM(Chimera, CrTimelineEvent_GetProgress, ReturnValue),
         REPLAY_NATIVE_PARAMS(Chimera, CrInfectionActor_GetGuid),
         REPLAY_NATIVE_PARAM(Chimera, CrInfectionActor_GetGuid, ReturnValue),
         REPLAY_NATIVE_PARAMS(Chimera, CrInfectionAreaVolume_GetGuid),
@@ -1358,6 +1382,8 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         "ACrMegamachineDoor::HasRequiredCard",
         "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",
         PLUGIN_SCAN_FUNCTION_START);
+    const bool megamachinesSubsystemResolved = ResolveMegamachinesSubsystem(
+        self, scanner, addresses);
     const bool massAdmissionBindingsResolved = ResolveMassAdmission(self, scanner, addresses);
     const bool requestBindingsResolved = ResolvePendingRequest(self, scanner, addresses);
     const bool spawnerBindingsResolved = ResolveOrdinarySpawner(self, scanner, addresses);
@@ -1376,6 +1402,7 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         && addresses.PreLoginAsync != 0
         && addresses.NetConnectionCleanUp != 0
         && addresses.HasRequiredCard != 0
+        && megamachinesSubsystemResolved
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
         && timelineDeviceBindingsResolved && centralCoreSpawnerBindingsResolved;
@@ -1386,11 +1413,22 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
     if (!foundableBindingsResolved) ReportResolutionFailure(self, "foundable bindings");
     if (!infectionBindingsResolved) ReportResolutionFailure(self, "infection bindings");
     if (!timelineDeviceBindingsResolved) ReportResolutionFailure(self, "timeline device bindings");
+    if (!megamachinesSubsystemResolved) ReportResolutionFailure(self,
+        "UWorld::GetSubsystem<UCrMegamachinesSubsystem>");
     if (!centralCoreSpawnerBindingsResolved) ReportResolutionFailure(self, "Mass spawner bindings");
 #ifdef _DEBUG
     addresses.RequiredReady = ResolveDebugTimers(self, scanner, addresses) && addresses.RequiredReady;
 #endif
     return addresses.RequiredReady;
+}
+
+bool Fingerprints::ResolveMegamachinesSubsystem(IPluginSelf* self,
+    IPluginHookScanner* scanner, ResolvedAddresses& addresses)
+{
+    addresses.GetCrMegamachinesSubsystem = ResolveNativeAddress(scanner, self,
+        "UWorld::GetSubsystem<UCrMegamachinesSubsystem>", nullptr,
+        PLUGIN_SCAN_FUNCTION_START);
+    return addresses.GetCrMegamachinesSubsystem != 0;
 }
 
 bool Fingerprints::ResolveFoundableMass(IPluginSelf* self, IPluginHookScanner* scanner,

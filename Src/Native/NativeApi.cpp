@@ -10,6 +10,7 @@
 #include "CoreUObject_classes.hpp"
 #include "Engine_classes.hpp"
 #include "CoreUObject_structs.hpp"
+#include "Chimera_parameters.hpp"
 #include "AuItems_classes.hpp"
 #include "AuActorPlacement_classes.hpp"
 #include "Chimera_classes.hpp"
@@ -174,12 +175,7 @@ bool NativeApi::VerifyBlueprintInput(const SDK::UFunction* function, BlueprintIn
             && static_cast<const SDK::FBoolProperty*>(input)->FieldMask == 0xFF
             && static_cast<const SDK::FBoolProperty*>(input)->ByteOffset == 0;
     }
-    if (propertyClass != "EnumProperty" || input->Name.GetRawString() != "NewDeviceState")
-    {
-        return false;
-    }
-    const auto* enumType = static_cast<const SDK::FEnumProperty*>(input)->Enum;
-    return enumType && enumType->GetName() == "ECrMegamachineDeviceState";
+    return false;
 }
 
 bool NativeApi::ResolveFoundableVisibilityParameters(IPluginSelf* self)
@@ -191,6 +187,68 @@ bool NativeApi::ResolveFoundableVisibilityParameters(IPluginSelf* self)
 const NativeApi::NativeFunctions& NativeApi::Functions()
 {
     return _functions;
+}
+
+bool NativeApi::ReadForgottenEngineState(SDK::UWorld* world,
+    SDK::ECrMegamachineState* state)
+{
+    if (!_ready || world == nullptr || state == nullptr
+        || _functions.GetCrMegamachinesSubsystem == nullptr)
+    {
+        return false;
+    }
+    SDK::UCrMegamachinesSubsystem* subsystem =
+        _functions.GetCrMegamachinesSubsystem(world);
+    SDK::UFunction* function = subsystem != nullptr && subsystem->Class != nullptr
+        ? subsystem->Class->GetFunction("CrMegamachinesSubsystem", "GetMegamachineState")
+        : nullptr;
+    const auto& fields = _functions.Mapped;
+    PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(
+        fields.MegamachineGetStateSize,
+        { &fields.MegamachineGetStateType, &fields.MegamachineGetStateReturn });
+    if (function == nullptr || !parameters)
+    {
+        return false;
+    }
+    const SDK::ECrMegamachineType type = SDK::ECrMegamachineType::Forgotten_Engine;
+    std::memcpy(parameters.Param("InMegamachineType"), &type, sizeof(type));
+    if (!PluginMap::Call(subsystem, function, parameters))
+    {
+        return false;
+    }
+    const std::uint8_t* result = parameters.Param("ReturnValue");
+    if (result == nullptr)
+    {
+        return false;
+    }
+    std::memcpy(state, result, sizeof(*state));
+    return true;
+}
+
+bool NativeApi::SetForgottenEngineState(SDK::UWorld* world,
+    SDK::ECrMegamachineState state)
+{
+    if (!_ready || world == nullptr || _functions.GetCrMegamachinesSubsystem == nullptr)
+    {
+        return false;
+    }
+    SDK::UCrMegamachinesSubsystem* subsystem =
+        _functions.GetCrMegamachinesSubsystem(world);
+    SDK::UFunction* function = subsystem != nullptr && subsystem->Class != nullptr
+        ? subsystem->Class->GetFunction("CrMegamachinesSubsystem", "SetMegamachineState")
+        : nullptr;
+    const auto& fields = _functions.Mapped;
+    PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(
+        fields.MegamachineSetStateSize,
+        { &fields.MegamachineSetStateType, &fields.MegamachineSetStateValue });
+    if (function == nullptr || !parameters)
+    {
+        return false;
+    }
+    const SDK::ECrMegamachineType type = SDK::ECrMegamachineType::Forgotten_Engine;
+    std::memcpy(parameters.Param("InMegamachineType"), &type, sizeof(type));
+    std::memcpy(parameters.Param("InState"), &state, sizeof(state));
+    return PluginMap::Call(subsystem, function, parameters);
 }
 
 const NativeApi::AssetLookupFunctions& NativeApi::AssetLookup()
@@ -244,6 +302,8 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.GetMassEnemySpawnSubsystem = reinterpret_cast<GetMassEnemySpawnSubsystemFunction>(addresses.GetMassEnemySpawnSubsystem);
     candidate.GetMassEnemyAiHandlerSubsystem = reinterpret_cast<GetMassEnemyAiHandlerSubsystemFunction>(addresses.GetMassEnemyAiHandlerSubsystem);
     candidate.GetCrAISpawnRequestSubsystem = reinterpret_cast<GetCrAISpawnRequestSubsystemFunction>(addresses.GetCrAISpawnRequestSubsystem);
+    candidate.GetCrMegamachinesSubsystem = reinterpret_cast<GetCrMegamachinesSubsystemFunction>(
+        addresses.GetCrMegamachinesSubsystem);
     candidate.GetMassEntitySubsystem = reinterpret_cast<GetMassEntitySubsystemFunction>(addresses.GetMassEntitySubsystem);
     candidate.IsMassEntityValid = reinterpret_cast<IsMassEntityValidFunction>(addresses.IsMassEntityValid);
     candidate.BatchDestroyMassEntities = reinterpret_cast<BatchDestroyMassEntitiesFunction>(addresses.BatchDestroyMassEntities);
@@ -382,8 +442,6 @@ bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions, 
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated)>(functions.Mapped.TimelineDeviceActivated, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::State)>(functions.Mapped.TimelineDeviceState, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)>(functions.Mapped.TimelineDeviceTime, self) && fieldsValid;
-    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::ActiveSpawners)>(functions.Mapped.ActiveSpawners, self) && fieldsValid;
-    fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::RegisteredSpawners)>(functions.Mapped.RegisteredSpawners, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::CurrentState)>(functions.Mapped.TimelineCurrentState, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlow)>(functions.Mapped.FlowCurrent, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)>(functions.Mapped.FlowCurrentEvent, self) && fieldsValid;
@@ -507,6 +565,7 @@ bool NativeApi::AreGameplayBindingsComplete(const NativeFunctions& functions)
         { "UWorld::GetSubsystem<UMassEnemySpawnSubsystem>", functions.GetMassEnemySpawnSubsystem != nullptr },
         { "UWorld::GetSubsystem<UMassEnemyAiHandlerSubsystem>", functions.GetMassEnemyAiHandlerSubsystem != nullptr },
         { "UWorld::GetSubsystem<UCrAISpawnRequestSubsystem>", functions.GetCrAISpawnRequestSubsystem != nullptr },
+        { "UWorld::GetSubsystem<UCrMegamachinesSubsystem>", functions.GetCrMegamachinesSubsystem != nullptr },
         { "UWorld::GetSubsystem<UMassEntitySubsystem>", functions.GetMassEntitySubsystem != nullptr },
         { "FMassEntityManager::IsEntityValid", functions.IsMassEntityValid != nullptr },
         { "FMassEntityManager::BatchDestroyEntities", functions.BatchDestroyMassEntities != nullptr },
@@ -622,6 +681,35 @@ bool NativeApi::InvokeActorTeleport(SDK::AActor* actor, SDK::UFunction* function
 /** Checks required StringToName and reflected invocation mappings and layouts. */
 bool NativeApi::AreParameterMappingsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
+    const auto& megamachine = functions.Mapped;
+    const bool megamachineGetRows = IsResolvedParameter(megamachine.MegamachineGetStateSize)
+        && IsResolvedParameter(megamachine.MegamachineGetStateType)
+        && IsResolvedParameter(megamachine.MegamachineGetStateReturn);
+    const bool megamachineSetRows = IsResolvedParameter(megamachine.MegamachineSetStateSize)
+        && IsResolvedParameter(megamachine.MegamachineSetStateType)
+        && IsResolvedParameter(megamachine.MegamachineSetStateValue);
+    const bool megamachineLayouts = megamachineGetRows && megamachineSetRows
+        && megamachine.MegamachineGetStateType.resolvedSize
+            == sizeof(SDK::ECrMegamachineType)
+        && megamachine.MegamachineGetStateReturn.resolvedSize
+            == sizeof(SDK::ECrMegamachineState)
+        && megamachine.MegamachineSetStateType.resolvedSize
+            == sizeof(SDK::ECrMegamachineType)
+        && megamachine.MegamachineSetStateValue.resolvedSize
+            == sizeof(SDK::ECrMegamachineState)
+        && static_cast<bool>(PluginMap::ParamsBlockOf(
+            megamachine.MegamachineGetStateSize,
+            { &megamachine.MegamachineGetStateType,
+                &megamachine.MegamachineGetStateReturn }))
+        && static_cast<bool>(PluginMap::ParamsBlockOf(
+            megamachine.MegamachineSetStateSize,
+            { &megamachine.MegamachineSetStateType,
+                &megamachine.MegamachineSetStateValue }));
+    if (!megamachineLayouts && self != nullptr && self->logger != nullptr)
+    {
+        self->logger->Error(self,
+            "Replay: mapped Forgotten Engine state parameter contract is incomplete or has an unsupported layout");
+    }
     const bool teleportSize = IsResolvedParameter(functions.TeleportSize);
     const bool teleportLocation = IsResolvedParameter(functions.TeleportLocation);
     const bool teleportRotation = IsResolvedParameter(functions.TeleportRotation);
@@ -650,7 +738,7 @@ bool NativeApi::AreParameterMappingsComplete(const NativeFunctions& functions, I
     const bool parameterSize = IsMappedFieldLayout<std::uint16_t>(functions.ParmsSizeField, self);
     return teleportSize && teleportLocation && teleportRotation && teleportResult && teleportLayout
         && nameSize && nameInput && nameOutput && levelActors && functionFlags
-        && childProperties && parameterSize;
+        && childProperties && parameterSize && megamachineLayouts;
 }
 
 #ifdef MODLOADER_CLIENT_BUILD

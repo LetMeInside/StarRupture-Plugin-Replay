@@ -12,6 +12,7 @@ namespace UC
 
 namespace SDK
 {
+    enum class ECrMegamachineState : std::uint8_t;
     enum class EPixelFormat : std::uint8_t;
     class AActor;
     class ACrCharacterPlayerBase;
@@ -47,6 +48,7 @@ namespace SDK
     class UCrWaitFlowEvent;
     class UMassEnemyAiHandlerSubsystem;
     class UMassEnemySpawnSubsystem;
+    class UCrMegamachinesSubsystem;
     class UMassEntitySubsystem;
     class UObject;
     class UPackage;
@@ -80,8 +82,7 @@ public:
     enum class BlueprintInputLayout
     {
         NoParameters,
-        NativeBoolean,
-        DeviceState
+        NativeBoolean
     };
 
     /** Verifies an already resolved resident function without searching for objects or classes. */
@@ -123,6 +124,7 @@ public:
     using GetMassEnemySpawnSubsystemFunction = SDK::UMassEnemySpawnSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEnemyAiHandlerSubsystemFunction = SDK::UMassEnemyAiHandlerSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetCrAISpawnRequestSubsystemFunction = SDK::UCrAISpawnRequestSubsystem*(__fastcall*)(SDK::UWorld*);
+    using GetCrMegamachinesSubsystemFunction = SDK::UCrMegamachinesSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEntitySubsystemFunction = SDK::UMassEntitySubsystem*(__fastcall*)(SDK::UWorld*);
     using IsMassEntityValidFunction = bool(__fastcall*)(const void*, SDK::FMassEntityHandle);
     /** Matches the native by-value TArrayView with a 32-bit count. */
@@ -191,6 +193,7 @@ public:
         GetMassEnemySpawnSubsystemFunction GetMassEnemySpawnSubsystem = nullptr;
         GetMassEnemyAiHandlerSubsystemFunction GetMassEnemyAiHandlerSubsystem = nullptr;
         GetCrAISpawnRequestSubsystemFunction GetCrAISpawnRequestSubsystem = nullptr;
+        GetCrMegamachinesSubsystemFunction GetCrMegamachinesSubsystem = nullptr;
         GetMassEntitySubsystemFunction GetMassEntitySubsystem = nullptr;
         IsMassEntityValidFunction IsMassEntityValid = nullptr;
         BatchDestroyMassEntitiesFunction BatchDestroyMassEntities = nullptr;
@@ -288,6 +291,14 @@ public:
 
     /** Borrows the current function table while Replay's native API is active. */
     static const NativeFunctions& Functions();
+
+    /** Reads Forgotten Engine progression through the authoritative world's native subsystem. */
+    static bool ReadForgottenEngineState(SDK::UWorld* world,
+        SDK::ECrMegamachineState* state);
+
+    /** Publishes Forgotten Engine progression through the native subsystem notification path. */
+    static bool SetForgottenEngineState(SDK::UWorld* world,
+        SDK::ECrMegamachineState state);
 
     /** Resolves the actor's reflected teleport function using the published mapping. */
     static SDK::UFunction* ResolveActorTeleport(SDK::AActor* actor);

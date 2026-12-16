@@ -50,9 +50,6 @@ public:
     /** Assigns a request identity before posting one potentially droppable continuation. */
     static std::uint64_t BeginContinuation(FacilityRuntimeState& state);
 
-    /** Assigns a separate identity to one prepared-finale resident continuation. */
-    static std::uint64_t BeginFinaleContinuation(FacilityRuntimeState& state);
-
     /** Advances the native gameplay cooldown and retains expiry until successful regeneration. */
     static void AdvanceRegenerationCooldown(FacilityRuntimeState& state, SDK::UWorld* world,
         double gameplaySeconds);
