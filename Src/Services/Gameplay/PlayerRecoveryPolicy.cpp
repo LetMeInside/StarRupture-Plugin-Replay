@@ -7,8 +7,14 @@
 namespace Replay
 {
 bool PlayerRecoveryPolicy::Contains(const PlayerRecoveryDefinition& definition,
-    double worldX, double worldY, double worldZ, double* alignedU, double* alignedV)
+    double worldX, double worldY, double worldZ, double* alignedU, double* alignedV,
+    bool* insideHorizontalRegion)
 {
+    if (insideHorizontalRegion != nullptr)
+    {
+        *insideHorizontalRegion = false;
+    }
+
     const double determinant = definition.AlignedUAxisX * definition.AlignedVAxisY
         - definition.AlignedUAxisY * definition.AlignedVAxisX;
     if (definition.Regions.empty() || !std::isfinite(worldX) || !std::isfinite(worldY)
@@ -37,24 +43,30 @@ bool PlayerRecoveryPolicy::Contains(const PlayerRecoveryDefinition& definition,
         *alignedV = v;
     }
 
+    const bool horizontalMatch = std::any_of(definition.Regions.begin(),
+        definition.Regions.end(), [u, v](const PlayerRecoveryRegion& region)
+        {
+            return u >= region.MinimumU && u < region.MaximumU
+                && v >= region.MinimumV && v < region.MaximumV;
+        });
+    if (insideHorizontalRegion != nullptr)
+    {
+        *insideHorizontalRegion = horizontalMatch;
+    }
+
     if (worldZ < definition.MinimumRootZ || worldZ >= definition.MaximumRootZ)
     {
         return false;
     }
 
-    return std::any_of(definition.Regions.begin(), definition.Regions.end(),
-        [u, v](const PlayerRecoveryRegion& region)
-        {
-            return u >= region.MinimumU && u < region.MaximumU
-                && v >= region.MinimumV && v < region.MaximumV;
-        });
+    return horizontalMatch;
 }
 
 bool PlayerRecoveryPolicy::MayRecover(const PlayerRecoveryEvidence& evidence)
 {
     return evidence.AuthoritativeWorld && (evidence.RestorationComplete || evidence.SavedFacilityArrival)
         && evidence.RootPositionKnown && evidence.InsideRegion
-        && evidence.DestinationLevelResident
+        && evidence.ExecutionReady
         && evidence.Door == PlayerRecoveryDoorEvidence::NoPower;
 }
 
@@ -76,8 +88,7 @@ PlayerRecoveryCandidateDecision PlayerRecoveryPolicy::Decide(
         return PlayerRecoveryCandidateDecision::Retire;
     }
 
-    if (evidence.Door == PlayerRecoveryDoorEvidence::Unknown
-        || !evidence.DestinationLevelResident)
+    if (evidence.Door == PlayerRecoveryDoorEvidence::Unknown || !evidence.ExecutionReady)
     {
         return PlayerRecoveryCandidateDecision::Defer;
     }
@@ -89,43 +100,66 @@ PlayerRecoveryCandidateDecision PlayerRecoveryPolicy::Decide(
 
 bool PlayerRecoveryPolicy::Arm(std::uint64_t controllerIdentity)
 {
-    if (controllerIdentity == 0
-        || std::find(_pendingControllers.begin(), _pendingControllers.end(), controllerIdentity)
-            != _pendingControllers.end())
+    const auto candidate = std::find_if(_pendingCandidates.begin(), _pendingCandidates.end(),
+        [controllerIdentity](const PlayerRecoveryCandidate& pending)
+        { return pending.ControllerIdentity == controllerIdentity; });
+    if (controllerIdentity == 0 || candidate != _pendingCandidates.end())
     {
         return false;
     }
 
-    _pendingControllers.push_back(controllerIdentity);
+    _pendingCandidates.push_back({ controllerIdentity, nullptr });
     return true;
 }
 
 bool PlayerRecoveryPolicy::Consume(std::uint64_t controllerIdentity)
 {
-    const auto candidate = std::find(_pendingControllers.begin(), _pendingControllers.end(),
-        controllerIdentity);
-    if (candidate == _pendingControllers.end())
+    const auto candidate = std::find_if(_pendingCandidates.begin(), _pendingCandidates.end(),
+        [controllerIdentity](const PlayerRecoveryCandidate& pending)
+        { return pending.ControllerIdentity == controllerIdentity; });
+    if (candidate == _pendingCandidates.end())
     {
         return false;
     }
 
-    _pendingControllers.erase(candidate);
+    _pendingCandidates.erase(candidate);
+    return true;
+}
+
+bool PlayerRecoveryPolicy::RetainQualifiedRegion(std::uint64_t controllerIdentity,
+    const PlayerRecoveryDefinition* definition)
+{
+    if (definition == nullptr)
+    {
+        return false;
+    }
+
+    const auto candidate = std::find_if(_pendingCandidates.begin(), _pendingCandidates.end(),
+        [controllerIdentity](const PlayerRecoveryCandidate& pending)
+        { return pending.ControllerIdentity == controllerIdentity; });
+    if (candidate == _pendingCandidates.end() || candidate->QualifiedRegion != nullptr)
+    {
+        return false;
+    }
+
+    candidate->QualifiedRegion = definition;
     return true;
 }
 
 void PlayerRecoveryPolicy::Retire(std::uint64_t controllerIdentity)
 {
-    _pendingControllers.erase(std::remove(_pendingControllers.begin(), _pendingControllers.end(),
-        controllerIdentity), _pendingControllers.end());
+    _pendingCandidates.erase(std::remove_if(_pendingCandidates.begin(), _pendingCandidates.end(),
+        [controllerIdentity](const PlayerRecoveryCandidate& pending)
+        { return pending.ControllerIdentity == controllerIdentity; }), _pendingCandidates.end());
 }
 
 void PlayerRecoveryPolicy::Clear()
 {
-    _pendingControllers.clear();
+    _pendingCandidates.clear();
 }
 
-const std::vector<std::uint64_t>& PlayerRecoveryPolicy::PendingControllers() const
+const std::vector<PlayerRecoveryCandidate>& PlayerRecoveryPolicy::PendingCandidates() const
 {
-    return _pendingControllers;
+    return _pendingCandidates;
 }
 }

@@ -123,6 +123,10 @@ struct MappedReplayFields
     PluginField<void> FunctionFlags;
     PluginField<void> ChildProperties;
     PluginField<void> ParmsSize;
+    PluginFieldSpec GetWorldSubsystemSize;
+    PluginFieldSpec GetWorldSubsystemContext;
+    PluginFieldSpec GetWorldSubsystemClass;
+    PluginFieldSpec GetWorldSubsystemReturn;
     PluginField<SDK::AGameModeBase*> WorldAuthorityGameMode;
     PluginField<UC::TArray<SDK::ULevel*>> WorldLevels;
     PluginField<UC::TArray<SDK::ULevel*>> WorldMakingVisibleLevels;
@@ -149,7 +153,6 @@ struct ResolvedAddresses
     std::uintptr_t GetMassEnemySpawnSubsystem = 0;
     std::uintptr_t GetMassEnemyAiHandlerSubsystem = 0;
     std::uintptr_t GetCrAISpawnRequestSubsystem = 0;
-    std::uintptr_t GetCrMegamachinesSubsystem = 0;
     std::uintptr_t GetMassEntitySubsystem = 0;
     std::uintptr_t IsMassEntityValid = 0;
     std::uintptr_t BatchDestroyMassEntities = 0;
@@ -281,6 +284,10 @@ private:
     static bool ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 
+    /** Resolves the reflected world-subsystem lookup parameter block. */
+    static bool ResolveMappedSubsystemLookupFields(IPluginSelf* self,
+        IPluginHookScanner* scanner, ResolvedAddresses& addresses);
+
     /** Resolves door and timeline save-data members used by FE1 reset and finale behavior. */
     static bool ResolveMappedSavedFacilityFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
@@ -387,10 +394,6 @@ private:
     /** Checks the native enemy finished set and per-GUID unregister operation. */
     static bool ResolveOrdinarySpawner(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
-
-    /** Resolves the required authoritative Forgotten Engine subsystem getter. */
-    static bool ResolveMegamachinesSubsystem(IPluginSelf* self,
-        IPluginHookScanner* scanner, ResolvedAddresses& addresses);
 
     /** Checks the live door latch layout used by keycard validation. */
     static bool ResolveLiveDoorField(IPluginSelf* self, IPluginHookScanner* scanner,

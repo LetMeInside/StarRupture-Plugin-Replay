@@ -266,7 +266,7 @@ void FE1VacancyOccupancyProvider::ObserveTick(SDK::UWorld* world)
     }
 
     if (PlayerRecoveryService::Observe(world, state.WorldLoadIdentity, snapshot,
-        FE1Facility::Definition().PlayerRecovery))
+        FE1Facility::Definition().PlayerRecoveries))
     {
         FacilityVacancyLifecycle::InvalidateOccupancy(state);
         return;

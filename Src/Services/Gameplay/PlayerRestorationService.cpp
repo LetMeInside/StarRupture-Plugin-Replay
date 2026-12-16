@@ -1014,8 +1014,14 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
         const bool facilityAvailable = positionAvailable;
         const bool facilityInside = facilityAvailable && FE1Facility::ContainsActor(pawn);
         const bool trappedAvailable = positionAvailable;
-        const bool trappedInside = trappedAvailable && PlayerRecoveryPolicy::Contains(
-            FE1PlayerRecoveryCatalog::Definition(), position.X, position.Y, position.Z);
+        const auto recoveryDefinitions = FE1PlayerRecoveryCatalog::Definitions();
+        const bool trappedInside = trappedAvailable
+            && std::find_if(recoveryDefinitions.begin(), recoveryDefinitions.end(),
+                [&position](const PlayerRecoveryDefinition& definition)
+                {
+                    return PlayerRecoveryPolicy::Contains(definition,
+                        position.X, position.Y, position.Z);
+                }) != recoveryDefinitions.end();
         const bool protectionPending = NeedsFacilityProtection(pawn);
         const bool stateChanged = !record->StateObserved || record->LastRoot != root
             || record->LastProtectionPending != protectionPending
@@ -1109,8 +1115,14 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             const bool facilityAvailable = positionAvailable;
             const bool facilityInside = facilityAvailable && FE1Facility::ContainsActor(pawn);
             const bool trappedAvailable = positionAvailable;
-            const bool trappedInside = trappedAvailable && PlayerRecoveryPolicy::Contains(
-                FE1PlayerRecoveryCatalog::Definition(), position.X, position.Y, position.Z);
+            const auto recoveryDefinitions = FE1PlayerRecoveryCatalog::Definitions();
+            const bool trappedInside = trappedAvailable
+                && std::find_if(recoveryDefinitions.begin(), recoveryDefinitions.end(),
+                    [&position](const PlayerRecoveryDefinition& definition)
+                    {
+                        return PlayerRecoveryPolicy::Contains(definition,
+                            position.X, position.Y, position.Z);
+                    }) != recoveryDefinitions.end();
             const bool protectionPending = NeedsFacilityProtection(pawn);
             const bool stateChanged = !record->StateObserved || record->LastRoot != root
                 || record->LastProtectionPending != protectionPending

@@ -3,14 +3,15 @@
 
 #include "Services/Gameplay/PlayerRecoveryPolicy.h"
 #include <cstdint>
+#include <span>
 
 namespace SDK
 {
     class AActor;
-    class ACrMegamachineDoor;
     class USceneComponent;
     class UFunction;
     class UWorld;
+    struct FVector;
     struct FRotator;
 }
 
@@ -40,18 +41,21 @@ public:
     /** Evaluates individually qualified candidates from the current occupancy snapshot. */
     static bool Observe(SDK::UWorld* world, std::uint64_t worldLoadIdentity,
         const AggregateOccupancySnapshot& snapshot,
-        const PlayerRecoveryDefinition* definition);
+        std::span<const PlayerRecoveryDefinition> definitions);
 
 private:
-    /** Finds the unique configured native exit actor in resident world levels. */
+    /** Finds the unique configured native exit actor in its authored resident cell. */
     static bool FindExitDoor(SDK::UWorld* world,
         const PlayerRecoveryDefinition& definition, SDK::ACrMegamachineDoor** door,
         bool* destinationLevelResident);
 
     /** Evaluates a ready controller/pawn pair and consumes every resolved admission decision once. */
     static PlayerRecoveryCandidateDecision EvaluateCandidate(SDK::UWorld* world,
-        const PlayerRecoveryDefinition& definition,
-        const ParticipantOccupancy& participant, SDK::UFunction** teleportFunction);
+        std::span<const PlayerRecoveryDefinition> definitions,
+        const ParticipantOccupancy& participant,
+        const PlayerRecoveryDefinition* qualifiedRegion,
+        const PlayerRecoveryDefinition** recoveryDefinition,
+        SDK::UFunction** teleportFunction);
 
     /** Performs one native relocation and validates the resulting root transform. */
     static bool RelocatePlayer(SDK::AActor* pawn,

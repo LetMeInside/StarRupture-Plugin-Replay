@@ -51,7 +51,7 @@ struct PlayerRecoveryRegion
     double MaximumV;
 };
 
-/** Provides one facility's immutable spatial and progression gate for shared player recovery. */
+/** Provides one facility's immutable recovery region, native door and destination. */
 struct PlayerRecoveryDefinition
 {
     std::span<const PlayerRecoveryRegion> Regions;
@@ -68,6 +68,7 @@ struct PlayerRecoveryDefinition
     double DestinationZ;
     std::array<std::uint32_t, 4> ExitDoorGuid;
     std::string_view ExitDoorCell;
+    std::string_view DestinationCell;
 };
 
 /** Describes one facility. Catalog views refer to static authored storage. */
@@ -92,7 +93,7 @@ struct FacilityDefinition
     const CompletionFlowPolicy* CompletionFlow;
     const FacilityResetPlan& (*ResetPlan)();
     bool (*RestrictKeycard)(const SDK::ACrMegamachineDoor* door);
-    const PlayerRecoveryDefinition* PlayerRecovery;
+    std::span<const PlayerRecoveryDefinition> PlayerRecoveries;
 #ifdef _DEBUG
     void (*ReportKeycardValidation)(SDK::ACrMegamachineDoor* door, bool restricted,
         bool originalCalled, bool originalResult);

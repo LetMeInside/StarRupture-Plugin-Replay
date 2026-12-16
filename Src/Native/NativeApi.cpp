@@ -192,13 +192,11 @@ const NativeApi::NativeFunctions& NativeApi::Functions()
 bool NativeApi::ReadForgottenEngineState(SDK::UWorld* world,
     SDK::ECrMegamachineState* state)
 {
-    if (!_ready || world == nullptr || state == nullptr
-        || _functions.GetCrMegamachinesSubsystem == nullptr)
+    if (!_ready || world == nullptr || state == nullptr)
     {
         return false;
     }
-    SDK::UCrMegamachinesSubsystem* subsystem =
-        _functions.GetCrMegamachinesSubsystem(world);
+    SDK::UCrMegamachinesSubsystem* subsystem = GetMegamachinesSubsystem(world);
     SDK::UFunction* function = subsystem != nullptr && subsystem->Class != nullptr
         ? subsystem->Class->GetFunction("CrMegamachinesSubsystem", "GetMegamachineState")
         : nullptr;
@@ -228,12 +226,11 @@ bool NativeApi::ReadForgottenEngineState(SDK::UWorld* world,
 bool NativeApi::SetForgottenEngineState(SDK::UWorld* world,
     SDK::ECrMegamachineState state)
 {
-    if (!_ready || world == nullptr || _functions.GetCrMegamachinesSubsystem == nullptr)
+    if (!_ready || world == nullptr)
     {
         return false;
     }
-    SDK::UCrMegamachinesSubsystem* subsystem =
-        _functions.GetCrMegamachinesSubsystem(world);
+    SDK::UCrMegamachinesSubsystem* subsystem = GetMegamachinesSubsystem(world);
     SDK::UFunction* function = subsystem != nullptr && subsystem->Class != nullptr
         ? subsystem->Class->GetFunction("CrMegamachinesSubsystem", "SetMegamachineState")
         : nullptr;
@@ -249,6 +246,55 @@ bool NativeApi::SetForgottenEngineState(SDK::UWorld* world,
     std::memcpy(parameters.Param("InMegamachineType"), &type, sizeof(type));
     std::memcpy(parameters.Param("InState"), &state, sizeof(state));
     return PluginMap::Call(subsystem, function, parameters);
+}
+
+SDK::UCrMegamachinesSubsystem* NativeApi::GetMegamachinesSubsystem(SDK::UWorld* world)
+{
+    if (world == nullptr)
+    {
+        return nullptr;
+    }
+    const auto& fields = _functions.Mapped;
+    PluginMap::ParamsBlock parameters = PluginMap::ParamsBlockOf(
+        fields.GetWorldSubsystemSize,
+        { &fields.GetWorldSubsystemContext, &fields.GetWorldSubsystemClass,
+            &fields.GetWorldSubsystemReturn });
+    auto* context = parameters.Param("ContextObject");
+    auto* subsystemClassField = parameters.Param("Class_0");
+    auto* returnValue = parameters.Param("ReturnValue");
+    SDK::UClass* subsystemClassObject = SDK::UCrMegamachinesSubsystem::StaticClass();
+    if (subsystemClassObject == nullptr)
+    {
+        return nullptr;
+    }
+    SDK::TSubclassOf<SDK::UWorldSubsystem> subsystemClass(subsystemClassObject);
+    if (!parameters || context == nullptr || subsystemClassField == nullptr
+        || returnValue == nullptr
+        || fields.GetWorldSubsystemContext.resolvedSize != sizeof(world)
+        || fields.GetWorldSubsystemClass.resolvedSize != sizeof(subsystemClass)
+        || fields.GetWorldSubsystemReturn.resolvedSize != sizeof(SDK::UWorldSubsystem*))
+    {
+        return nullptr;
+    }
+    std::memcpy(context, &world, sizeof(world));
+    std::memcpy(subsystemClassField, &subsystemClass, sizeof(subsystemClass));
+
+    SDK::UClass* libraryClass = SDK::USubsystemBlueprintLibrary::StaticClass();
+    SDK::USubsystemBlueprintLibrary* library =
+        SDK::USubsystemBlueprintLibrary::GetDefaultObj();
+    if (libraryClass == nullptr || library == nullptr)
+    {
+        return nullptr;
+    }
+    SDK::UFunction* function = libraryClass->GetFunction(
+        "SubsystemBlueprintLibrary", "GetWorldSubsystem");
+    if (!PluginMap::Call(library, function, parameters))
+    {
+        return nullptr;
+    }
+    SDK::UWorldSubsystem* subsystem = nullptr;
+    std::memcpy(&subsystem, returnValue, sizeof(subsystem));
+    return static_cast<SDK::UCrMegamachinesSubsystem*>(subsystem);
 }
 
 const NativeApi::AssetLookupFunctions& NativeApi::AssetLookup()
@@ -302,8 +348,6 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.GetMassEnemySpawnSubsystem = reinterpret_cast<GetMassEnemySpawnSubsystemFunction>(addresses.GetMassEnemySpawnSubsystem);
     candidate.GetMassEnemyAiHandlerSubsystem = reinterpret_cast<GetMassEnemyAiHandlerSubsystemFunction>(addresses.GetMassEnemyAiHandlerSubsystem);
     candidate.GetCrAISpawnRequestSubsystem = reinterpret_cast<GetCrAISpawnRequestSubsystemFunction>(addresses.GetCrAISpawnRequestSubsystem);
-    candidate.GetCrMegamachinesSubsystem = reinterpret_cast<GetCrMegamachinesSubsystemFunction>(
-        addresses.GetCrMegamachinesSubsystem);
     candidate.GetMassEntitySubsystem = reinterpret_cast<GetMassEntitySubsystemFunction>(addresses.GetMassEntitySubsystem);
     candidate.IsMassEntityValid = reinterpret_cast<IsMassEntityValidFunction>(addresses.IsMassEntityValid);
     candidate.BatchDestroyMassEntities = reinterpret_cast<BatchDestroyMassEntitiesFunction>(addresses.BatchDestroyMassEntities);
@@ -428,6 +472,27 @@ bool NativeApi::ValidateMappedFields(const ResolvedAddresses& addresses, IPlugin
 bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions, IPluginSelf* self)
 {
     bool fieldsValid = true;
+    const auto& subsystemLookup = functions.Mapped;
+    const bool subsystemLookupSize = IsResolvedParameter(subsystemLookup.GetWorldSubsystemSize);
+    const bool subsystemLookupContext = IsResolvedParameter(subsystemLookup.GetWorldSubsystemContext);
+    const bool subsystemLookupClass = IsResolvedParameter(subsystemLookup.GetWorldSubsystemClass);
+    const bool subsystemLookupReturn = IsResolvedParameter(subsystemLookup.GetWorldSubsystemReturn);
+    const bool subsystemLookupLayout = subsystemLookupSize && subsystemLookupContext
+        && subsystemLookupClass && subsystemLookupReturn
+        && subsystemLookup.GetWorldSubsystemContext.resolvedSize == sizeof(SDK::UObject*)
+        && subsystemLookup.GetWorldSubsystemClass.resolvedSize
+            == sizeof(SDK::TSubclassOf<SDK::UWorldSubsystem>)
+        && subsystemLookup.GetWorldSubsystemReturn.resolvedSize == sizeof(SDK::UWorldSubsystem*)
+        && static_cast<bool>(PluginMap::ParamsBlockOf(subsystemLookup.GetWorldSubsystemSize,
+            { &subsystemLookup.GetWorldSubsystemContext,
+                &subsystemLookup.GetWorldSubsystemClass,
+                &subsystemLookup.GetWorldSubsystemReturn }));
+    if (!subsystemLookupLayout && self != nullptr && self->logger != nullptr)
+    {
+        self->logger->Error(self,
+            "Replay: mapped SubsystemBlueprintLibrary.GetWorldSubsystem parameter contract is incomplete or has an unsupported layout");
+    }
+    fieldsValid = subsystemLookupLayout && fieldsValid;
     fieldsValid = IsMappedFieldLayout<SDK::ACrForgottenEngineReplicationHelper*>(functions.Mapped.GameStateForgottenEngineHelper, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<SDK::ACrMapMenuDataReplicationHelper*>(functions.Mapped.MapMenuDataReplicationHelper, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineDoors)>(functions.Mapped.MegamachineDoors, self) && fieldsValid;
@@ -569,7 +634,6 @@ bool NativeApi::AreGameplayBindingsComplete(const NativeFunctions& functions)
         { "UWorld::GetSubsystem<UMassEnemySpawnSubsystem>", functions.GetMassEnemySpawnSubsystem != nullptr },
         { "UWorld::GetSubsystem<UMassEnemyAiHandlerSubsystem>", functions.GetMassEnemyAiHandlerSubsystem != nullptr },
         { "UWorld::GetSubsystem<UCrAISpawnRequestSubsystem>", functions.GetCrAISpawnRequestSubsystem != nullptr },
-        { "UWorld::GetSubsystem<UCrMegamachinesSubsystem>", functions.GetCrMegamachinesSubsystem != nullptr },
         { "UWorld::GetSubsystem<UMassEntitySubsystem>", functions.GetMassEntitySubsystem != nullptr },
         { "FMassEntityManager::IsEntityValid", functions.IsMassEntityValid != nullptr },
         { "FMassEntityManager::BatchDestroyEntities", functions.BatchDestroyMassEntities != nullptr },

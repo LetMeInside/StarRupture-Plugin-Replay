@@ -142,10 +142,12 @@ bool ReplayConfig::Refresh(IPluginSelf* self)
         return false;
     }
     std::lock_guard<std::mutex> lock(g_configMutex);
-    if (std::chrono::steady_clock::now() >= g_readAfter)
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= g_readAfter)
     {
         // ReadBool refreshes the loader's file cache on both client and server.
         g_enabled.store(self->config->ReadBool(self, "General", "Enabled", DefaultEnabled));
+        g_readAfter = now + std::chrono::seconds(1);
     }
     const bool enabled = g_enabled.load();
     const bool changed = enabled != g_gameThreadEnabled || g_callbackChanged;

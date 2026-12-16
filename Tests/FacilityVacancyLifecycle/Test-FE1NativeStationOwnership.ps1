@@ -19,8 +19,17 @@ $radiationService = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Pr
 $radiationPolicy = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Progression\RadiationProtectionPolicy.h') -Raw
 $fingerprints = Get-Content -LiteralPath (Join-Path $sourceRoot 'Native\Fingerprints.cpp') -Raw
 $nativeApi = Get-Content -LiteralPath (Join-Path $sourceRoot 'Native\NativeApi.cpp') -Raw
+$nativeApiHeader = Get-Content -LiteralPath (Join-Path $sourceRoot 'Native\NativeApi.h') -Raw
+$fingerprintsHeader = Get-Content -LiteralPath (Join-Path $sourceRoot 'Native\Fingerprints.h') -Raw
 $plugin = Get-Content -LiteralPath (Join-Path $sourceRoot 'plugin.cpp') -Raw
 $project = Get-Content -LiteralPath (Join-Path $solutionRoot 'Src\Replay.vcxproj') -Raw
+$recoveryCatalog = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1PlayerRecoveryCatalog.h') -Raw
+$recoveryService = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Gameplay\PlayerRecoveryService.cpp') -Raw
+$recoveryPolicy = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Gameplay\PlayerRecoveryPolicy.cpp') -Raw
+$recoveryProvider = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1VacancyOccupancyProvider.cpp') -Raw
+$restorationService = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Gameplay\PlayerRestorationService.cpp') -Raw
+$configSource = Get-Content -LiteralPath (Join-Path $sourceRoot 'Config\Config.cpp') -Raw
+$eventBridge = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facility\FacilityEventBridge.cpp') -Raw
 
 function Assert-FE1SourceMatch([string] $Source, [string] $Pattern, [string] $Failure)
 {
@@ -128,12 +137,53 @@ Assert-FE1SourceMatch $radiationService 'ShouldSuppressDecrease\(current, reques
 Assert-FE1SourceMatch $radiationService 'current=%d requested=%d' 'Release diagnostics must report both levels for suppressed reductions.'
 Assert-FE1SourceAbsent $radiationService 'SetRadiationLevelImmediately|ReplayConfig|FacilityLifecycle|FirstPlaythrough|SubsequentPlaythrough|Cooldown|Occupancy' 'Radiation protection must remain independent of other Replay gameplay state and leave save restoration untouched.'
 Assert-FE1SourceMatch $fingerprints 'SR_FIELD\([\s\S]{0,200}UCrRadiationBordersSubsystem, CurrentRadiationLevel, 0\)' 'The native current radiation field must use the mapped field contract.'
-Assert-FE1SourceMatch $fingerprints 'UCrRadiationBordersSubsystem::SetRadiationLevel"[\s\S]{0,180}0x07867BD0' 'Client CL-131596 setter locator must use the approved native address.'
+Assert-FE1SourceMatch $fingerprints 'UCrRadiationBordersSubsystem::SetRadiationLevel"[\s\S]{0,180}0x07873C80' 'Client CL-131596 setter locator must use the PDB-verified native function entry point.'
 Assert-FE1SourceMatch $fingerprints 'UCrRadiationBordersSubsystem::SetRadiationLevel"[\s\S]{0,180}0x07117F80' 'Server CL-131596 setter locator must use the approved native address.'
+Assert-FE1SourceAbsent $fingerprints '0x07867BD0' 'The obsolete Client address must not be used as the radiation setter locator.'
+Assert-FE1SourceMatch $nativeApiHeader 'using SetRadiationLevelFunction = void\(__fastcall\*\)\(\s*SDK::UCrRadiationBordersSubsystem\*,\s*std::int32_t\);' 'The mapped radiation setter must retain the native subsystem and requested int32 argument ABI.'
 Assert-FE1SourceMatch $nativeApi 'UCrRadiationBordersSubsystem::SetRadiationLevel", functions\.SetRadiationLevel != nullptr' 'Radiation setter must participate in required native binding readiness.'
 Assert-FE1SourceMatch $plugin 'RadiationProtectionService::Initialize\(g_self\)' 'Radiation protection must be initialized in production startup.'
 Assert-FE1SourceMatch $plugin 'RadiationProtectionService::Shutdown\(g_self\)' 'Radiation protection hook must retire during plugin shutdown.'
 Assert-FE1SourceMatch $project 'Services\\Progression\\RadiationProtectionService\.cpp' 'Production project must compile the radiation hook implementation.'
+
+Assert-FE1SourceAbsent ($nativeApi + $nativeApiHeader + $fingerprints + $fingerprintsHeader) 'GetCrMegamachinesSubsystem|UWorld::GetSubsystem<UCrMegamachinesSubsystem>' 'The unresolved direct template-specialization binding must be fully removed.'
+Assert-FE1SourceMatch $fingerprints 'SR_PARAMS_SIZE\(SubsystemBlueprintLibrary, GetWorldSubsystem\)' 'World subsystem lookup must map its reflected live parameter block.'
+Assert-FE1SourceMatch $fingerprints 'SR_PARAM\(SubsystemBlueprintLibrary, GetWorldSubsystem, ContextObject\)[\s\S]{0,180}SR_PARAM\(SubsystemBlueprintLibrary, GetWorldSubsystem, Class_0\)[\s\S]{0,180}SR_PARAM\(SubsystemBlueprintLibrary, GetWorldSubsystem, ReturnValue\)' 'World subsystem lookup must map all three reflected parameters.'
+Assert-FE1SourceMatch $nativeApi 'PluginMap::ParamsBlockOf\([\s\S]{0,220}GetWorldSubsystemSize' 'Subsystem lookup must use the mapped parameter block.'
+Assert-FE1SourceMatch $nativeApi 'std::memcpy\(context, &world, sizeof\(world\)\)' 'Subsystem lookup must pass the caller-supplied authoritative world as ContextObject.'
+Assert-FE1SourceMatch $nativeApi 'TSubclassOf<SDK::UWorldSubsystem> subsystemClass\(subsystemClassObject\)' 'Subsystem lookup must request the native UCrMegamachinesSubsystem class through its UWorldSubsystem base type.'
+Assert-FE1SourceMatch $nativeApi 'PluginMap::Call\(library, function, parameters\)' 'Subsystem lookup must invoke the reflected library function through PluginMap.'
+Assert-FE1SourceMatch $nativeApi 'GetMegamachinesSubsystem\(world\)' 'Both native progression accessors must use the shared reflected lookup.'
+
+Assert-FE1SourceMatch $recoveryCatalog '313\.0, 403\.0, 910\.0, 475\.0' 'Level 1 recovery must use one static facility-aligned bounding box spanning the restricted zone.'
+Assert-FE1SourceMatch $recoveryCatalog 'Definition\(\),[\s\S]{0,500}level1Regions, -4933\.841378579185, 432066\.45658972464,[\s\S]{0,120}23\.582173493385458, -6\.31882434332326' 'Level 1 must reuse the existing facility-aligned coordinate system.'
+Assert-FE1SourceMatch $recoveryCatalog '19548\.745848, 436796\.396364[\s\S]{0,40}7593\.009154' 'Level 1 recovery must use the owner-provided exact destination.'
+if ([regex]::Matches($recoveryCatalog, '0xE3981523u, 0x4CA1BD94u, 0x176167A4u, 0x7100C537u').Count -ne 2) { throw 'Both recovery regions must use the existing Control Room door as their shared progression evidence.' }
+Assert-FE1SourceMatch $recoveryService 'State_Outside[\s\S]{0,300}DoorOutsideState\.In' 'When the Control Room cell is absent, recovery must use its mapped native saved door state.'
+Assert-FE1SourceMatch $recoveryService '(?m)^\s*auto savedDoor = savedDoors\.Find\(' 'The mapped saved-door lookup must keep the SDK TMap iterator mutable for mapped field access.'
+Assert-FE1SourceAbsent $recoveryService 'const auto savedDoor = savedDoors\.Find\(' 'The mapped saved-door iterator must not be const.'
+Assert-FE1SourceMatch $recoveryService 'exitDoor->GetState\(\)' 'When resident, the Control Room door must use its live native state.'
+Assert-FE1SourceMatch $recoveryService 'cellName != definition\.ExitDoorCell[\s\S]{0,180}LevelActorsField\.In\(level\)' 'Recovery door lookup must filter the authored cell before enumerating its actors.'
+Assert-FE1SourceMatch $recoveryService 'cellName == definition\.DestinationCell' 'Destination-cell residency must be checked separately from Control Room door evidence.'
+Assert-FE1SourceMatch $recoveryService 'for \(const PlayerRecoveryDefinition& definition : definitions\)[\s\S]{0,8000}evidence\.InsideRegion = insideRegion;[\s\S]{0,1600}PlayerRecoveryPolicy::Decide\(evidence\)' 'Recovery must classify all configured regions and pass inside/outside evidence through the original lifecycle policy.'
+Assert-FE1SourceMatch $recoveryService 'PendingCandidates\(\)\[pendingIndex\][\s\S]{0,1000}pendingCandidate\.QualifiedRegion' 'The existing pending candidate must carry its qualified recovery region into each observation.'
+Assert-FE1SourceMatch $recoveryService 'Contains\(\*qualifiedRegion,[\s\S]{0,240}insideRegion = insideHorizontalRegion;' 'A retained candidate must remain eligible through transient vertical displacement while horizontal exit remains observable.'
+Assert-FE1SourceMatch $recoveryService 'evidence\.ExecutionReady = positionInsideRegion && destinationLevelResident;' 'Native teleport must wait for both restored in-bounds position and destination-cell residency.'
+Assert-FE1SourceMatch $recoveryService 'qualifiedRegion == nullptr && matchedDefinition != nullptr[\s\S]{0,180}doorEvidence == PlayerRecoveryDoorEvidence::NoPower[\s\S]{0,180}RetainQualifiedRegion' 'Recovery eligibility must be retained only after saved-arrival or completed-restoration region evidence with the shared NoPower condition.'
+Assert-FE1SourceAbsent $recoveryService 'if \(!insideRegion\)[\s\S]{0,120}return PlayerRecoveryCandidateDecision::Retire' 'Outside membership alone must not bypass restoration readiness in the lifecycle policy.'
+Assert-FE1SourceMatch $recoveryService 'reconnect recovery candidate armed[\s\S]{0,100}player-joined' 'Debug diagnostics must report when a recovery candidate is armed.'
+Assert-FE1SourceMatch $recoveryService 'reconnect recovery candidate retired[\s\S]{0,160}reason=%s' 'Debug diagnostics must report candidate retirement with its reason.'
+Assert-FE1SourceAbsent $recoveryService 'PlayerRecoveryGate|Keycard|RestrictKeycard|GetActorBounds|SegmentCrossesDoorBounds|DoorBlocksDestinationPath' 'Recovery must remain a single-door NoPower policy with static geometry.'
+Assert-FE1SourceMatch $recoveryProvider 'PlayerRecoveries\)' 'Recovery must receive the two configured spatial rules without a keycard callback.'
+Assert-FE1SourceMatch $recoveryPolicy 'std::any_of\(definition\.Regions\.begin\(\)' 'Recovery admission must execute the shared static geometry policy.'
+Assert-FE1SourceMatch $recoveryService 'std::chrono::seconds reportPeriod\(5\)' 'Unresolved recovery observations must retain the five-second diagnostic rate without a sample limit.'
+Assert-FE1SourceMatch $recoveryCatalog 'Definition\(\),[\s\S]{0,500}level1Regions' 'The existing Control Room recovery rule must remain registered alongside Level 1 recovery.'
+Assert-FE1SourceMatch $configSource 'g_readAfter = now \+ std::chrono::seconds\(1\);' 'The config polling deadline must be rearmed after a loader config read.'
+Assert-FE1SourceMatch $eventBridge 'ShouldRunBoundedObservations\(deltaSeconds\)[\s\S]{0,180}ObservePendingDebug\(world\)' 'Debug pending-restoration sampling must share the bounded gameplay observation cadence.'
+Assert-FE1SourceMatch $configSource 'const auto now = std::chrono::steady_clock::now\(\);[\s\S]{0,300}g_readAfter = now \+ std::chrono::seconds\(1\);' 'General.Enabled loader reads must be bounded by the existing one-second refresh cadence.'
+Assert-FE1SourceMatch $eventBridge 'if \(!bridge\.ShouldRunBoundedObservations\(deltaSeconds\)\)[\s\S]{0,180}PlayerRestorationService::ObservePendingDebug\(world\);' 'Pending restoration diagnostics must share the existing one-second observation cadence.'
+Assert-FE1SourceMatch $restorationService 'FE1PlayerRecoveryCatalog::Definitions\(\)' 'Pending restoration diagnostics must classify static recovery geometry for both the Control Room and Level 1.'
+Assert-FE1SourceAbsent $recoveryService 'GetActorBounds|SegmentCrossesDoorBounds|DoorBlocksDestinationPath' 'Softlock recovery geometry must remain statically authored without runtime collision-bound reconstruction.'
 
 $removedArchitecture = 'PrepareIncompleteReplayRestoration|ResumePendingFinaleHandoff|BeginFinaleContinuation|PrepareFinaleReplayForWorld|ObserveReplayCellResidency|CommitUnloadedFinaleRecord|IncompleteReplayRestoration|FinaleRecovery|FinaleRestorationGeneration|BorrowedFinaleLevel|QueuedFinaleActorInitialization|PristineParent|PristineChild|ResidentParentTimeline|ResidentChildTimeline|RestorationHandoff'
 Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Include '*.cpp','*.h' | ForEach-Object {

@@ -59,7 +59,7 @@ const FacilityDefinition& FE1Facility::Definition()
         &FE1Completion::FlowPolicy(),
         FE1Progression::ResetPlan,
         FE1Progression::ShouldRestrictRedKeycardShortcut,
-        &FE1PlayerRecoveryCatalog::Definition(),
+        FE1PlayerRecoveryCatalog::Definitions(),
 #ifdef _DEBUG
         FE1Progression::ReportKeycardValidation,
         FE1Progression::ClearKeycardDiagnostics,

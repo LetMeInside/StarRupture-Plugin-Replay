@@ -125,7 +125,6 @@ public:
     using GetMassEnemySpawnSubsystemFunction = SDK::UMassEnemySpawnSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEnemyAiHandlerSubsystemFunction = SDK::UMassEnemyAiHandlerSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetCrAISpawnRequestSubsystemFunction = SDK::UCrAISpawnRequestSubsystem*(__fastcall*)(SDK::UWorld*);
-    using GetCrMegamachinesSubsystemFunction = SDK::UCrMegamachinesSubsystem*(__fastcall*)(SDK::UWorld*);
     using GetMassEntitySubsystemFunction = SDK::UMassEntitySubsystem*(__fastcall*)(SDK::UWorld*);
     using IsMassEntityValidFunction = bool(__fastcall*)(const void*, SDK::FMassEntityHandle);
     /** Matches the native by-value TArrayView with a 32-bit count. */
@@ -196,7 +195,6 @@ public:
         GetMassEnemySpawnSubsystemFunction GetMassEnemySpawnSubsystem = nullptr;
         GetMassEnemyAiHandlerSubsystemFunction GetMassEnemyAiHandlerSubsystem = nullptr;
         GetCrAISpawnRequestSubsystemFunction GetCrAISpawnRequestSubsystem = nullptr;
-        GetCrMegamachinesSubsystemFunction GetCrMegamachinesSubsystem = nullptr;
         GetMassEntitySubsystemFunction GetMassEntitySubsystem = nullptr;
         IsMassEntityValidFunction IsMassEntityValid = nullptr;
         BatchDestroyMassEntitiesFunction BatchDestroyMassEntities = nullptr;
@@ -373,6 +371,9 @@ private:
 
     /** Checks mapped inventory, storage-item, and item-data layouts. */
     static bool AreMappedInventoryFieldsComplete(const NativeFunctions& functions, IPluginSelf* self);
+
+    /** Resolves the native megamachine subsystem from its supplied authoritative world. */
+    static SDK::UCrMegamachinesSubsystem* GetMegamachinesSubsystem(SDK::UWorld* world);
 
     /** Checks whether one native field has a resolved offset and nonzero layout size. */
     static bool IsResolvedField(const ResolvedNativeField& field, const char* key);

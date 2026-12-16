@@ -186,11 +186,6 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
         return;
     }
 
-#ifdef _DEBUG
-    SDK::UWorld* debugWorld = FacilityInspection::CurrentWorld(self);
-    PlayerRestorationService::ObservePendingDebug(debugWorld);
-#endif
-
     SDK::UWorld* world = FacilityInspection::CurrentWorld(self);
     if (ReplayConfig::Refresh(self))
     {
@@ -212,6 +207,9 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
         return;
     }
 
+#ifdef _DEBUG
+    PlayerRestorationService::ObservePendingDebug(world);
+#endif
     PlayerRestorationService::ObserveFacilityDestinations(world);
     FE1VacancyOccupancyProvider::ObserveTick(world);
     FE1Progression::ObserveResetCellResidency(world);

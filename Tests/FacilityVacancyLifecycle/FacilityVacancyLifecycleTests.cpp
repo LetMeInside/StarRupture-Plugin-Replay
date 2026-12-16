@@ -46,8 +46,10 @@ public:
         TestOutsideAdmissionWithoutActivityEvidence();
         TestIncomingConnectionAdmissionHandoffAndCleanup();
         TestReconnectRecoveryAdmissionAndGeneratorVeto();
+        TestRecoveryRegionsShareNoPowerAdmission();
         TestReconnectSavedArrivalAdmission();
         TestReconnectRecoveryPendingIdentityRetirement();
+        TestRecoveryEligibilitySurvivesStreamingAndVerticalDisplacement();
         TestPlayerRestorationWorldOwnershipLifecycle();
         TestSavedFacilityDestinationProtection();
         TestCompletedStationSemanticPolicy();
@@ -600,7 +602,7 @@ private:
         evidence.RestorationComplete = true;
         evidence.RootPositionKnown = true;
         evidence.InsideRegion = true;
-        evidence.DestinationLevelResident = true;
+        evidence.ExecutionReady = true;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
         assert(Replay::PlayerRecoveryPolicy::MayRecover(evidence));
 
@@ -620,10 +622,55 @@ private:
         evidence.AuthoritativeWorld = false;
         assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
         evidence.AuthoritativeWorld = true;
-        evidence.DestinationLevelResident = false;
+        evidence.ExecutionReady = false;
         assert(!Replay::PlayerRecoveryPolicy::MayRecover(evidence));
     }
 
+    /** Shares the existing Control Room NoPower admission across both static recovery regions. */
+    static void TestRecoveryRegionsShareNoPowerAdmission()
+    {
+        const auto definitions = Replay::FE1PlayerRecoveryCatalog::Definitions();
+        assert(definitions.size() == 2);
+        const auto& controlRoom = definitions[0];
+        const auto& level1 = definitions[1];
+        assert(controlRoom.DestinationX == 8008.416343);
+        assert(controlRoom.DestinationY == 443785.772928);
+        assert(controlRoom.DestinationZ == 6394.009083);
+        assert(level1.Regions.size() == 1);
+        assert(level1.Regions[0].MinimumU == 313.0);
+        assert(level1.Regions[0].MinimumV == 403.0);
+        assert(level1.Regions[0].MaximumU == 910.0);
+        assert(level1.Regions[0].MaximumV == 475.0);
+        const auto& savedPosition = std::array<double, 3>{
+            19222.670, 436932.260, 7593.010};
+        assert(Replay::PlayerRecoveryPolicy::Contains(level1,
+            savedPosition[0], savedPosition[1], savedPosition[2]));
+        assert(level1.MinimumRootZ == 7468.0);
+        assert(level1.MaximumRootZ == 7740.0);
+        assert(level1.DestinationX == 19548.745848);
+        assert(level1.DestinationY == 436796.396364);
+        assert(level1.DestinationZ == 7593.009154);
+        assert(!Replay::PlayerRecoveryPolicy::Contains(level1,
+            level1.DestinationX, level1.DestinationY, level1.DestinationZ));
+        assert(controlRoom.ExitDoorGuid == level1.ExitDoorGuid);
+        assert(controlRoom.ExitDoorCell == level1.ExitDoorCell);
+
+        for (const auto& recovery : definitions)
+        {
+            Replay::PlayerRecoveryEvidence evidence{};
+            evidence.AuthoritativeWorld = true;
+            evidence.RestorationComplete = true;
+            evidence.RootPositionKnown = true;
+            evidence.InsideRegion = true;
+            evidence.ExecutionReady = true;
+            evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
+            assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+                == Replay::PlayerRecoveryCandidateDecision::Relocate);
+            evidence.Door = Replay::PlayerRecoveryDoorEvidence::Other;
+            assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+                == Replay::PlayerRecoveryCandidateDecision::Retire);
+        }
+    }
     /** Replays a saved-inside login through arrival without a generic completion signal. */
     static void TestReconnectSavedArrivalAdmission()
     {
@@ -633,7 +680,7 @@ private:
         evidence.AuthoritativeWorld = true;
         evidence.RootPositionKnown = true;
         evidence.InsideRegion = true;
-        evidence.DestinationLevelResident = true;
+        evidence.ExecutionReady = true;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
         assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Defer);
         using Replay::SavedFacilityDestination;
@@ -647,9 +694,9 @@ private:
         evidence.RootPositionKnown = false;
         assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Defer);
         evidence.RootPositionKnown = true;
-        evidence.DestinationLevelResident = false;
+        evidence.ExecutionReady = false;
         assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Defer);
-        evidence.DestinationLevelResident = true;
+        evidence.ExecutionReady = true;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::Other;
         assert(PlayerRecoveryPolicy::Decide(evidence) == PlayerRecoveryCandidateDecision::Retire);
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
@@ -671,38 +718,54 @@ private:
         evidence.RestorationComplete = false;
         evidence.RootPositionKnown = true;
         evidence.InsideRegion = true;
-        evidence.DestinationLevelResident = true;
+        evidence.ExecutionReady = true;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
         assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
             == Replay::PlayerRecoveryCandidateDecision::Defer);
-        assert(policy.PendingControllers().size() == 1);
+        assert(policy.PendingCandidates().size() == 1);
 
         evidence.RestorationComplete = true;
         evidence.RootPositionKnown = false;
         assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
             == Replay::PlayerRecoveryCandidateDecision::Defer);
-        assert(policy.PendingControllers().size() == 1);
+        assert(policy.PendingCandidates().size() == 1);
 
         evidence.RootPositionKnown = true;
+        evidence.RestorationComplete = false;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::Unknown;
-        evidence.DestinationLevelResident = false;
+        evidence.ExecutionReady = false;
         evidence.InsideRegion = false;
+        // Temporary outside spawn and vertical displacement remain unresolved restoration.
         assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
-            == Replay::PlayerRecoveryCandidateDecision::Retire);
-        assert(policy.PendingControllers().size() == 1);
+            == Replay::PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingCandidates().size() == 1);
 
         evidence.InsideRegion = true;
         assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
             == Replay::PlayerRecoveryCandidateDecision::Defer);
-        assert(policy.PendingControllers().size() == 1);
+        assert(policy.PendingCandidates().size() == 1);
 
+        evidence.RestorationComplete = true;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::NoPower;
-        evidence.DestinationLevelResident = false;
+        evidence.ExecutionReady = true;
+        evidence.InsideRegion = false;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Retire);
+        assert(policy.PendingCandidates().size() == 1);
+
+        evidence.InsideRegion = true;
+        assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
+            == Replay::PlayerRecoveryCandidateDecision::Relocate);
+
+        evidence.RestorationComplete = false;
+        evidence.Door = Replay::PlayerRecoveryDoorEvidence::Unknown;
+        evidence.ExecutionReady = false;
         assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
             == Replay::PlayerRecoveryCandidateDecision::Defer);
-        assert(policy.PendingControllers().size() == 1);
+        assert(policy.PendingCandidates().size() == 1);
 
-        evidence.DestinationLevelResident = true;
+        evidence.RestorationComplete = true;
+        evidence.ExecutionReady = true;
         evidence.Door = Replay::PlayerRecoveryDoorEvidence::Other;
         assert(Replay::PlayerRecoveryPolicy::Decide(evidence)
             == Replay::PlayerRecoveryCandidateDecision::Retire);
@@ -726,7 +789,79 @@ private:
 
         assert(policy.Arm(0x303));
         policy.Clear();
-        assert(policy.PendingControllers().empty());
+        assert(policy.PendingCandidates().empty());
+    }
+
+    /** Retains admitted Level 1 recovery through destination streaming and vertical restoration displacement. */
+    static void TestRecoveryEligibilitySurvivesStreamingAndVerticalDisplacement()
+    {
+        using Replay::PlayerRecoveryCandidateDecision;
+        using Replay::PlayerRecoveryDoorEvidence;
+        using Replay::PlayerRecoveryEvidence;
+        using Replay::PlayerRecoveryPolicy;
+
+        const auto definitions = Replay::FE1PlayerRecoveryCatalog::Definitions();
+        const auto& level1 = definitions[1];
+        PlayerRecoveryPolicy policy;
+        assert(policy.Arm(0x401));
+
+        PlayerRecoveryEvidence evidence{};
+        evidence.AuthoritativeWorld = true;
+        evidence.RootPositionKnown = true;
+        evidence.Door = PlayerRecoveryDoorEvidence::Unknown;
+        assert(PlayerRecoveryPolicy::Decide(evidence)
+            == PlayerRecoveryCandidateDecision::Defer);
+
+        evidence.SavedFacilityArrival = true;
+        evidence.InsideRegion = true;
+        bool positionInsideRegion = true;
+        bool destinationCellResident = false;
+        evidence.ExecutionReady = positionInsideRegion && destinationCellResident;
+        evidence.Door = PlayerRecoveryDoorEvidence::NoPower;
+        assert(policy.RetainQualifiedRegion(0x401, &level1));
+        assert(!policy.RetainQualifiedRegion(0x401, &definitions[0]));
+        assert(PlayerRecoveryPolicy::Decide(evidence)
+            == PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingCandidates().size() == 1);
+        assert(policy.PendingCandidates()[0].QualifiedRegion == &level1);
+
+        bool insideHorizontalRegion = false;
+        const bool insideFullRegion = PlayerRecoveryPolicy::Contains(level1,
+            19212.119, 436934.950, 7380.972, nullptr, nullptr,
+            &insideHorizontalRegion);
+        assert(insideHorizontalRegion);
+        assert(!insideFullRegion);
+        evidence.InsideRegion = insideHorizontalRegion;
+        destinationCellResident = true;
+        positionInsideRegion = insideFullRegion;
+        evidence.ExecutionReady = positionInsideRegion && destinationCellResident;
+        assert(PlayerRecoveryPolicy::Decide(evidence)
+            == PlayerRecoveryCandidateDecision::Defer);
+        assert(policy.PendingCandidates().size() == 1);
+        assert(policy.PendingCandidates()[0].QualifiedRegion == &level1);
+
+        evidence.InsideRegion = PlayerRecoveryPolicy::Contains(level1,
+            19222.670, 436932.260, 7593.010);
+        assert(evidence.InsideRegion);
+        positionInsideRegion = evidence.InsideRegion;
+        destinationCellResident = false;
+        evidence.ExecutionReady = positionInsideRegion && destinationCellResident;
+        assert(PlayerRecoveryPolicy::Decide(evidence)
+            == PlayerRecoveryCandidateDecision::Defer);
+        destinationCellResident = true;
+        evidence.ExecutionReady = positionInsideRegion && destinationCellResident;
+        assert(PlayerRecoveryPolicy::Decide(evidence)
+            == PlayerRecoveryCandidateDecision::Relocate);
+        assert(policy.Consume(0x401));
+        assert(!policy.Consume(0x401));
+
+        assert(policy.Arm(0x402));
+        evidence.InsideRegion = false;
+        evidence.ExecutionReady = false;
+        assert(PlayerRecoveryPolicy::Decide(evidence)
+            == PlayerRecoveryCandidateDecision::Retire);
+        policy.Retire(0x402);
+        assert(policy.PendingCandidates().empty());
     }
 
     /** Keeps multiplayer wait timing native and limits bypass to proven standalone repeats. */

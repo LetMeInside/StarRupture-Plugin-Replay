@@ -11,11 +11,13 @@
 #include "Services/Gameplay/PlayerRestorationService.h"
 #include "plugin_helpers.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <type_traits>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -30,6 +32,9 @@
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 
+#define REPLAY_MAPPED_VALUE(Field, Object, Type) \
+    (*reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_pointer_t<decltype(Object)>>, const Type, Type>*>(NativeApi::Functions().Mapped.Field.In(Object)))
+
 namespace Replay
 {
 #ifdef _DEBUG
@@ -39,6 +44,7 @@ struct RecoveryDeferral
 {
     std::uint64_t Controller;
     const char* Reason;
+    std::chrono::steady_clock::time_point LastReport;
 };
 
 std::vector<RecoveryDeferral> RecoveryDeferrals;
@@ -46,19 +52,23 @@ std::vector<RecoveryDeferral> RecoveryDeferrals;
 /** Logs only changes to the blocking reason for a pending controller. */
 bool LogRecoveryDeferral(std::uint64_t controller, const char* reason)
 {
+    constexpr std::chrono::seconds reportPeriod(5);
+    const auto now = std::chrono::steady_clock::now();
     const auto found = std::find_if(RecoveryDeferrals.begin(), RecoveryDeferrals.end(),
         [controller](const RecoveryDeferral& item) { return item.Controller == controller; });
     if (found != RecoveryDeferrals.end())
     {
-        if (std::strcmp(found->Reason, reason) == 0)
+        if (std::strcmp(found->Reason, reason) == 0
+            && now - found->LastReport < reportPeriod)
         {
             return false;
         }
         found->Reason = reason;
+        found->LastReport = now;
     }
     else
     {
-        RecoveryDeferrals.push_back({ controller, reason });
+        RecoveryDeferrals.push_back({ controller, reason, now });
     }
     LOG_INFO("Replay: reconnect recovery deferred controller-id=%llu reason=%s",
         static_cast<unsigned long long>(controller), reason);
@@ -94,7 +104,13 @@ void PlayerRecoveryService::OnPlayerJoined(void* playerController, SDK::UWorld* 
     }
 
     const auto identity = reinterpret_cast<std::uintptr_t>(playerController);
-    (void)_policy.Arm(identity);
+    if (_policy.Arm(identity))
+    {
+#ifdef _DEBUG
+        LOG_INFO("Replay: reconnect recovery candidate armed controller-id=%llu reason=player-joined",
+            static_cast<unsigned long long>(identity));
+#endif
+    }
 }
 
 void PlayerRecoveryService::OnPlayerLeft(void* playerController)
@@ -130,9 +146,10 @@ void PlayerRecoveryService::Shutdown()
 
 bool PlayerRecoveryService::Observe(SDK::UWorld* world, std::uint64_t worldLoadIdentity,
     const AggregateOccupancySnapshot& snapshot,
-    const PlayerRecoveryDefinition* definition)
+    std::span<const PlayerRecoveryDefinition> definitions)
 {
-    if (!ReplayConfig::IsEnabled() || world == nullptr || worldLoadIdentity == 0 || definition == nullptr)
+    if (!ReplayConfig::IsEnabled() || world == nullptr || worldLoadIdentity == 0
+        || definitions.empty())
     {
         return false;
     }
@@ -155,9 +172,11 @@ bool PlayerRecoveryService::Observe(SDK::UWorld* world, std::uint64_t worldLoadI
 
     bool relocated = false;
     std::size_t pendingIndex = 0;
-    while (pendingIndex < _policy.PendingControllers().size())
+    while (pendingIndex < _policy.PendingCandidates().size())
     {
-        const std::uint64_t controllerIdentity = _policy.PendingControllers()[pendingIndex];
+        const PlayerRecoveryCandidate pendingCandidate =
+            _policy.PendingCandidates()[pendingIndex];
+        const std::uint64_t controllerIdentity = pendingCandidate.ControllerIdentity;
         const auto participant = std::find_if(snapshot.Participants.begin(),
             snapshot.Participants.end(), [controllerIdentity](const ParticipantOccupancy& candidate)
             {
@@ -170,9 +189,11 @@ bool PlayerRecoveryService::Observe(SDK::UWorld* world, std::uint64_t worldLoadI
         }
 
         const ParticipantOccupancy candidate = *participant;
+        const PlayerRecoveryDefinition* recoveryDefinition = nullptr;
         SDK::UFunction* teleportFunction = nullptr;
-        const PlayerRecoveryCandidateDecision decision = EvaluateCandidate(
-            world, *definition, candidate, &teleportFunction);
+        const PlayerRecoveryCandidateDecision decision = EvaluateCandidate(world,
+            definitions, candidate, pendingCandidate.QualifiedRegion,
+            &recoveryDefinition, &teleportFunction);
         if (decision == PlayerRecoveryCandidateDecision::Defer)
         {
             ++pendingIndex;
@@ -188,7 +209,7 @@ bool PlayerRecoveryService::Observe(SDK::UWorld* world, std::uint64_t worldLoadI
             SDK::USceneComponent* root = (*NativeApi::Functions().Mapped.ActorRootComponent.In(
                 candidate.Pawn));
             const SDK::FRotator rotation = root->K2_GetComponentRotation();
-            relocated = RelocatePlayer(candidate.Pawn, *definition, root, rotation,
+            relocated = RelocatePlayer(candidate.Pawn, *recoveryDefinition, root, rotation,
                 teleportFunction) || relocated;
         }
     }
@@ -196,7 +217,7 @@ bool PlayerRecoveryService::Observe(SDK::UWorld* world, std::uint64_t worldLoadI
     return relocated;
 }
 
-/** Finds one exact exit GUID and verifies its authored target cell is resident. */
+/** Finds the configured door only in its authored cell and independently checks the target cell. */
 bool PlayerRecoveryService::FindExitDoor(SDK::UWorld* world,
     const PlayerRecoveryDefinition& definition, SDK::ACrMegamachineDoor** door,
     bool* destinationLevelResident)
@@ -215,16 +236,30 @@ bool PlayerRecoveryService::FindExitDoor(SDK::UWorld* world,
     expectedGuid.C = static_cast<std::int32_t>(definition.ExitDoorGuid[2]);
     expectedGuid.D = static_cast<std::int32_t>(definition.ExitDoorGuid[3]);
     std::size_t matches = 0;
-    bool matchedCell = false;
     for (SDK::ULevel* level : (*NativeApi::Functions().Mapped.WorldLevels.In(world)))
     {
-        if (!FacilityInspection::IsLevelResidentInWorld(world, level))
+        if (level == nullptr
+            || (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) != world)
         {
             continue;
         }
 
         std::string cellName;
-        const bool hasCellName = FacilityInspection::GetLevelCellPackageName(level, &cellName);
+        if (!FacilityInspection::GetLevelCellPackageName(level, &cellName))
+        {
+            continue;
+        }
+
+        if (cellName == definition.DestinationCell)
+        {
+            *destinationLevelResident = true;
+        }
+
+        if (cellName != definition.ExitDoorCell)
+        {
+            continue;
+        }
+
         const auto* actors = NativeApi::Functions().LevelActorsField.In(level);
         if (actors == nullptr)
         {
@@ -248,24 +283,25 @@ bool PlayerRecoveryService::FindExitDoor(SDK::UWorld* world,
 
             ++matches;
             *door = candidate;
-            matchedCell = hasCellName && cellName == definition.ExitDoorCell;
         }
     }
 
-    if (matches != 1 || !matchedCell)
+    if (matches != 1)
     {
         *door = nullptr;
         return false;
     }
 
-    *destinationLevelResident = true;
     return true;
 }
 
-/** Admits only the exact pending participant after complete native ownership and root evidence. */
+/** Admits only restored pending players inside a region whose shared Control Room door is unpowered. */
 PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UWorld* world,
-    const PlayerRecoveryDefinition& definition,
-    const ParticipantOccupancy& participant, SDK::UFunction** teleportFunction)
+    std::span<const PlayerRecoveryDefinition> definitions,
+    const ParticipantOccupancy& participant,
+    const PlayerRecoveryDefinition* qualifiedRegion,
+    const PlayerRecoveryDefinition** recoveryDefinition,
+    SDK::UFunction** teleportFunction)
 {
     SDK::APlayerController* controller = participant.Controller;
     SDK::AActor* pawn = participant.Pawn;
@@ -294,72 +330,164 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
     }
 
     const SDK::FVector rootPosition = root->K2_GetComponentLocation();
-    double alignedU = 0.0;
-    double alignedV = 0.0;
     const bool rootPositionKnown = std::isfinite(rootPosition.X)
         && std::isfinite(rootPosition.Y) && std::isfinite(rootPosition.Z);
-    const bool insideRegion = rootPositionKnown && PlayerRecoveryPolicy::Contains(definition,
-        rootPosition.X, rootPosition.Y, rootPosition.Z, &alignedU, &alignedV);
+    bool insideRegion = false;
+    bool positionInsideRegion = false;
+    bool insideHorizontalRegion = false;
+    double alignedU = 0.0;
+    double alignedV = 0.0;
+    const PlayerRecoveryDefinition* matchedDefinition = nullptr;
+    if (rootPositionKnown)
+    {
+        if (qualifiedRegion != nullptr)
+        {
+            positionInsideRegion = PlayerRecoveryPolicy::Contains(*qualifiedRegion,
+                rootPosition.X, rootPosition.Y, rootPosition.Z, &alignedU, &alignedV,
+                &insideHorizontalRegion);
+            insideRegion = insideHorizontalRegion;
+            matchedDefinition = qualifiedRegion;
+        }
+        else
+        {
+            for (const PlayerRecoveryDefinition& definition : definitions)
+            {
+                bool horizontalMatch = false;
+                if (PlayerRecoveryPolicy::Contains(definition, rootPosition.X, rootPosition.Y,
+                    rootPosition.Z, &alignedU, &alignedV, &horizontalMatch))
+                {
+                    insideRegion = true;
+                    positionInsideRegion = true;
+                    insideHorizontalRegion = horizontalMatch;
+                    matchedDefinition = &definition;
+                    break;
+                }
+            }
+        }
+    }
 
+    const bool restorationComplete =
+        PlayerRestorationService::IsRestoredForController(controller, pawn);
+    const bool savedFacilityArrival =
+        PlayerRestorationService::HasArrivedAtSavedFacilityDestination(controller, pawn);
+    const PlayerRecoveryDefinition& evidenceDefinition = matchedDefinition != nullptr
+        ? *matchedDefinition : definitions.front();
     SDK::ACrMegamachineDoor* exitDoor = nullptr;
     bool destinationLevelResident = false;
-    const bool exitResolved = FindExitDoor(world, definition, &exitDoor,
+    const bool exitActorResolved = FindExitDoor(world, evidenceDefinition, &exitDoor,
         &destinationLevelResident);
-    const std::int32_t exitStateValue = exitResolved
-        ? static_cast<std::int32_t>(exitDoor->GetState()) : -1;
     PlayerRecoveryDoorEvidence doorEvidence = PlayerRecoveryDoorEvidence::Unknown;
-    if (exitResolved && exitStateValue
-        == static_cast<std::int32_t>(SDK::EDoorState::NoPower))
+    std::int32_t doorStateValue = -1;
+    auto* nativeGameState = static_cast<SDK::ACrGameStateBase*>(gameState);
+    if (nativeGameState != nullptr)
+    {
+        SDK::FGuid expectedGuid{};
+        expectedGuid.A = static_cast<std::int32_t>(evidenceDefinition.ExitDoorGuid[0]);
+        expectedGuid.B = static_cast<std::int32_t>(evidenceDefinition.ExitDoorGuid[1]);
+        expectedGuid.C = static_cast<std::int32_t>(evidenceDefinition.ExitDoorGuid[2]);
+        expectedGuid.D = static_cast<std::int32_t>(evidenceDefinition.ExitDoorGuid[3]);
+        auto& savedDoors = REPLAY_MAPPED_VALUE(MegamachineDoors, nativeGameState,
+            decltype(SDK::ACrGameStateBase::MegamachineDoors));
+        auto savedDoor = savedDoors.Find(expectedGuid, FacilityInspection::EqualGuid);
+        if (savedDoor != end(savedDoors))
+        {
+            const decltype(SDK::FMegamachineDoorSaveData::State_Outside)* savedState =
+                reinterpret_cast<const decltype(
+                    SDK::FMegamachineDoorSaveData::State_Outside)*>(
+                        NativeApi::Functions().Mapped.DoorOutsideState.In(
+                            &savedDoor->Value()));
+            if (savedState != nullptr)
+            {
+                doorStateValue = static_cast<std::int32_t>(*savedState);
+            }
+        }
+    }
+
+    if (exitActorResolved)
+    {
+        doorStateValue = static_cast<std::int32_t>(exitDoor->GetState());
+    }
+    if (doorStateValue == static_cast<std::int32_t>(SDK::EDoorState::NoPower))
     {
         doorEvidence = PlayerRecoveryDoorEvidence::NoPower;
     }
-    else if (exitResolved && exitStateValue >= static_cast<std::int32_t>(SDK::EDoorState::Opened)
-        && exitStateValue <= static_cast<std::int32_t>(SDK::EDoorState::Locked))
+    else if (doorStateValue >= static_cast<std::int32_t>(SDK::EDoorState::Opened)
+        && doorStateValue <= static_cast<std::int32_t>(SDK::EDoorState::Locked))
     {
         doorEvidence = PlayerRecoveryDoorEvidence::Other;
     }
 
     PlayerRecoveryEvidence evidence{};
     evidence.AuthoritativeWorld = GameplayAuthorityService::AllowsGameplayMutation(world);
-    evidence.RestorationComplete = PlayerRestorationService::IsRestoredForController(controller, pawn);
-    evidence.SavedFacilityArrival =
-        PlayerRestorationService::HasArrivedAtSavedFacilityDestination(controller, pawn);
+    evidence.RestorationComplete = restorationComplete;
+    evidence.SavedFacilityArrival = savedFacilityArrival;
     evidence.RootPositionKnown = rootPositionKnown;
     evidence.InsideRegion = insideRegion;
-    evidence.DestinationLevelResident = destinationLevelResident;
+    evidence.ExecutionReady = positionInsideRegion && destinationLevelResident;
     evidence.Door = doorEvidence;
+
+    if (qualifiedRegion == nullptr && matchedDefinition != nullptr
+        && evidence.AuthoritativeWorld
+        && (restorationComplete || savedFacilityArrival)
+        && doorEvidence == PlayerRecoveryDoorEvidence::NoPower)
+    {
+        if (_policy.RetainQualifiedRegion(participant.ParticipantIdentity, matchedDefinition))
+        {
+#ifdef _DEBUG
+            LOG_INFO("Replay: reconnect recovery eligibility retained controller-id=%llu reason=saved-arrival-inside-with-Control-Room-NoPower",
+                static_cast<unsigned long long>(participant.ParticipantIdentity));
+#endif
+        }
+    }
+
     const PlayerRecoveryCandidateDecision decision = PlayerRecoveryPolicy::Decide(evidence);
     if (decision != PlayerRecoveryCandidateDecision::Relocate)
     {
 #ifdef _DEBUG
         if (decision == PlayerRecoveryCandidateDecision::Defer)
         {
-            const char* reason = !evidence.RestorationComplete && !evidence.SavedFacilityArrival
-                ? "saved facility arrival or restoration evidence unresolved"
+            const char* reason = !restorationComplete && !savedFacilityArrival
+                ? "saved-position restoration unresolved"
                 : !rootPositionKnown ? "root position unavailable"
-                : doorEvidence == PlayerRecoveryDoorEvidence::Unknown ? "exact exit door unresolved"
-                : "destination cell not resident";
+                : doorEvidence == PlayerRecoveryDoorEvidence::Unknown
+                    ? "Control Room door state unresolved"
+                : !destinationLevelResident ? "destination cell not resident"
+                : "qualified recovery position temporarily outside vertical bounds";
             if (LogRecoveryDeferral(participant.ParticipantIdentity, reason))
             {
-                LOG_INFO("Replay: reconnect recovery evidence controller=%p pawn=%p restoration=%s saved-arrival=%s root-known=%s inside=%s door=%s actual-state=%d target-cell=%s",
-                    controller, pawn, evidence.RestorationComplete ? "yes" : "no",
-                    evidence.SavedFacilityArrival ? "yes" : "no", rootPositionKnown ? "yes" : "no",
-                    insideRegion ? "yes" : "no",
+                LOG_INFO("Replay: reconnect recovery evidence controller=%p pawn=%p restoration=%s saved-arrival=%s root-known=%s inside=%s execution-ready=%s door=%s actual-state=%d target-cell=%s",
+                    controller, pawn, restorationComplete ? "yes" : "no",
+                    savedFacilityArrival ? "yes" : "no", rootPositionKnown ? "yes" : "no",
+                    insideRegion ? "yes" : "no", evidence.ExecutionReady ? "yes" : "no",
                     doorEvidence == PlayerRecoveryDoorEvidence::Unknown ? "unknown"
                         : doorEvidence == PlayerRecoveryDoorEvidence::NoPower ? "NoPower" : "other",
-                    exitStateValue, destinationLevelResident ? "resident" : "unresolved");
+                    doorStateValue, destinationLevelResident ? "resident" : "unresolved");
             }
+        }
+        else
+        {
+            const char* reason = !evidence.AuthoritativeWorld
+                ? "world-not-authoritative"
+                : !insideRegion ? "restoration-resolved-outside-configured-regions"
+                : doorEvidence == PlayerRecoveryDoorEvidence::Other
+                    ? "shared-Control-Room-door-not-NoPower"
+                : "recovery-policy-retired-candidate";
+            LOG_INFO("Replay: reconnect recovery candidate retired controller-id=%llu reason=%s",
+                static_cast<unsigned long long>(participant.ParticipantIdentity), reason);
+            ClearRecoveryDeferral(participant.ParticipantIdentity);
         }
 #endif
         return decision;
     }
 
+    *recoveryDefinition = matchedDefinition;
     *teleportFunction = NativeApi::ResolveActorTeleport(pawn);
     if (*teleportFunction == nullptr)
     {
 #ifdef _DEBUG
         LogRecoveryDeferral(participant.ParticipantIdentity, "K2_TeleportTo reflected function unavailable");
 #endif
+        *recoveryDefinition = nullptr;
         return PlayerRecoveryCandidateDecision::Defer;
     }
 
@@ -369,7 +497,6 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
 #endif
     return PlayerRecoveryCandidateDecision::Relocate;
 }
-
 /** Uses mapped native parameters and validates the resulting root transform. */
 bool PlayerRecoveryService::RelocatePlayer(SDK::AActor* pawn,
     const PlayerRecoveryDefinition& definition, SDK::USceneComponent* root,

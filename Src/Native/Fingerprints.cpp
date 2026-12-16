@@ -124,7 +124,7 @@ namespace
     constexpr std::pair<std::string_view, PluginScanCandidate> HotfixBuild131596Locators[]{
 #ifdef MODLOADER_CLIENT_BUILD
         { "UCrRadiationBordersSubsystem::SetRadiationLevel",
-            { 131596, CandidateImageStamp, CandidateImageSize, nullptr, 0, 0, -1, 0x07867BD0 } },
+            { 131596, CandidateImageStamp, CandidateImageSize, nullptr, 0, 0, -1, 0x07873C80 } },
 #else
         { "UCrRadiationBordersSubsystem::SetRadiationLevel",
             { 131596, CandidateImageStamp, CandidateImageSize, nullptr, 0, 0, -1, 0x07117F80 } },
@@ -243,6 +243,8 @@ bool Fingerprints::ResolveMappedContracts(IPluginSelf* self,
         return false;
     }
     const bool worldFieldsResolved = ResolveMappedWorldContracts(self, scanner, addresses);
+    const bool subsystemLookupFieldsResolved =
+        ResolveMappedSubsystemLookupFields(self, scanner, addresses);
     const bool facilityFieldsResolved = ResolveMappedFacilityContracts(self, scanner, addresses);
     const bool inventoryFieldsResolved = ResolveMappedInventoryContracts(self, scanner, addresses);
     const bool parameterContractsResolved = VerifyNativeParameterLayouts(self, scanner, addresses);
@@ -255,6 +257,10 @@ bool Fingerprints::ResolveMappedContracts(IPluginSelf* self,
     const bool massSpawnerFieldsResolved = ResolveMassSpawnerFields(self, scanner, addresses);
     const bool mappedLayoutsValid = NativeApi::ValidateMappedFields(addresses, self);
     if (!worldFieldsResolved) ReportResolutionFailure(self, "world field mappings");
+    if (!subsystemLookupFieldsResolved)
+    {
+        ReportResolutionFailure(self, "SubsystemBlueprintLibrary.GetWorldSubsystem parameters");
+    }
     if (!facilityFieldsResolved) ReportResolutionFailure(self, "facility field mappings");
     if (!inventoryFieldsResolved) ReportResolutionFailure(self, "inventory field mappings");
     if (!parameterContractsResolved) ReportResolutionFailure(self, "native parameter mapping or ABI");
@@ -268,6 +274,7 @@ bool Fingerprints::ResolveMappedContracts(IPluginSelf* self,
     if (!mappedLayoutsValid) ReportResolutionFailure(self, "mapped field ABI validation");
     return worldFieldsResolved && facilityFieldsResolved && inventoryFieldsResolved
         && parameterContractsResolved && aggregateContractsResolved
+        && subsystemLookupFieldsResolved
         && massAdmissionFieldsResolved && pendingRequestFieldResolved
         && ordinarySpawnerFieldsResolved && liveDoorFieldResolved
         && foundableFieldResolved && massSpawnerFieldsResolved && mappedLayoutsValid;
@@ -760,6 +767,26 @@ bool Fingerprints::ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookSc
     static_cast<PluginFieldSpec&>(addresses.Mapped.RadiationBordersCurrentLevel) =
         radiationBordersCurrentLevel;
     static_cast<PluginFieldSpec&>(addresses.Mapped.ItemNeededToUnlock) = requiredCard;
+    return true;
+}
+
+bool Fingerprints::ResolveMappedSubsystemLookupFields(IPluginSelf* self,
+    IPluginHookScanner* scanner, ResolvedAddresses& addresses)
+{
+    auto size = SR_PARAMS_SIZE(SubsystemBlueprintLibrary, GetWorldSubsystem);
+    auto context = SR_PARAM(SubsystemBlueprintLibrary, GetWorldSubsystem, ContextObject);
+    auto subsystemClass = SR_PARAM(SubsystemBlueprintLibrary, GetWorldSubsystem, Class_0);
+    auto result = SR_PARAM(SubsystemBlueprintLibrary, GetWorldSubsystem, ReturnValue);
+    if (!PluginMap::ResolveFields(scanner, self, size, context, subsystemClass, result))
+    {
+        const PluginFieldSpec* fields[]{ &size, &context, &subsystemClass, &result };
+        ReportUnresolvedFields(self, fields, std::size(fields));
+        return false;
+    }
+    addresses.Mapped.GetWorldSubsystemSize = size;
+    addresses.Mapped.GetWorldSubsystemContext = context;
+    addresses.Mapped.GetWorldSubsystemClass = subsystemClass;
+    addresses.Mapped.GetWorldSubsystemReturn = result;
     return true;
 }
 
@@ -1398,8 +1425,6 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
     addresses.SetRadiationLevel = ResolveNativeAddress(scanner, self,
         "UCrRadiationBordersSubsystem::SetRadiationLevel", nullptr,
         PLUGIN_SCAN_FUNCTION_START);
-    const bool megamachinesSubsystemResolved = ResolveMegamachinesSubsystem(
-        self, scanner, addresses);
     const bool massAdmissionBindingsResolved = ResolveMassAdmission(self, scanner, addresses);
     const bool requestBindingsResolved = ResolvePendingRequest(self, scanner, addresses);
     const bool spawnerBindingsResolved = ResolveOrdinarySpawner(self, scanner, addresses);
@@ -1419,7 +1444,6 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         && addresses.NetConnectionCleanUp != 0
         && addresses.HasRequiredCard != 0
         && addresses.SetRadiationLevel != 0
-        && megamachinesSubsystemResolved
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
         && timelineDeviceBindingsResolved && centralCoreSpawnerBindingsResolved;
@@ -1434,22 +1458,11 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
     if (!foundableBindingsResolved) ReportResolutionFailure(self, "foundable bindings");
     if (!infectionBindingsResolved) ReportResolutionFailure(self, "infection bindings");
     if (!timelineDeviceBindingsResolved) ReportResolutionFailure(self, "timeline device bindings");
-    if (!megamachinesSubsystemResolved) ReportResolutionFailure(self,
-        "UWorld::GetSubsystem<UCrMegamachinesSubsystem>");
     if (!centralCoreSpawnerBindingsResolved) ReportResolutionFailure(self, "Mass spawner bindings");
 #ifdef _DEBUG
     addresses.RequiredReady = ResolveDebugTimers(self, scanner, addresses) && addresses.RequiredReady;
 #endif
     return addresses.RequiredReady;
-}
-
-bool Fingerprints::ResolveMegamachinesSubsystem(IPluginSelf* self,
-    IPluginHookScanner* scanner, ResolvedAddresses& addresses)
-{
-    addresses.GetCrMegamachinesSubsystem = ResolveNativeAddress(scanner, self,
-        "UWorld::GetSubsystem<UCrMegamachinesSubsystem>", nullptr,
-        PLUGIN_SCAN_FUNCTION_START);
-    return addresses.GetCrMegamachinesSubsystem != 0;
 }
 
 bool Fingerprints::ResolveFoundableMass(IPluginSelf* self, IPluginHookScanner* scanner,
