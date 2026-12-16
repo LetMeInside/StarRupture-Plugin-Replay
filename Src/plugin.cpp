@@ -6,6 +6,7 @@
 #include "Config/Config.h"
 #include "Services/Facility/FacilityLifecycle.h"
 #include "Services/Progression/KeycardInterception.h"
+#include "Services/Progression/RadiationProtectionService.h"
 #include "Services/Facility/FacilityEventBridge.h"
 #include "Services/Facility/GameplayCompletionService.h"
 #ifdef MODLOADER_CLIENT_BUILD
@@ -242,6 +243,24 @@ extern "C"
         }
 #endif
 
+        if (!Replay::RadiationProtectionService::Initialize(g_self))
+        {
+            LOG_ERROR("Replay: initialization failed at stage: required native radiation protection hook");
+            Replay::KeycardInterception::Shutdown(g_self);
+            Replay::FE1VacancyOccupancyProvider::Shutdown();
+            Replay::GameplayCompletionService::Shutdown();
+#ifdef MODLOADER_CLIENT_BUILD
+            Replay::CompletionPresentation::Shutdown();
+#endif
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
+        }
+
         s_runtimeStarted = true;
         ReplayConfig::StartListening(g_self);
         LOG_INFO("Replay: initialization complete");
@@ -262,6 +281,7 @@ extern "C"
         if (s_runtimeStarted)
         {
             s_runtimeStarted = false;
+            Replay::RadiationProtectionService::Shutdown(g_self);
             Replay::CompletionPresentationNetwork::Shutdown();
             Replay::FE1VacancyOccupancyProvider::Shutdown();
 #ifdef _DEBUG

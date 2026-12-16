@@ -311,6 +311,8 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.EnemySpawnerFragmentType = reinterpret_cast<EnemySpawnerFragmentTypeFunction>(addresses.EnemySpawnerFragmentType);
     candidate.UnregisterExecutedSpawnerGuid = reinterpret_cast<UnregisterExecutedSpawnerGuidFunction>(addresses.UnregisterExecutedSpawnerGuid);
     candidate.HasRequiredCard = reinterpret_cast<HasRequiredCardFunction>(addresses.HasRequiredCard);
+    candidate.SetRadiationLevel = reinterpret_cast<SetRadiationLevelFunction>(
+        addresses.SetRadiationLevel);
     candidate.GetMassSaveSubsystem = reinterpret_cast<GetMassSaveSubsystemFunction>(addresses.GetMassSaveSubsystem);
     candidate.SaveInfectionActorRawData = reinterpret_cast<SaveInfectionActorRawDataFunction>(addresses.SaveInfectionActorRawData);
     candidate.ConstructMapHelper = reinterpret_cast<ConstructMapHelperFunction>(addresses.ConstructMapHelper);
@@ -433,6 +435,8 @@ bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions, 
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrGameStateBase::MegamachineTimelineDevices)>(functions.Mapped.MegamachineTimelineDevices, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState)>(functions.Mapped.ForgottenEngineState, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated)>(functions.Mapped.RadiationLevel, self) && fieldsValid;
+    fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrRadiationBordersSubsystem::CurrentRadiationLevel)>(
+        functions.Mapped.RadiationBordersCurrentLevel, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock)>(functions.Mapped.ItemNeededToUnlock, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Inside)>(functions.Mapped.DoorInsideState, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineDoorSaveData::State_Outside)>(functions.Mapped.DoorOutsideState, self) && fieldsValid;
@@ -572,7 +576,8 @@ bool NativeApi::AreGameplayBindingsComplete(const NativeFunctions& functions)
         { "UMassEnemyAiHandlerSubsystem::GetActiveAiCount", functions.GetSpawnerActiveAiCount != nullptr },
         { "FMassEnemySpawnerFragment::StaticStruct", functions.EnemySpawnerFragmentType != nullptr },
         { "UMassEnemySpawnSubsystem::UnregisterExecutedMassEnemySpawnerGuid", functions.UnregisterExecutedSpawnerGuid != nullptr },
-        { "ACrMegamachineDoor::HasRequiredCard", functions.HasRequiredCard != nullptr }
+        { "ACrMegamachineDoor::HasRequiredCard", functions.HasRequiredCard != nullptr },
+        { "UCrRadiationBordersSubsystem::SetRadiationLevel", functions.SetRadiationLevel != nullptr }
     };
     return CheckNativeBindings(bindings, std::size(bindings));
 }

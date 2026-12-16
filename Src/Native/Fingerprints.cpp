@@ -122,6 +122,13 @@ namespace
         "48 89 5C 24 08 48 89 54 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 E8 ?? ?? ?? ?? 84 C0 75 ?? 4C 8D";
 
     constexpr std::pair<std::string_view, PluginScanCandidate> HotfixBuild131596Locators[]{
+#ifdef MODLOADER_CLIENT_BUILD
+        { "UCrRadiationBordersSubsystem::SetRadiationLevel",
+            { 131596, CandidateImageStamp, CandidateImageSize, nullptr, 0, 0, -1, 0x07867BD0 } },
+#else
+        { "UCrRadiationBordersSubsystem::SetRadiationLevel",
+            { 131596, CandidateImageStamp, CandidateImageSize, nullptr, 0, 0, -1, 0x07117F80 } },
+#endif
         { "UMassEnemyAiHandlerSubsystem::GetActiveAiCount",
             { 131596, CandidateImageStamp, CandidateImageSize,
                 "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 ?? ?? ?? ?? 4C 8B C3 48 8D 4E 30 8B D0 E8 ?? ?? ?? ?? 83 F8 FF 75 ?? 48 8D 05 ?? ?? ?? ?? 41 B9 A9 00 00",
@@ -727,14 +734,18 @@ bool Fingerprints::ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookSc
     auto radiation = SR_FIELD(
         decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated),
         ACrMapMenuDataReplicationHelper, CurrentRadiationLevelReplicated, 0);
+    auto radiationBordersCurrentLevel = SR_FIELD(
+        decltype(SDK::UCrRadiationBordersSubsystem::CurrentRadiationLevel),
+        UCrRadiationBordersSubsystem, CurrentRadiationLevel, 0);
     auto requiredCard = SR_FIELD(decltype(SDK::ACrMegamachineMainEngine::ItemNeededToUnlock),
         ACrMegamachineMainEngine, ItemNeededToUnlock, 0);
     if (!PluginMap::ResolveFields(scanner, self, forgottenHelper, mapMenuHelper, doors,
-        customData, timelineDevices, forgottenState, radiation, requiredCard))
+        customData, timelineDevices, forgottenState, radiation,
+        radiationBordersCurrentLevel, requiredCard))
     {
         const PluginFieldSpec* fields[]{
             &forgottenHelper, &mapMenuHelper, &doors, &customData, &timelineDevices,
-            &forgottenState, &radiation, &requiredCard
+            &forgottenState, &radiation, &radiationBordersCurrentLevel, &requiredCard
         };
         ReportUnresolvedFields(self, fields, std::size(fields));
         return false;
@@ -746,6 +757,8 @@ bool Fingerprints::ResolveMappedGameStateFields(IPluginSelf* self, IPluginHookSc
     static_cast<PluginFieldSpec&>(addresses.Mapped.MegamachineTimelineDevices) = timelineDevices;
     static_cast<PluginFieldSpec&>(addresses.Mapped.ForgottenEngineState) = forgottenState;
     static_cast<PluginFieldSpec&>(addresses.Mapped.RadiationLevel) = radiation;
+    static_cast<PluginFieldSpec&>(addresses.Mapped.RadiationBordersCurrentLevel) =
+        radiationBordersCurrentLevel;
     static_cast<PluginFieldSpec&>(addresses.Mapped.ItemNeededToUnlock) = requiredCard;
     return true;
 }
@@ -1382,6 +1395,9 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         "ACrMegamachineDoor::HasRequiredCard",
         "48 89 5C 24 10 57 48 83 EC 20 48 8B B9 78 03 00 00 48 8B D9 48 85 FF 74 ?? E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8D 50 30 48 63 40 38 3B 47 38",
         PLUGIN_SCAN_FUNCTION_START);
+    addresses.SetRadiationLevel = ResolveNativeAddress(scanner, self,
+        "UCrRadiationBordersSubsystem::SetRadiationLevel", nullptr,
+        PLUGIN_SCAN_FUNCTION_START);
     const bool megamachinesSubsystemResolved = ResolveMegamachinesSubsystem(
         self, scanner, addresses);
     const bool massAdmissionBindingsResolved = ResolveMassAdmission(self, scanner, addresses);
@@ -1402,11 +1418,16 @@ bool Fingerprints::ResolveRequired(IPluginSelf* self, IPluginHookScanner* scanne
         && addresses.PreLoginAsync != 0
         && addresses.NetConnectionCleanUp != 0
         && addresses.HasRequiredCard != 0
+        && addresses.SetRadiationLevel != 0
         && megamachinesSubsystemResolved
         && spawnerBindingsResolved && massAdmissionBindingsResolved
         && requestBindingsResolved && foundableBindingsResolved && infectionBindingsResolved
         && timelineDeviceBindingsResolved && centralCoreSpawnerBindingsResolved;
     if (!addresses.RequiredReady) ReportResolutionFailure(self, "ResolveRequired");
+    if (addresses.SetRadiationLevel == 0)
+    {
+        ReportResolutionFailure(self, "UCrRadiationBordersSubsystem::SetRadiationLevel");
+    }
     if (!massAdmissionBindingsResolved) ReportResolutionFailure(self, "Mass admission bindings");
     if (!requestBindingsResolved) ReportResolutionFailure(self, "pending request bindings");
     if (!spawnerBindingsResolved) ReportResolutionFailure(self, "ordinary spawner bindings");

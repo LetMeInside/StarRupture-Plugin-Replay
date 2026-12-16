@@ -60,6 +60,7 @@ struct MappedReplayFields
     PluginField<void> MegamachineDevicesCustomData;
     PluginField<void> MegamachineTimelineDevices;
     PluginField<void> RadiationLevel;
+    PluginField<std::int32_t> RadiationBordersCurrentLevel;
     PluginField<void> ItemNeededToUnlock;
     PluginField<void> TimelineCurrentState;
     PluginField<void> SimpleItemCount;
@@ -156,6 +157,7 @@ struct ResolvedAddresses
     std::uintptr_t EnemySpawnerFragmentType = 0;
     std::uintptr_t UnregisterExecutedSpawnerGuid = 0;
     std::uintptr_t HasRequiredCard = 0;
+    std::uintptr_t SetRadiationLevel = 0;
     std::uintptr_t GetCharacterPlayerSaveData = 0;
     std::uintptr_t LoadPlayerCharacterData = 0;
     std::uintptr_t PreLoginAsync = 0;

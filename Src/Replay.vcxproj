@@ -136,6 +136,8 @@
     <ClInclude Include="Facilities\FE1\FE1CompletedSavePolicy.h" />
     <ClInclude Include="Services\Facility\FacilityResetCoordinator.h" />
     <ClInclude Include="Services\Progression\KeycardInterception.h" />
+    <ClInclude Include="Services\Progression\RadiationProtectionPolicy.h" />
+    <ClInclude Include="Services\Progression\RadiationProtectionService.h" />
     <ClInclude Include="Facilities\FE1\FE1Completion.h" />
     <ClInclude Include="Services\Presentation\CompletionArtwork.h" />
     <ClInclude Include="Services\Presentation\CompletionPresentation.h" />
@@ -194,6 +196,7 @@
     <ClCompile Include="Facilities\FE1\FE1Progression.cpp" />
     <ClCompile Include="Services\Facility\FacilityResetCoordinator.cpp" />
     <ClCompile Include="Services\Progression\KeycardInterception.cpp" />
+    <ClCompile Include="Services\Progression\RadiationProtectionService.cpp" />
     <ClCompile Include="Services\Regeneration\FoundableRegeneration.cpp" />
     <ClCompile Include="Services\Regeneration\InfectionRegeneration.cpp" />
     <ClCompile Include="Services\Regeneration\TimelineDeviceRegeneration.cpp" />

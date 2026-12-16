@@ -1,4 +1,4 @@
-# Checks Milestone 1 source contracts that are independently testable without a production build.
+# Checks native lifecycle and radiation source contracts without a production build.
 param()
 $ErrorActionPreference = 'Stop'
 $solutionRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -15,6 +15,12 @@ $runtimeState = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facili
 $vacancyLifecycle = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facility\FacilityVacancyLifecycle.cpp') -Raw
 $network = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Presentation\CompletionPresentationNetwork.cpp') -Raw
 $networkProtocol = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Presentation\CompletionPresentationProtocol.h') -Raw
+$radiationService = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Progression\RadiationProtectionService.cpp') -Raw
+$radiationPolicy = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Progression\RadiationProtectionPolicy.h') -Raw
+$fingerprints = Get-Content -LiteralPath (Join-Path $sourceRoot 'Native\Fingerprints.cpp') -Raw
+$nativeApi = Get-Content -LiteralPath (Join-Path $sourceRoot 'Native\NativeApi.cpp') -Raw
+$plugin = Get-Content -LiteralPath (Join-Path $sourceRoot 'plugin.cpp') -Raw
+$project = Get-Content -LiteralPath (Join-Path $solutionRoot 'Src\Replay.vcxproj') -Raw
 
 function Assert-FE1SourceMatch([string] $Source, [string] $Pattern, [string] $Failure)
 {
@@ -115,6 +121,19 @@ Assert-FE1SourceMatch $vacancyLifecycle 'VacancyFailureLatched = false;' 'A new 
 Assert-FE1SourceMatch $coordinator 'automatic retries latched for this world load' 'Failure-latch diagnostics must match the world-load lifetime.'
 Assert-FE1SourceAbsent $coordinator 'latched for this process' 'Failure-latch diagnostics must not claim process-lifetime persistence.'
 Assert-FE1SourceAbsent $finale 'PrepareIncompleteReplayRestoration|ResumePendingFinaleHandoff|BeginFinaleContinuation|PrepareFinaleReplayForWorld|ObserveReplayCellResidency|CommitUnloadedFinaleRecord|ResidentParent|ResidentChild|SetResidentStation' 'The finale service must contain no deferred resident restoration path.'
+
+Assert-FE1SourceMatch $radiationPolicy 'return requestedLevel < currentLevel;' 'Radiation protection must suppress only lower requests.'
+Assert-FE1SourceMatch $radiationService 'Mapped\.RadiationBordersCurrentLevel\.In\(\s*subsystem\s*\)' 'The radiation guard must read the mapped field from the actual detour subsystem.'
+Assert-FE1SourceMatch $radiationService 'ShouldSuppressDecrease\(current, requestedLevel\)[\s\S]{0,300}return;[\s\S]{0,180}_original\(subsystem, requestedLevel\);' 'The detour must suppress lower requests and forward equal or higher requests unchanged.'
+Assert-FE1SourceMatch $radiationService 'current=%d requested=%d' 'Release diagnostics must report both levels for suppressed reductions.'
+Assert-FE1SourceAbsent $radiationService 'SetRadiationLevelImmediately|ReplayConfig|FacilityLifecycle|FirstPlaythrough|SubsequentPlaythrough|Cooldown|Occupancy' 'Radiation protection must remain independent of other Replay gameplay state and leave save restoration untouched.'
+Assert-FE1SourceMatch $fingerprints 'SR_FIELD\([\s\S]{0,200}UCrRadiationBordersSubsystem, CurrentRadiationLevel, 0\)' 'The native current radiation field must use the mapped field contract.'
+Assert-FE1SourceMatch $fingerprints 'UCrRadiationBordersSubsystem::SetRadiationLevel"[\s\S]{0,180}0x07867BD0' 'Client CL-131596 setter locator must use the approved native address.'
+Assert-FE1SourceMatch $fingerprints 'UCrRadiationBordersSubsystem::SetRadiationLevel"[\s\S]{0,180}0x07117F80' 'Server CL-131596 setter locator must use the approved native address.'
+Assert-FE1SourceMatch $nativeApi 'UCrRadiationBordersSubsystem::SetRadiationLevel", functions\.SetRadiationLevel != nullptr' 'Radiation setter must participate in required native binding readiness.'
+Assert-FE1SourceMatch $plugin 'RadiationProtectionService::Initialize\(g_self\)' 'Radiation protection must be initialized in production startup.'
+Assert-FE1SourceMatch $plugin 'RadiationProtectionService::Shutdown\(g_self\)' 'Radiation protection hook must retire during plugin shutdown.'
+Assert-FE1SourceMatch $project 'Services\\Progression\\RadiationProtectionService\.cpp' 'Production project must compile the radiation hook implementation.'
 
 $removedArchitecture = 'PrepareIncompleteReplayRestoration|ResumePendingFinaleHandoff|BeginFinaleContinuation|PrepareFinaleReplayForWorld|ObserveReplayCellResidency|CommitUnloadedFinaleRecord|IncompleteReplayRestoration|FinaleRecovery|FinaleRestorationGeneration|BorrowedFinaleLevel|QueuedFinaleActorInitialization|PristineParent|PristineChild|ResidentParentTimeline|ResidentChildTimeline|RestorationHandoff'
 Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Include '*.cpp','*.h' | ForEach-Object {

@@ -49,6 +49,7 @@ namespace SDK
     class UMassEnemyAiHandlerSubsystem;
     class UMassEnemySpawnSubsystem;
     class UCrMegamachinesSubsystem;
+    class UCrRadiationBordersSubsystem;
     class UMassEntitySubsystem;
     class UObject;
     class UPackage;
@@ -140,6 +141,8 @@ public:
     using EnemySpawnerFragmentTypeFunction = SDK::UScriptStruct*(__fastcall*)();
     using UnregisterExecutedSpawnerGuidFunction = bool(__fastcall*)(SDK::UMassEnemySpawnSubsystem*, SDK::FGuid);
     using HasRequiredCardFunction = bool(__fastcall*)(SDK::ACrMegamachineDoor*);
+    using SetRadiationLevelFunction = void(__fastcall*)(
+        SDK::UCrRadiationBordersSubsystem*, std::int32_t);
     using GetMassSaveSubsystemFunction = SDK::UCrMassSaveSubsystem*(__fastcall*)(const SDK::UWorld*);
     using FoundableGetIdsFunction = SDK::UCrMassPersistentIDSubsystem*(__fastcall*)(const SDK::UWorld*);
     using FoundableGetItemsFunction = SDK::UAuItemDataBaseSubsystem*(__fastcall*)(const SDK::UWorld*);
@@ -201,6 +204,7 @@ public:
         EnemySpawnerFragmentTypeFunction EnemySpawnerFragmentType = nullptr;
         UnregisterExecutedSpawnerGuidFunction UnregisterExecutedSpawnerGuid = nullptr;
         HasRequiredCardFunction HasRequiredCard = nullptr;
+        SetRadiationLevelFunction SetRadiationLevel = nullptr;
         GetMassSaveSubsystemFunction GetMassSaveSubsystem = nullptr;
         FoundableGetIdsFunction FoundableGetIds = nullptr;
         FoundableGetItemsFunction FoundableGetItems = nullptr;

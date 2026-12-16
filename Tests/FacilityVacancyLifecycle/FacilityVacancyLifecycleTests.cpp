@@ -4,6 +4,7 @@
 #include "Services/Facility/FacilityVacancyLifecycle.h"
 #include "Services/Facility/CompletionWaitPolicy.h"
 #include "Services/Gameplay/PlayerRecoveryPolicy.h"
+#include "Services/Progression/RadiationProtectionPolicy.h"
 #include "Services/Gameplay/PlayerRestorationWorldPolicy.h"
 #include "Services/Gameplay/ConnectionAdmissionPolicy.h"
 #include "Facilities/FE1/FE1PlayerRecoveryCatalog.h"
@@ -54,10 +55,24 @@ public:
         TestCompletionTextRequiresKnownClassification();
         TestPlaythroughStateSnapshotValidation();
         TestOrdinarySpawnerResetSelection();
+        TestMonotonicRadiationProtection();
         return true;
     }
 
 private:
+    /** Exercises the same production comparison used by the native setter detour. */
+    static void TestMonotonicRadiationProtection()
+    {
+        using Policy = Replay::RadiationProtectionPolicy;
+        assert(!Policy::ShouldSuppressDecrease(0, 1));
+        assert(Policy::ShouldSuppressDecrease(1, 0));
+        assert(!Policy::ShouldSuppressDecrease(1, 1));
+        assert(!Policy::ShouldSuppressDecrease(1, 2));
+        assert(Policy::ShouldSuppressDecrease(2, 1));
+        assert(!Policy::ShouldSuppressDecrease(2, 3));
+        assert(Policy::ShouldSuppressDecrease(3, 1));
+    }
+
     /** Exercises the four-input native completion predicate and inconsistent evidence. */
     static void TestCompletedStationSemanticPolicy()
     {
