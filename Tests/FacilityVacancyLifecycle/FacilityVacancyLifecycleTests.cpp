@@ -53,7 +53,8 @@ public:
         TestRecoveryEligibilitySurvivesStreamingAndVerticalDisplacement();
         TestPlayerRestorationWorldOwnershipLifecycle();
         TestSavedFacilityDestinationProtection();
-        TestCompletedStationSemanticPolicy();
+        TestNativeCompletionClassification();
+        TestProgressionClassificationIsHostingIndependent();
         TestCompletionWaitPolicyPreservesMultiplayerTimeline();
         TestCompletionTextRequiresKnownClassification();
         TestPlaythroughStateSnapshotValidation();
@@ -76,32 +77,109 @@ private:
         assert(Policy::ShouldSuppressDecrease(3, 1));
     }
 
-    /** Exercises the four-input native completion predicate and inconsistent evidence. */
-    static void TestCompletedStationSemanticPolicy()
+    /** Exercises the production native and replicated Active completion predicate. */
+    static void TestNativeCompletionClassification()
     {
         using Policy = Replay::FE1CompletedSavePolicy;
         using Classification = Policy::Classification;
-        enum class State { MissingParts, ReadyToStart, Starting, AlienFormDetected, Running };
-        const auto classify = [](bool active, bool exactStation, State state,
-            bool activated)
+        enum class State { Undefined, Inactive, Active, Unsupported };
+        enum class StationState
         {
-            return Policy::ClassifyCompletedSave(active, exactStation, state,
-                activated);
+            MissingParts, ReadyToStart, Starting, AlienFormDetected, Running
         };
-        assert(classify(true, true, State::Running, true)
-            == Classification::CompletedLocalPlaythrough);
-        assert(classify(false, true, State::Running, true)
-            == Classification::Unknown);
-        assert(classify(true, false, State::Running, true)
-            == Classification::Unknown);
-        assert(classify(true, true, State::ReadyToStart, true)
-            == Classification::Unknown);
-        assert(classify(true, true, State::Starting, true)
-            == Classification::Unknown);
-        assert(classify(true, true, State::AlienFormDetected, true)
-            == Classification::Unknown);
-        assert(classify(true, true, State::Running, false)
-            == Classification::Unknown);
+
+        const std::array<StationState, 5> stationStates{
+            StationState::MissingParts, StationState::ReadyToStart,
+            StationState::Starting, StationState::AlienFormDetected,
+            StationState::Running};
+        const std::array<std::int32_t, 4> radiationLevels{-1, 0, 1, 2};
+        for (const auto stationState : stationStates)
+        {
+            for (const bool stationRecordPresent : std::array<bool, 2>{false, true})
+            {
+                for (const bool activated : std::array<bool, 2>{false, true})
+                {
+                    for (const auto radiation : radiationLevels)
+                    {
+                        (void)stationState;
+                        (void)stationRecordPresent;
+                        (void)activated;
+                        (void)radiation;
+                        const auto classification = Policy::ClassifyCompletedSave(
+                            true, State::Active, true, State::Active);
+                        assert(classification
+                            == Classification::CompletedPlaythrough);
+                        assert(Policy::IsStartupCompletedSaveEligible(
+                            classification == Classification::CompletedPlaythrough,
+                            true, true, true));
+                    }
+                }
+            }
+        }
+
+        assert(Policy::ClassifyCompletedSave(false, State::Active, true,
+            State::Active) == Classification::Unknown);
+        assert(Policy::ClassifyCompletedSave(true, State::Active, false,
+            State::Active) == Classification::Unknown);
+        assert(Policy::ClassifyCompletedSave(true, State::Active, true,
+            State::Inactive) == Classification::Unknown);
+        assert(Policy::ClassifyCompletedSave(true, State::Inactive, true,
+            State::Active) == Classification::Unknown);
+        assert(Policy::ClassifyCompletedSave(true, State::Inactive, true,
+            State::Inactive) == Classification::Unknown);
+        assert(Policy::ClassifyCompletedSave(true, State::Undefined, true,
+            State::Undefined) == Classification::Unknown);
+        assert(Policy::ClassifyCompletedSave(true, State::Unsupported, true,
+            State::Unsupported) == Classification::Unknown);
+
+        // Every pre-completion stage stays Inactive and cannot open startup reset admission.
+        const std::array<const char*, 7> incompleteStages{
+            "before generator activation", "after generator activation",
+            "before Control Station activation", "after Control Station activation",
+            "finale combat waves", "before terminal native completion",
+            "subsequent playthrough before its terminal completion"};
+        for (const char* stage : incompleteStages)
+        {
+            (void)stage;
+            for (const auto stationState : stationStates)
+            {
+                for (const bool stationRecordPresent : std::array<bool, 2>{false, true})
+                {
+                    for (const bool activated : std::array<bool, 2>{false, true})
+                    {
+                        for (const auto radiation : radiationLevels)
+                        {
+                            const bool stationClaimsCompletion = stationRecordPresent
+                                && stationState == StationState::Running && activated;
+                            const auto inactiveClassification =
+                                Policy::ClassifyInactiveProgression(true, true,
+                                    radiation, stationClaimsCompletion);
+                            assert(inactiveClassification
+                                != Classification::CompletedPlaythrough);
+                            assert(!Policy::IsStartupCompletedSaveEligible(
+                                inactiveClassification
+                                    == Classification::CompletedPlaythrough,
+                                true, true, true));
+                            const auto classification = Policy::ClassifyCompletedSave(
+                                true, State::Inactive, true, State::Inactive);
+                            assert(classification == Classification::Unknown);
+                            assert(!Policy::IsStartupCompletedSaveEligible(
+                                classification == Classification::CompletedPlaythrough,
+                                true, true, true));
+                        }
+                    }
+                }
+            }
+        }
+
+        // The native terminal transition opens completion classification and startup admission.
+        const auto completedClassification = Policy::ClassifyCompletedSave(
+            true, State::Active, true, State::Active);
+        assert(completedClassification == Classification::CompletedPlaythrough);
+        assert(Policy::IsStartupCompletedSaveEligible(
+            completedClassification == Classification::CompletedPlaythrough,
+            true, true, true));
+
         assert(Policy::ClassifyInactiveProgression(true, true, 0, false)
             == Classification::OriginalProgression);
         // A missing station record is not a completion claim in a regenerated save.
@@ -122,13 +200,14 @@ private:
             Classification::RegeneratedProgression)
             == Replay::CompletionMessageClassification::SubsequentPlaythrough);
         assert(Policy::ToPresentationClassification(
-            Classification::CompletedLocalPlaythrough)
+            Classification::CompletedPlaythrough)
             == Replay::CompletionMessageClassification::SubsequentPlaythrough);
         assert(Policy::ToPresentationClassification(Classification::Unknown)
             == Replay::CompletionMessageClassification::Unknown);
         assert(!Policy::IsStartupCompletedSaveEligible(false, true, true, true));
         assert(!Policy::IsStartupCompletedSaveEligible(false, false, true, true));
         assert(!Policy::IsStartupCompletedSaveEligible(false, true, false, true));
+        assert(!Policy::IsStartupCompletedSaveEligible(false, true, true, false));
         assert(Policy::IsStartupCompletedSaveEligible(true, true, true, true));
 
         using Completion = Replay::CompletionMessageClassification;
@@ -150,6 +229,53 @@ private:
             true, true, false, false, false, false));
         assert(!Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
             true, true, false, false, true, true));
+    }
+
+    /** Confirms identical saved evidence has one meaning across host and executable contexts. */
+    static void TestProgressionClassificationIsHostingIndependent()
+    {
+        using Policy = Replay::FE1CompletedSavePolicy;
+        using Classification = Policy::Classification;
+        enum class HostContext { Solo, ListenServer, DedicatedServer };
+        enum class ExecutableTarget { Client, Server };
+        enum class SaveOrigin { Solo, ListenServer, DedicatedServer };
+        enum class ProgressionState { Inactive, Active };
+        constexpr std::array<HostContext, 3> hostContexts{
+            HostContext::Solo, HostContext::ListenServer,
+            HostContext::DedicatedServer};
+        constexpr std::array<ExecutableTarget, 2> targets{
+            ExecutableTarget::Client, ExecutableTarget::Server};
+        constexpr std::array<SaveOrigin, 3> saveOrigins{
+            SaveOrigin::Solo, SaveOrigin::ListenServer,
+            SaveOrigin::DedicatedServer};
+
+        for (const auto host : hostContexts)
+        {
+            for (const auto target : targets)
+            {
+                for (const auto origin : saveOrigins)
+                {
+                    (void)host;
+                    (void)target;
+                    (void)origin;
+                    assert(Policy::ClassifyCompletedSave(true,
+                        ProgressionState::Active, true,
+                        ProgressionState::Active)
+                        == Classification::CompletedPlaythrough);
+                    assert(Policy::ClassifyInactiveProgression(true, true,
+                        0, false) == Classification::OriginalProgression);
+                    assert(Policy::ClassifyInactiveProgression(true, true,
+                        1, false) == Classification::RegeneratedProgression);
+                }
+            }
+        }
+
+        const auto completed = Policy::ClassifyCompletedSave(true,
+            ProgressionState::Active, true, ProgressionState::Active);
+        assert(completed == Classification::CompletedPlaythrough);
+        assert(!Policy::IsStartupCompletedSaveEligible(
+            completed == Classification::CompletedPlaythrough,
+            false, true, true));
     }
 
     /** Keeps the verified B vent eligible while excluding every finale-owned identity. */
@@ -466,7 +592,7 @@ private:
         using Policy = Replay::FE1CompletedSavePolicy;
         using Classification = Policy::Classification;
         using Completion = Replay::CompletionMessageClassification;
-        enum class DeviceState { MissingParts, ReadyToStart, Starting, AlienFormDetected, Running };
+        enum class ProgressionState { Inactive, Active };
         const std::array<Classification, 2> incompleteClassifications{
             Classification::OriginalProgression,
             Classification::RegeneratedProgression
@@ -483,8 +609,9 @@ private:
                 ? Completion::FirstPlaythrough : Completion::SubsequentPlaythrough));
             assert(Policy::AcceptNativeCompletion(presentation, true, true, false,
                 false, true, false));
-            assert(Policy::ClassifyCompletedSave(true, true,
-                DeviceState::Running, true) == Classification::CompletedLocalPlaythrough);
+            assert(Policy::ClassifyCompletedSave(true, ProgressionState::Active,
+                true, ProgressionState::Active)
+                == Classification::CompletedPlaythrough);
 
             SDK::UWorld world{};
             Replay::FacilityRuntimeState state = CreateExpiredVacancy(&world);

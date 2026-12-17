@@ -1,4 +1,4 @@
-/** Classifies FE1 completion from the native progression and station evidence. */
+/** Classifies FE1 progression from authoritative native and replicated state. */
 #pragma once
 
 #include "Facilities/FacilityDefinition.h"
@@ -15,19 +15,20 @@ public:
     enum class Classification
     {
         OriginalProgression = 0,
-        CompletedLocalPlaythrough = 1,
+        CompletedPlaythrough = 1,
         RegeneratedProgression = 2,
         Unknown = 3
     };
 
-    /** Requires native global completion and the exact activated Running station record. */
+    /** Accepts only known, consistent native and replicated Active progression. */
     template <typename State>
-    static Classification ClassifyCompletedSave(bool globalActive,
-        bool exactStationRecord, State state, bool activated)
+    static Classification ClassifyCompletedSave(bool nativeStateKnown,
+        State nativeState, bool replicationHelperAvailable, State replicatedState)
     {
-        if (globalActive && exactStationRecord && activated && state == State::Running)
+        if (nativeStateKnown && replicationHelperAvailable
+            && nativeState == State::Active && replicatedState == State::Active)
         {
-            return Classification::CompletedLocalPlaythrough;
+            return Classification::CompletedPlaythrough;
         }
 
         return Classification::Unknown;
@@ -62,7 +63,7 @@ public:
         case Classification::OriginalProgression:
             return CompletionMessageClassification::FirstPlaythrough;
         case Classification::RegeneratedProgression:
-        case Classification::CompletedLocalPlaythrough:
+        case Classification::CompletedPlaythrough:
             return CompletionMessageClassification::SubsequentPlaythrough;
         default:
             return CompletionMessageClassification::Unknown;

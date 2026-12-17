@@ -52,10 +52,20 @@ function Assert-FE1SourceOrder([string] $Source, [string[]] $Patterns, [string] 
     }
 }
 
-Assert-FE1SourceMatch $policy 'ClassifyCompletedSave\(bool globalActive,\s*bool exactStationRecord, State state, bool activated\)' 'Completed-save policy must use only the approved four semantic inputs.'
-Assert-FE1SourceMatch $policy 'globalActive\s*&&\s*exactStationRecord\s*&&\s*activated\s*&&\s*state\s*==\s*State::Running' 'Completed-save policy must require Active and the exact activated Running station record.'
+Assert-FE1SourceMatch $policy 'ClassifyCompletedSave\(bool nativeStateKnown,\s*State nativeState, bool replicationHelperAvailable, State replicatedState\)' 'Completed-save policy must depend only on known matching native and replicated progression.'
+$completedPolicy = $policy.Substring($policy.IndexOf('Classification ClassifyCompletedSave'))
+$completedMethodEnd = $completedPolicy.IndexOf('    /** Distinguishes')
+$completedMethod = $completedPolicy.Substring(0, $completedMethodEnd)
+Assert-FE1SourceMatch $completedMethod 'nativeStateKnown\s*&&\s*replicationHelperAvailable[\s\S]{0,180}nativeState == State::Active\s*&& replicatedState == State::Active' 'Only consistent native and replicated Active may classify as completed.'
+Assert-FE1SourceAbsent $completedMethod 'station|radiation|State::Running|activated' 'Active completion classification must not depend on station or radiation fields.'
 Assert-FE1SourceMatch $policy 'ClassifyInactiveProgression\(bool globalInactive,\s*bool replicatedInactive,\s*std::int32_t radiation,\s*bool exactStationClaimsCompletion\)' 'Inactive progression must classify from the native radiation field.'
 Assert-FE1SourceMatch $progression 'ReadNativeRadiationLevel\(world, &radiation\)[\s\S]{0,1800}ClassifyInactiveSavedProgression\(gameState, radiation\)' 'Inactive progression must use authoritative radiation and allow a missing station record.'
+$savedClassification = $progression.Substring($progression.IndexOf('FE1Progression::ClassifySavedProgression'))
+Assert-FE1SourceOrder $savedClassification @(
+    'FE1CompletedSavePolicy::ClassifyCompletedSave\(',
+    'return completedClassification;',
+    'ReadNativeRadiationLevel\(world, &radiation\)'
+) 'Consistent Active must complete classification before any radiation read; radiation remains limited to Inactive classification.'
 Assert-FE1SourceMatch $progression 'ClassifyInactiveSavedProgression\([\s\S]{0,900}stationRecordAvailable = ReadStationRecord\(gameState, &stationRecord\)' 'Inactive progression must treat an absent station record as no completion claim.'
 Assert-FE1SourceMatch $progression 'ReadNativeRadiationLevel\([\s\S]{0,700}GetWorldSubsystem\(world, subsystemClass\)[\s\S]{0,250}RadiationBordersCurrentLevel\.In\(subsystem\)' 'Radiation acquisition must use the generic reflected lookup and the native radiation field.'
 Assert-FE1SourceAbsent $nativeApi 'ReadRadiationLevel|GetRadiationBordersSubsystem' 'NativeApi must not contain radiation-specific acquisition or state-reading logic.'
@@ -66,9 +76,22 @@ Assert-FE1SourceMatch $progression 'using DeviceState = decltype\(SDK::FMegamach
 Assert-FE1SourceAbsent $progression 'SDK::ECrTimelineState::Running' 'Timeline playback state must not be used to classify saved device state.'
 Assert-FE1SourceMatch $policy 'ToPresentationClassification\(\s*Classification classification\)' 'Initial presentation classification must follow the production native-save classification.'
 Assert-FE1SourceMatch $policy 'IsStartupCompletedSaveEligible\(bool startupCompletedSaveClassification,\s*bool authoritative,\s*bool initializedForWorld,\s*bool sameWorld\)' 'Startup reset admission must use only its cached classification and world lifetime.'
+Assert-FE1SourceMatch $policy 'CompletedPlaythrough\s*=\s*1' 'Completed saved progression must use hosting independent terminology.'
+Assert-FE1SourceAbsent $policy 'CompletedLocalPlaythrough|LocalPlaythrough' 'Saved progression classification must not encode a hosting environment.'
+Assert-FE1SourceAbsent $progression 'CompletedLocalPlaythrough|LocalPlaythrough' 'Progression consumers and diagnostics must not encode a hosting environment.'
 Assert-FE1SourceMatch $policy 'AcceptNativeCompletion\(CompletionMessageClassification capturedClassification' 'Native completion acceptance must use a testable production policy.'
 Assert-FE1SourceMatch $progression 'ClassifyPlaythroughAtReadiness\s*\(\s*SDK::UWorld\* world\)' 'World classification must be established at experience readiness.'
+${readinessStart} = $progression.IndexOf('FE1Progression::ClassifyPlaythroughAtReadiness')
+${readinessEnd} = $progression.IndexOf('bool FE1Progression::ObserveLocalCompletion', $readinessStart)
+if (${readinessStart} -lt 0 -or ${readinessEnd} -le ${readinessStart})
+{
+    throw 'Readiness classifier source could not be isolated for the hosting independence contract.'
+}
+${readinessClassifier} = $progression.Substring(${readinessStart}, ${readinessEnd} - ${readinessStart})
+Assert-FE1SourceMatch ${readinessClassifier} 'ClassifySavedProgression\(world\)' 'Saved progression meaning must be read independently of runtime authority.'
+Assert-FE1SourceAbsent ${readinessClassifier} 'AllowsGameplayMutation|IsAuthority|ActorRole|MODLOADER_CLIENT_BUILD|MODLOADER_SERVER_BUILD' 'Runtime authority and executable target must not alter saved progression classification.'
 Assert-FE1SourceMatch $progression 'if \(state\.ProgressionClassificationInitialized[\s\S]{0,100}return state\.PlaythroughClassification;[\s\S]{0,300}ClassifySavedProgression\(world\)' 'Experience readiness must classify each loaded world only once.'
+Assert-FE1SourceMatch $policy 'return authoritative && initializedForWorld && sameWorld\s*&& startupCompletedSaveClassification;' 'Runtime authority must still gate startup mutation admission after hosting independent classification.'
 Assert-FE1SourceMatch $bridge 'ClassifyPlaythroughAtReadiness\(world\)' 'Initial synchronization must classify only after experience readiness.'
 Assert-FE1SourceMatch $progression 'ProgressionClassificationInitialized\s*&&\s*state\.PlaythroughClassificationWorld\s*==\s*world' 'Runtime classification reads must use the cached world-scoped result.'
 Assert-FE1SourceMatch $progression 'CompletedSaveAdmissionEligible = false;[\s\S]{0,180}CompletionMessageClassification::SubsequentPlaythrough' 'Successful regeneration must establish subsequent classification before notification.'
@@ -86,14 +109,15 @@ Assert-FE1SourceAbsent $progression 'IsTerminalCheckpoint|IsTerminalStationCheck
 Assert-FE1SourceAbsent $bridge 'ValidatePendingLocalCompletion' 'Completion polling for terminal station-record publication must be absent.'
 Assert-FE1SourceAbsent $facility 'ObserveFacilityTimelineBeginPlay' 'FE1 facility integration must not observe finale BeginPlay for resident restoration.'
 Assert-FE1SourceMatch $progression 'CommitNativeCompletionCycle\s*\([^;]+;|CommitNativeCompletionCycle\(' 'Accepted native completion must update the cycle at the native event boundary.'
-Assert-FE1SourceMatch $progression 'IsCompletedStationRecord\(SDK::UWorld\* world,\s*const SDK::FMegamachineTimelineDeviceSaveData& record\)' 'The production completed-save consumer must use the migrated semantic record check.'
-Assert-FE1SourceMatch $progression 'const bool completedStation = stationRecordAvailable\s*&& IsCompletedStationRecord\(world, \*stationRecord\)' 'A completed save record may be dereferenced only after the station record availability check.'
+Assert-FE1SourceAbsent $progression 'ClassifyActiveSavedProgression|HasCompletedStationEvidence|IsCompletedStationRecord' 'Active progression classification must not be wrapped in obsolete station-based helpers.'
 Assert-FE1SourceMatch $progression 'NativeApi::ReadForgottenEngineState\(world, &nativeState\)' 'Classification must read native megamachine progression.'
 Assert-FE1SourceMatch $progression 'FE1 startup completed save admission %s: startupEligibility = %s,[\s\S]{0,240}presentation = %s,[\s\S]{0,150}classificationReady = %s' 'Startup diagnostics must describe cached startup eligibility without relabeling it as current native state.'
-Assert-FE1SourceMatch $progression 'FE1 current native completion preflight %s: nativeGlobal = %s, replicatedGlobal = %s, stationRecord = %s, stationState = %s, stationActivated = %s' 'Shared preflight diagnostics must report the current native completion evidence.'
+Assert-FE1SourceMatch $progression 'FE1 current native completion preflight %s: nativeGlobal = %s, replicatedGlobal = %s, replicationHelper = %s' 'Shared preflight diagnostics must report native and replicated progression independently of mutation records.'
 Assert-FE1SourceAbsent $progression 'nativeClassification = %s, presentation = %s, nativeGlobal = %s' 'Startup diagnostics must not reconstruct current native classification from cached presentation state.'
-Assert-FE1SourceMatch $progression 'bool FE1Progression::HasCurrentCompletedNativeState\(SDK::UWorld\* world\)[\s\S]{0,500}HasCompletedStationEvidence\(world, record, true\)' 'The shared reset preflight must use the current completed station predicate.'
-Assert-FE1SourceMatch $progression 'HasCompletedStationEvidence\(SDK::UWorld\* world,[\s\S]{0,1800}ReadStationRecord\(gameState, &currentRecord\)[\s\S]{0,650}NativeApi::ReadForgottenEngineState\(world, &nativeState\)[\s\S]{0,800}ClassifyCompletedSave\(' 'The current shared predicate must validate the exact station record and native Active, Running, activated evidence.'
+Assert-FE1SourceMatch $progression 'bool FE1Progression::HasCurrentCompletedNativeState\(SDK::UWorld\* world\)[\s\S]{0,1300}FE1CompletedSavePolicy::ClassifyCompletedSave\(\s*nativeStateKnown, nativeState, helper != nullptr, replicatedState\)' 'The shared coordinator must use the same production native/replicated Active predicate as startup classification.'
+Assert-FE1SourceAbsent $progression 'ClassifyActiveSavedProgression|HasCompletedStationEvidence|IsCompletedStationRecord' 'No duplicate station-based completion predicate may remain.'
+Assert-FE1SourceMatch $finale 'InspectNativeRegenerationTransactionState[\s\S]{0,1500}HasCurrentCompletedNativeState\(world\)[\s\S]{0,650}ReadStationRecord\(gameState, &record\)[\s\S]{0,650}RadiationLevel' 'Finale transaction preflight must reuse the shared completion predicate and separately require the exact station record and radiation.'
+Assert-FE1SourceAbsent $finale 'InspectNativeRegenerationTransactionState\([\s\S]{0,1800}TimelineDeviceState|TimelineDeviceActivated|IsCompletedStationRecord' 'Station operational state and activation must not gate regeneration preflight.'
 Assert-FE1SourceAbsent $progression 'PrepareVacancyFinale|PrepareFinaleReplayForWorld|ObserveReplayCellResidency|PrepareIncompleteReplayRestoration|CommitUnloadedFinaleRecord' 'Save-load and cooldown consumers must not invoke resident restoration or synthetic station writes.'
 Assert-FE1SourceMatch $progression 'coordinator\.ResetRegeneration\(world(?:,\s*true)?\)' 'Startup and cooldown callers must use the single complete regeneration operation.'
 Assert-FE1SourceMatch $progression 'const FacilityResetPlan& FE1Progression::ResetPlan\(\)[\s\S]{0,800}HasCurrentCompletedNativeState,[\s\S]{0,100}HasSharedRegenerationAdmission' 'The FE1 plan must bind shared native preflight to current completion evidence, not startup eligibility.'
@@ -134,7 +158,27 @@ Assert-FE1SourceMatch $coordinator 'if \(!facilityState\.ResetBatchApplied && fa
 Assert-FE1SourceMatch $progression 'if \(resetApplied\)[\s\S]{0,700}NotifyRegenerationSucceeded' 'Save-load success notification must follow complete coordinator verification.'
 Assert-FE1SourceMatch $progression 'if \(resetOutcome != VacancyResetOutcome::Succeeded\)[\s\S]{0,420}return;' 'Cooldown failure and deferral must not publish regeneration success.'
 Assert-FE1SourceMatch $timelineDevice 'RefreshAfterMapMutation|VerifyTargetAbsent' 'TimelineDeviceRegeneration must validate exact map removal and target absence.'
+Assert-FE1SourceMatch $timelineDevice '_targetPresent = targetIndex >= 0;[\s\S]{0,350}if \(!_targetPresent \|\| !_targetValueKnown\)[\s\S]{0,100}return false;' 'A missing required device record must fail preparation before any reset mutation.'
+Assert-FE1SourceMatch $timelineDevice 'state == _targetState && time == _targetTime\s*&& activated == _targetActivated' 'Station activation and operational fields must remain part of snapshot revalidation, not semantic admission.'
+Assert-FE1SourceMatch $coordinator 'stationDevice\.ValidatePreparedState\(\)' 'Control Station snapshots must be revalidated before mutation.'
+Assert-FE1SourceMatch $coordinator 'timelineDevice\.ValidatePreparedState\(\)' 'Generator snapshots must be revalidated before mutation.'
 Assert-FE1SourceMatch $coordinator 'station\.VerifyUnrelatedEntries\(\)' 'Final verification must confirm unrelated native map entries remain preserved.'
+$preparationBody = $coordinator.Substring($coordinator.IndexOf('bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches'))
+Assert-FE1SourceOrder $preparationBody @(
+    'stationDevice\.Prepare\(gameState\)',
+    'PrepareRegenerationBatches\(',
+    'CommitTimelineAndOrdinaryReset\('
+) 'Required Control Station and generator records must be prepared before the first native write.'
+$coordinatorAdmission = $coordinator.Substring($coordinator.IndexOf('bool FacilityResetCoordinator::IsNativeResetAdmissionReady'))
+Assert-FE1SourceOrder $coordinatorAdmission @(
+    '_plan\.HasCompletedNativeState\(world\)',
+    '_plan\.PreflightFinaleMassRetirement\(world\)'
+) 'The shared coordinator must reject Inactive before entering the mutation path.'
+$attemptAdmission = $coordinator.Substring($coordinator.IndexOf('bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch'))
+Assert-FE1SourceOrder $attemptAdmission @(
+    'IsNativeResetAdmissionReady\(world\)',
+    'ApplyAdmittedReset\('
+) 'Coordinator native-state admission must precede all mutation entry paths.'
  $localCommit = $coordinator.Substring($coordinator.IndexOf('bool FacilityResetCoordinator::CommitTimelineAndOrdinaryReset'))
 Assert-FE1SourceOrder $localCommit @(
     'ApplyFinishedSpawnerReset\(',

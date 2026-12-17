@@ -370,10 +370,9 @@ CompletionMessageClassification FE1Progression::ClassifyPlaythroughAtReadiness(
     }
     state.ProgressionClassificationInitialized = true;
     state.PlaythroughClassificationWorld = world;
-    const SavedProgressionClassification classification = GameplayAuthorityService::AllowsGameplayMutation(world)
-        ? ClassifySavedProgression(world) : SavedProgressionClassification::Unknown;
+    const SavedProgressionClassification classification = ClassifySavedProgression(world);
     state.CompletedSaveAdmissionEligible = classification
-        == SavedProgressionClassification::CompletedLocalPlaythrough;
+        == SavedProgressionClassification::CompletedPlaythrough;
     state.PlaythroughClassification =
         FE1CompletedSavePolicy::ToPresentationClassification(classification);
     LOG_INFO("Replay: FE1 initial progression classified: nativeClassification = %s, presentation = %s, worldLoadId = %llu",
@@ -762,30 +761,62 @@ bool FE1Progression::InspectBackupGeneratorCellActors(
     return true;
 }
 
-/** Classifies only local progression states that native save records distinguish reliably. */
+/** Classifies consistent Active saves and evidence-backed Inactive progression states. */
 FE1Progression::SavedProgressionClassification FE1Progression::ClassifySavedProgression(
     SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::ECrMegamachineState nativeState = SDK::ECrMegamachineState::Undefined;
-    if (gameState == nullptr || !NativeApi::ReadForgottenEngineState(world, &nativeState))
+    if (gameState == nullptr)
     {
         LOG_INFO("Replay: FE1 save progression evidence unavailable: gameState = %s, nativeGlobal = unavailable, readiness = experience load complete",
-            gameState == nullptr ? "unavailable" : "available");
+            "unavailable");
         return SavedProgressionClassification::Unknown;
     }
+    const bool nativeStateKnown = NativeApi::ReadForgottenEngineState(world,
+        &nativeState);
     auto* helper = REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
         SDK::ACrForgottenEngineReplicationHelper*);
+    const SDK::ECrMegamachineState replicatedState = helper != nullptr
+        ? REPLAY_MAPPED_VALUE(ForgottenEngineState, helper,
+            decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState))
+        : SDK::ECrMegamachineState::Undefined;
+
+    const auto completedClassification = FE1CompletedSavePolicy::ClassifyCompletedSave(
+        nativeStateKnown, nativeState, helper != nullptr, replicatedState);
+    if (completedClassification
+        == SavedProgressionClassification::CompletedPlaythrough)
+    {
+        LOG_INFO("Replay: FE1 active save classification: nativeGlobal = Active, replicatedGlobal = Active, nativeClassification = CompletedPlaythrough, readiness = experience load complete");
+        return completedClassification;
+    }
+
+    if (!nativeStateKnown)
+    {
+        LOG_INFO("Replay: FE1 save progression evidence unavailable: nativeGlobal = unavailable, replicatedGlobal = %s, readiness = experience load complete",
+            helper == nullptr ? "unavailable" : MegamachineStateName(replicatedState));
+        return SavedProgressionClassification::Unknown;
+    }
     if (helper == nullptr)
     {
         LOG_INFO("Replay: FE1 save progression evidence unavailable: nativeGlobal = %s, replicatedGlobal = unavailable, readiness = experience load complete",
             MegamachineStateName(nativeState));
         return SavedProgressionClassification::Unknown;
     }
-    const SDK::ECrMegamachineState replicatedState = REPLAY_MAPPED_VALUE(
-        ForgottenEngineState, helper,
-        decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState));
+    if (replicatedState != nativeState)
+    {
+        LOG_INFO("Replay: FE1 save progression remains unknown: nativeGlobal = %s, replicatedGlobal = %s, reason = progression states disagree, readiness = experience load complete",
+            MegamachineStateName(nativeState), MegamachineStateName(replicatedState));
+        return SavedProgressionClassification::Unknown;
+    }
+    if (nativeState != SDK::ECrMegamachineState::Inactive)
+    {
+        LOG_INFO("Replay: FE1 save progression remains unknown: nativeGlobal = %s, replicatedGlobal = %s, reason = progression state is unsupported, readiness = experience load complete",
+            MegamachineStateName(nativeState), MegamachineStateName(replicatedState));
+        return SavedProgressionClassification::Unknown;
+    }
+
     std::int32_t radiation = -1;
     const bool radiationAvailable = ReadNativeRadiationLevel(world, &radiation);
     if (!radiationAvailable)
@@ -794,50 +825,7 @@ FE1Progression::SavedProgressionClassification FE1Progression::ClassifySavedProg
             MegamachineStateName(nativeState), MegamachineStateName(replicatedState));
         return SavedProgressionClassification::Unknown;
     }
-    if (replicatedState != nativeState)
-    {
-        LOG_INFO("Replay: FE1 save progression remains unknown: nativeGlobal = %s, replicatedGlobal = %s, nativeRadiation = %d, readiness = experience load complete",
-            MegamachineStateName(nativeState), MegamachineStateName(replicatedState),
-            radiation);
-        return SavedProgressionClassification::Unknown;
-    }
-    if (nativeState == SDK::ECrMegamachineState::Inactive)
-    {
-        return ClassifyInactiveSavedProgression(gameState, radiation);
-    }
-    if (nativeState != SDK::ECrMegamachineState::Active)
-    {
-        return SavedProgressionClassification::Unknown;
-    }
-    return ClassifyActiveSavedProgression(world, gameState, radiation);
-}
-
-/** Requires native Active and the exact activated Running station record. */
-FE1Progression::SavedProgressionClassification
-FE1Progression::ClassifyActiveSavedProgression(SDK::UWorld* world,
-    SDK::ACrGameStateBase* gameState, std::int32_t radiation)
-{
-    SDK::FMegamachineTimelineDeviceSaveData* stationRecord = nullptr;
-    const bool stationRecordAvailable = ReadStationRecord(gameState, &stationRecord)
-        && stationRecord != nullptr;
-    const bool completedStation = stationRecordAvailable
-        && IsCompletedStationRecord(world, *stationRecord);
-    const auto classification = completedStation
-        ? SavedProgressionClassification::CompletedLocalPlaythrough
-        : SavedProgressionClassification::Unknown;
-    const char* stationState = stationRecordAvailable
-        ? TimelineDeviceStateName(static_cast<std::int32_t>(
-            REPLAY_MAPPED_VALUE(TimelineDeviceState, stationRecord,
-                decltype(SDK::FMegamachineTimelineDeviceSaveData::State))))
-        : "unavailable";
-    const bool stationActivated = stationRecordAvailable
-        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, stationRecord,
-            decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
-    LOG_INFO("Replay: FE1 active save evidence: nativeGlobal = Active, replicatedGlobal = Active, nativeRadiation = %d, stationRecord = %s, stationState = %s, stationActivated = %s, nativeClassification = %s, readiness = experience load complete",
-        radiation, stationRecordAvailable ? "present" : "absent", stationState,
-        stationRecordAvailable ? (stationActivated ? "yes" : "no") : "unavailable",
-        SavedProgressionClassificationName(classification));
-    return classification;
+    return ClassifyInactiveSavedProgression(gameState, radiation);
 }
 
 /** Uses the native radiation value; an absent station record is not a completion claim. */
@@ -897,8 +885,8 @@ const char* FE1Progression::SavedProgressionClassificationName(
     {
     case SavedProgressionClassification::OriginalProgression:
         return "OriginalProgression";
-    case SavedProgressionClassification::CompletedLocalPlaythrough:
-        return "CompletedLocalPlaythrough";
+    case SavedProgressionClassification::CompletedPlaythrough:
+        return "CompletedPlaythrough";
     case SavedProgressionClassification::RegeneratedProgression:
         return "RegeneratedProgression";
     default:
@@ -955,39 +943,12 @@ const char* FE1Progression::TimelineDeviceStateName(std::int32_t state)
     }
 }
 
-/** Requires native Active and the exact activated Running station record. */
-bool FE1Progression::IsCompletedStationRecord(SDK::UWorld* world,
-    const SDK::FMegamachineTimelineDeviceSaveData& record)
-{
-    return HasCompletedStationEvidence(world, &record, false);
-}
-
-/** Reads the current Control Station record for shared native reset preflight. */
+/** Requires known, matching native and replicated Active progression. */
 bool FE1Progression::HasCurrentCompletedNativeState(SDK::UWorld* world)
 {
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>(
             (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
-    SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
-    if (gameState != nullptr)
-    {
-        ReadStationRecord(gameState, &record);
-    }
-    return HasCompletedStationEvidence(world, record, true);
-}
-
-/** Evaluates native and replicated completion inputs once for classification or preflight. */
-bool FE1Progression::HasCompletedStationEvidence(SDK::UWorld* world,
-    const SDK::FMegamachineTimelineDeviceSaveData* record,
-    bool reportCurrentEvidence)
-{
-    auto* gameState = world == nullptr ? nullptr
-        : static_cast<SDK::ACrGameStateBase*>(
-            (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
-    SDK::FMegamachineTimelineDeviceSaveData* currentRecord = nullptr;
-    const bool stationRecordAvailable = gameState != nullptr
-        && ReadStationRecord(gameState, &currentRecord) && currentRecord != nullptr;
-    const bool exactRecord = stationRecordAvailable && record == currentRecord;
     SDK::ECrMegamachineState nativeState = SDK::ECrMegamachineState::Undefined;
     auto* helper = gameState != nullptr
         ? REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper,
@@ -999,50 +960,26 @@ bool FE1Progression::HasCompletedStationEvidence(SDK::UWorld* world,
         ? REPLAY_MAPPED_VALUE(ForgottenEngineState, helper,
             decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState))
         : SDK::ECrMegamachineState::Undefined;
-    using DeviceState = decltype(SDK::FMegamachineTimelineDeviceSaveData::State);
-    const DeviceState stationState = stationRecordAvailable
-        ? REPLAY_MAPPED_VALUE(TimelineDeviceState, currentRecord, DeviceState)
-        : static_cast<DeviceState>(-1);
-    const bool activated = stationRecordAvailable
-        && REPLAY_MAPPED_VALUE(TimelineDeviceActivated, currentRecord,
-            decltype(SDK::FMegamachineTimelineDeviceSaveData::bWasActivated));
-    const bool nativeCompleted = FE1CompletedSavePolicy::ClassifyCompletedSave(
-        nativeStateKnown && nativeState == SDK::ECrMegamachineState::Active,
-        exactRecord, stationState, activated)
-        == SavedProgressionClassification::CompletedLocalPlaythrough;
-    const bool completed = nativeCompleted && helper != nullptr
-        && replicatedState == SDK::ECrMegamachineState::Active;
-
-    if (reportCurrentEvidence)
-    {
-        ReportCurrentNativeCompletionEvidence(completed, nativeStateKnown,
-            nativeState, helper != nullptr, replicatedState,
-            stationRecordAvailable, exactRecord,
-            static_cast<std::int32_t>(stationState), activated);
-    }
-
+    const bool completed = FE1CompletedSavePolicy::ClassifyCompletedSave(
+        nativeStateKnown, nativeState, helper != nullptr, replicatedState)
+        == SavedProgressionClassification::CompletedPlaythrough;
+    ReportNativeCompletionEvidence(completed, nativeStateKnown,
+        nativeState, helper != nullptr, replicatedState);
     return completed;
 }
 
-/** Logs the current native state separately from startup classification and presentation. */
-void FE1Progression::ReportCurrentNativeCompletionEvidence(bool completed,
+/** Logs the native and replicated state used by shared reset admission. */
+void FE1Progression::ReportNativeCompletionEvidence(bool completed,
     bool nativeStateKnown, SDK::ECrMegamachineState nativeState,
-    bool replicatedStateKnown, SDK::ECrMegamachineState replicatedState,
-    bool stationRecordAvailable, bool exactRecord,
-    std::int32_t stationState, bool activated)
+    bool replicatedStateKnown, SDK::ECrMegamachineState replicatedState)
 {
     const char* nativeGlobalName = nativeStateKnown
         ? MegamachineStateName(nativeState) : "unavailable";
     const char* replicatedGlobalName = replicatedStateKnown
         ? MegamachineStateName(replicatedState) : "unavailable";
-    const char* stationRecordName = !stationRecordAvailable ? "absent"
-        : exactRecord ? "present" : "changed";
-    const char* stationStateName = stationRecordAvailable
-        ? TimelineDeviceStateName(stationState) : "unavailable";
-    LOG_INFO("Replay: FE1 current native completion preflight %s: nativeGlobal = %s, replicatedGlobal = %s, stationRecord = %s, stationState = %s, stationActivated = %s",
+    LOG_INFO("Replay: FE1 current native completion preflight %s: nativeGlobal = %s, replicatedGlobal = %s, replicationHelper = %s",
         completed ? "accepted" : "rejected", nativeGlobalName,
-        replicatedGlobalName, stationRecordName, stationStateName,
-        stationRecordAvailable ? (activated ? "yes" : "no") : "unavailable");
+        replicatedGlobalName, replicatedStateKnown ? "available" : "unavailable");
 }
 
 /** Matches captured native state to one original, current replay, or resumed completion. */

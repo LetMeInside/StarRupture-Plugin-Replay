@@ -85,11 +85,7 @@ public:
     static bool ReadStationRecord(SDK::ACrGameStateBase* gameState,
         SDK::FMegamachineTimelineDeviceSaveData** record);
 
-    /** Requires matching Active progression and the exact activated Running station record. */
-    static bool IsCompletedStationRecord(SDK::UWorld* world,
-        const SDK::FMegamachineTimelineDeviceSaveData& record);
-
-    /** Requires the current native Active state and exact activated Running station record. */
+    /** Requires known, matching native and replicated Active progression. */
     static bool HasCurrentCompletedNativeState(SDK::UWorld* world);
 
     /** Limits replay card denial to the three FE1 card doors before powered entrance access. */
@@ -121,17 +117,10 @@ private:
     /** Stores one class result only when the class has a validated native weak identity. */
     static void CacheNativeSpawnerClassMatch(const SDK::UStruct* classObject, bool matches);
 
-    /** Evaluates the native completion predicate and optionally reports its current inputs. */
-    static bool HasCompletedStationEvidence(SDK::UWorld* world,
-        const SDK::FMegamachineTimelineDeviceSaveData* record,
-        bool reportCurrentEvidence);
-
-    /** Logs the same current native values used by shared reset admission. */
-    static void ReportCurrentNativeCompletionEvidence(bool completed,
+    /** Logs the native and replicated progression inputs used by reset admission. */
+    static void ReportNativeCompletionEvidence(bool completed,
         bool nativeStateKnown, SDK::ECrMegamachineState nativeState,
-        bool replicatedStateKnown, SDK::ECrMegamachineState replicatedState,
-        bool stationRecordAvailable, bool exactRecord,
-        std::int32_t stationState, bool activated);
+        bool replicatedStateKnown, SDK::ECrMegamachineState replicatedState);
 
     /** Reports captured native record and lifecycle evidence for one rejected completion. */
     static void LogRejectedLocalCompletion(const FacilityRuntimeState& state,
@@ -199,10 +188,6 @@ private:
     /** Classifies an inactive save from native radiation and any existing station record. */
     static SavedProgressionClassification ClassifyInactiveSavedProgression(
         SDK::ACrGameStateBase* gameState, std::int32_t radiation);
-
-    /** Classifies an active save from the exact activated Running station record. */
-    static SavedProgressionClassification ClassifyActiveSavedProgression(
-        SDK::UWorld* world, SDK::ACrGameStateBase* gameState, std::int32_t radiation);
 
     /** Reads authoritative radiation through the generic reflected world-subsystem lookup. */
     static bool ReadNativeRadiationLevel(SDK::UWorld* world, std::int32_t* radiation);

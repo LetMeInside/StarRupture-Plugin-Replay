@@ -40,7 +40,7 @@ namespace Replay
         TimelineDeviceRegeneration(IPluginSelf* self, std::array<std::uint32_t, 4> targetGuid);
 
 
-        /** Validates and snapshots the exact map entry before any reset component commits. */
+        /** Requires and snapshots the exact map entry before any reset component commits. */
         bool Prepare(SDK::ACrGameStateBase* gameState);
 
         /** Confirms the live map still matches the prepared key and entry snapshot. */

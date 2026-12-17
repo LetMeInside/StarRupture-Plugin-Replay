@@ -52,7 +52,7 @@ FE1Finale::TimelineEventCallback FE1Finale::_originalTimelineEventOnPlay = nullp
 FE1Finale::TimelineEventCallback FE1Finale::_originalTimelineEventOnCompleted = nullptr;
 #endif
 
-/** Preflights the exact completed station and all authored finale Mass work. */
+/** Preflights required native records and all authored finale Mass work. */
 bool FE1Finale::PreflightNativeRegeneration(SDK::UWorld* world)
 {
     int32_t radiation = -1;
@@ -60,7 +60,7 @@ bool FE1Finale::PreflightNativeRegeneration(SDK::UWorld* world)
         || world != FacilityInspection::CurrentWorld(FacilityLifecycle::RuntimeSelf())
         || !GameplayAuthorityService::AllowsGameplayMutation(world)
         || !FE1Progression::HasSharedRegenerationAdmission(world)
-        || !InspectNativeRegenerationOwnerState(world, &radiation))
+        || !InspectNativeRegenerationTransactionState(world, &radiation))
     {
         LOG_WARN("Replay: coordinated reset denied before native writes, FE1 finale owner preflight failed");
         return false;
@@ -81,8 +81,8 @@ bool FE1Finale::PreflightNativeRegeneration(SDK::UWorld* world)
     return true;
 }
 
-/** Requires native Active and helper agreement with the exact activated Running station. */
-bool FE1Finale::InspectNativeRegenerationOwnerState(SDK::UWorld* world,
+/** Requires current completed progression, exact transaction records, and readable radiation. */
+bool FE1Finale::InspectNativeRegenerationTransactionState(SDK::UWorld* world,
     int32_t* radiation)
 {
     if (world == nullptr || radiation == nullptr)
@@ -93,31 +93,35 @@ bool FE1Finale::InspectNativeRegenerationOwnerState(SDK::UWorld* world,
     auto* gameState = static_cast<SDK::ACrGameStateBase*>(
         (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     SDK::FMegamachineTimelineDeviceSaveData* record = nullptr;
-    SDK::ECrMegamachineState nativeState = SDK::ECrMegamachineState::Undefined;
     auto* mapHelper = gameState != nullptr
         ? REPLAY_MAPPED_VALUE(MapMenuDataReplicationHelper, gameState,
             SDK::ACrMapMenuDataReplicationHelper*) : nullptr;
-    auto* progressionHelper = gameState != nullptr
-        ? REPLAY_MAPPED_VALUE(GameStateForgottenEngineHelper, gameState,
-            SDK::ACrForgottenEngineReplicationHelper*) : nullptr;
-    if (!NativeApi::ReadForgottenEngineState(world, &nativeState)
-        || mapHelper == nullptr || progressionHelper == nullptr
-        || !FE1Progression::ReadStationRecord(gameState, &record)
-        || record == nullptr)
+    if (!FE1Progression::HasCurrentCompletedNativeState(world))
     {
+        return false;
+    }
+
+    if (gameState == nullptr || mapHelper == nullptr)
+    {
+        LOG_WARN("Replay: FE1 native regeneration denied, radiation state is unavailable");
+        return false;
+    }
+    if (!FE1Progression::ReadStationRecord(gameState, &record) || record == nullptr)
+    {
+        LOG_WARN("Replay: FE1 native regeneration denied, exact Control Station record is unavailable for removal");
         return false;
     }
 
     *radiation = REPLAY_MAPPED_VALUE(RadiationLevel, mapHelper,
         decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated));
-    const auto helperState = REPLAY_MAPPED_VALUE(ForgottenEngineState,
-        progressionHelper,
-        decltype(SDK::ACrForgottenEngineReplicationHelper::ForgottenEngineState));
-    const bool active = nativeState == SDK::ECrMegamachineState::Active
-        && helperState == nativeState;
-    const bool exactStation = FE1Progression::IsCompletedStationRecord(world,
-        *record);
-    return active && exactStation && *radiation >= 0;
+    if (*radiation < 0)
+    {
+        LOG_WARN("Replay: FE1 native regeneration denied, radiation level is invalid: radiation = %d",
+            *radiation);
+        return false;
+    }
+
+    return true;
 }
 
 /** Retires only the authored inactive finale Mass owners and verifies pending requests. */

@@ -24,7 +24,9 @@ The executable checks:
 - Event-driven native login identity tracking, duplicate and concurrent attempts, PostLogin connection handoff, teardown isolation, and world retirement.
 - Pending restoration admission protection for empty and populated rosters.
 - Saved-character load return is not treated as position readiness; native completion remains unresolved until a qualified boundary is available.
-- Semantic FE1 completion policy accepts only global Active with the exact station record in native Running state and activation true; it rejects absent or contradictory progression/station evidence. Checkpoint values and finale door states are not completion inputs.
+- Semantic FE1 completion policy accepts only known native Active with an available replication helper also reporting Active. Station record presence, operational state, activation, and radiation do not affect Active classification. Inactive original/subsequent classification and its contradictory station evidence checks remain covered separately.
+- Identical native and replicated progression evidence maps to the same saved progression classification across Solo, Listen Server, and Dedicated Server hosts, Client and Server targets, and save origins. Runtime authority remains a separate requirement for startup mutation admission.
+- Startup and shared coordinator admission use the same production completion predicate. Inactive remains ineligible across generator, station, wave, and pre-completion stages; missing transaction records block before native mutation even when completed progression is classified.
 - Inactive FE1 classification accepts only matching native and replicated Inactive state with radiation 0 (original) or 1 (regenerated); unknown radiation and mismatched native evidence remain Unknown.
 - Original progression maps to FirstPlaythrough; regenerated and completed progression map to SubsequentPlaythrough; unknown progression remains Unknown.
 - Startup eligibility admits only an initialized, same-world authoritative completed save. Original, regenerated, unknown, stale-world, and non-authoritative classifications do not establish an opportunity.

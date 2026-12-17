@@ -19,7 +19,7 @@ namespace Replay
 class FE1Finale final
 {
 public:
-    /** Preflights the exact completed station and inactive finale Mass work before reset writes. */
+    /** Preflights required native records and inactive finale Mass work before reset writes. */
     static bool PreflightNativeRegeneration(SDK::UWorld* world);
 
     /** Retires only the 42 authored inactive finale Mass identities during regeneration. */
@@ -40,8 +40,8 @@ public:
 #endif
 
 private:
-    /** Validates native Active, helper agreement, radiation, and the exact Running station record. */
-    static bool InspectNativeRegenerationOwnerState(SDK::UWorld* world,
+    /** Validates completion state, required record presence, and radiation for the reset transaction. */
+    static bool InspectNativeRegenerationTransactionState(SDK::UWorld* world,
         int32_t* radiation);
 
 #ifdef _DEBUG

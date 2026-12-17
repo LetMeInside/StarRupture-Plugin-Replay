@@ -70,7 +70,7 @@ namespace Replay
         _targetValueKnown = !_targetPresent
             || ReadTargetValue(targetIndex, &_targetState, &_targetTime,
                 &_targetActivated);
-        if (!_targetValueKnown)
+        if (!_targetPresent || !_targetValueKnown)
         {
             return false;
         }
