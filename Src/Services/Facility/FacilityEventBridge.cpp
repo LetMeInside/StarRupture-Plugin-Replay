@@ -3,14 +3,20 @@
 
 #include <cmath>
 #include <cstdio>
+#ifdef _DEBUG
+#include <chrono>
+#include <cstdint>
+#endif
 
 #include "Facilities/FacilityDefinition.h"
 #include "Config/Config.h"
 #include "Facilities/FacilityRegistry.h"
 #include "Services/Facility/FacilityInspection.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "Services/Facility/GameplayCompletionService.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #include "Facilities/FE1/FE1Progression.h"
+#include "Facilities/FE1/FE1Diagnostics.h"
 #include "Native/NativeApi.h"
 #include "Services/Facility/FacilityRuntimeState.h"
 #include "Services/Facility/FacilityVacancyLifecycle.h"
@@ -29,6 +35,50 @@
 
 namespace Replay
 {
+#ifdef _DEBUG
+namespace
+{
+struct StartupWorkMeasurement
+{
+    std::uint64_t BoundedObservationCalls = 0;
+    std::chrono::steady_clock::duration BoundedObservationElapsed{};
+};
+
+StartupWorkMeasurement g_startupWorkMeasurement{};
+
+class StartupWorkTimer final
+{
+public:
+    StartupWorkTimer(std::uint64_t& calls, std::chrono::steady_clock::duration& elapsed)
+        : _calls(calls), _elapsed(elapsed), _started(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~StartupWorkTimer()
+    {
+        ++_calls;
+        _elapsed += std::chrono::steady_clock::now() - _started;
+    }
+
+private:
+    std::uint64_t& _calls;
+    std::chrono::steady_clock::duration& _elapsed;
+    std::chrono::steady_clock::time_point _started;
+};
+
+void ReportStartupWork(const char* boundary)
+{
+    const auto observationMilliseconds = std::chrono::duration<double, std::milli>(
+        g_startupWorkMeasurement.BoundedObservationElapsed).count();
+    LOG_INFO("Replay: bounded observation work measured at %s: calls = %llu, totalMs = %.2f",
+        boundary,
+        static_cast<unsigned long long>(g_startupWorkMeasurement.BoundedObservationCalls),
+        observationMilliseconds);
+    g_startupWorkMeasurement = {};
+}
+}
+#endif
+
 /** Returns the singleton used by ModLoader's C-style lifecycle callbacks. */
 FacilityEventBridge& FacilityEventBridge::Instance()
 {
@@ -79,6 +129,8 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
 /** Unregisters callback entry points before clearing the live plugin interface. */
 void FacilityEventBridge::Shutdown()
 {
+    FE1Progression::ClearClassClassificationCache();
+    FE1Diagnostics::ClearClassClassificationCache();
     if (_self != nullptr && _self->hooks != nullptr)
     {
         if (_self->hooks->Actors != nullptr)
@@ -107,6 +159,7 @@ void FacilityEventBridge::Shutdown()
 /** Observes the actor at ModLoader's AActor::BeginPlay callback boundary. */
 void FacilityEventBridge::HandleActorBeginPlay(void* actor)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::ActorBeginPlay);
     if (actor == nullptr)
     {
         return;
@@ -128,6 +181,10 @@ void FacilityEventBridge::HandleActorBeginPlay(void* actor)
 /** Records the world entry boundary without enumerating actors. */
 void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::WorldBeginPlay);
+#ifdef _DEBUG
+    g_startupWorkMeasurement = {};
+#endif
     Instance().RequestImmediateObservation();
     GameplayAuthorityService::BeginWorldLoad(world);
     for (const FacilityDefinition* facility : FacilityRegistry::Definitions())
@@ -140,7 +197,14 @@ void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
 /** Records world teardown before its pointer can outlive the callback. */
 void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* worldName)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::WorldEndPlay);
+    REPLAY_PERF_FLUSH_AFTER_EXIT("world retirement");
+#ifdef _DEBUG
+    ReportStartupWork("world end");
+#endif
     Instance().RequestImmediateObservation();
+    FE1Progression::ClearClassClassificationCache();
+    FE1Diagnostics::ClearClassClassificationCache();
     CompletionPresentationNetwork::EndSession(world);
     FE1VacancyOccupancyProvider::NotifyWorldEnding(world);
     GameplayAuthorityService::EndWorldLoad(world);
@@ -163,6 +227,8 @@ void FacilityEventBridge::LogWorldBoundary(const char* format, const char* world
 /** Marks the save-loaded world for completed-save admission after experience initialization. */
 void FacilityEventBridge::HandleSaveLoaded()
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::SaveLoaded);
+    REPLAY_PERF_FLUSH_AFTER_EXIT("save loaded");
     Instance().RequestImmediateObservation();
     CompletionPresentationNetwork::EndSession(nullptr);
     GameplayCompletionService::ClearForSaveLoad();
@@ -178,6 +244,7 @@ void FacilityEventBridge::HandleSaveLoaded()
 /** Samples facility observations once per interval, then advances the unchanged gameplay-clock cooldown. */
 void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::EngineTick);
     FacilityEventBridge& bridge = Instance();
     IPluginSelf* self = bridge._self;
     if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
@@ -208,6 +275,8 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
     }
 
 #ifdef _DEBUG
+    StartupWorkTimer timer(g_startupWorkMeasurement.BoundedObservationCalls,
+        g_startupWorkMeasurement.BoundedObservationElapsed);
     PlayerRestorationService::ObservePendingDebug(world);
 #endif
     PlayerRestorationService::ObserveFacilityDestinations(world);
@@ -288,6 +357,8 @@ void FacilityEventBridge::RequestImmediateObservation()
 /** Consumes the matching save-load request after experience initialization. */
 void FacilityEventBridge::HandleExperienceLoadComplete()
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::ExperienceLoadComplete);
+    REPLAY_PERF_FLUSH_AFTER_EXIT("experience load complete");
     Instance().RequestImmediateObservation();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
     GameplayAuthorityService::MarkWorldExperienceReady(world);
@@ -300,6 +371,9 @@ void FacilityEventBridge::HandleExperienceLoadComplete()
     {
         facility->OnExperienceReady();
     }
+#ifdef _DEBUG
+    ReportStartupWork("experience load complete");
+#endif
 }
 
 }

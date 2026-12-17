@@ -130,6 +130,7 @@
     <ClInclude Include="Facilities\FacilityRegistry.h" />
     <ClInclude Include="Facilities\FE1\FE1Facility.h" />
     <ClInclude Include="Facilities\FE1\FE1Diagnostics.h" />
+    <ClInclude Include="Services\Diagnostics\DebugPerformanceInstrumentation.h" />
     <ClInclude Include="Services\Facility\FacilityEventBridge.h" />
     <ClInclude Include="Facilities\FE1\FE1Finale.h" />
     <ClInclude Include="Facilities\FE1\FE1Progression.h" />
@@ -182,6 +183,7 @@
     <ClCompile Include="Services\Facility\FacilityVacancyLifecycle.cpp" />
     <ClCompile Include="Services\Facility\GameplayCompletionService.cpp" />
     <ClCompile Include="Services\Facility\FacilityInspection.cpp" />
+    <ClCompile Include="Services\Diagnostics\DebugPerformanceInstrumentation.cpp" Condition="'$(Configuration)'=='Debug' Or '$(Configuration)'=='Client Debug' Or '$(Configuration)'=='Server Debug' Or '$(Configuration)'=='Client Debug Experimental' Or '$(Configuration)'=='Server Debug Experimental'" />
     <ClCompile Include="Services\Facility\FacilityOccupancy.cpp" />
     <ClCompile Include="Services\GameplayAuthorityService.cpp" />
     <ClCompile Include="Services\Gameplay\PlayerRecoveryPolicy.cpp" />

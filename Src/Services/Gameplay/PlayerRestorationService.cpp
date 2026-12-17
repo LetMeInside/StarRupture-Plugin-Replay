@@ -1,15 +1,16 @@
 /** Observes native login and keeps saved-position restoration fail-closed until qualified. */
 #include "PlayerRestorationService.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "PlayerRestorationWorldPolicy.h"
 
 #include <algorithm>
+#include <cmath>
 #include "Facilities/FE1/FE1Facility.h"
 
 #ifdef _DEBUG
 #include "Facilities/FE1/FE1PlayerRecoveryCatalog.h"
 #include "Services/Gameplay/PlayerRecoveryPolicy.h"
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <utility>
 #endif
@@ -441,7 +442,7 @@ bool PlayerRestorationService::IsRestored(const SDK::AActor* pawn)
     return pawn != nullptr && _world != nullptr && NativeApi::IsReady()
         && GameplayAuthorityService::IsCurrentGameThreadWorld(_world)
         && GameplayAuthorityService::IsActorInWorld(pawn, _world)
-        && !HasPendingPosition(pawn);
+        && !NeedsFacilityProtection(pawn);
 }
 
 /** Checks the controller and pawn restoration barrier for reconnect recovery. */
@@ -507,20 +508,19 @@ bool PlayerRestorationService::HasPendingRestoration(const SDK::UWorld* world)
         }
     }
     return std::any_of(_pendingPositionPawns.begin(), _pendingPositionPawns.end(),
-        [](const PendingPosition& entry)
-        {
-            return NeedsFacilityRestorationProtection(entry.Destination, entry.Arrived);
-        });
+        [](const PendingPosition& entry) { return NeedsFacilityProtection(entry); });
 }
 
 /** Arms restoration protection before the native saved-character operation begins. */
 void __fastcall PlayerRestorationService::LoadPlayerCharacterDataDetour(
     SDK::ACrCharacterPlayerBase* character, bool& firstFlag, bool& secondFlag)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::LoadPlayerCharacterDataDetour);
     RecordUnresolvedRestoreOperation(character);
     {
         CharacterLoadScope scope(HasPendingPosition(character) ? character : nullptr);
-        _original(character, firstFlag, secondFlag);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _original(character, firstFlag, secondFlag));
     }
 #ifdef _DEBUG
     DebugPawn* diagnosticPawn = FindDebugPawn(character, false, -1.0);
@@ -541,7 +541,10 @@ bool __fastcall PlayerRestorationService::GetCharacterPlayerSaveDataDetour(
     SDK::ACrGameStateBase* gameState, SDK::ACrCharacterPlayerBase* character,
     SDK::FCrCharacterPlayerBaseSaveDataPerPlayer& data)
 {
-    const bool found = _originalSavedData(gameState, character, data);
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::GetCharacterPlayerSaveDataDetour);
+    bool found = false;
+    REPLAY_PERF_FORWARD(replayPerformanceScope,
+        found = _originalSavedData(gameState, character, data));
     if (character != nullptr && character == LoadingCharacter)
     {
         const auto entry = std::find_if(_pendingPositionPawns.begin(), _pendingPositionPawns.end(),
@@ -555,12 +558,19 @@ bool __fastcall PlayerRestorationService::GetCharacterPlayerSaveDataDetour(
                     NativeApi::Functions().Mapped.PlayerSavedWorldTransform.In(&data));
                 const SDK::FVector& position = transform->Translation;
                 entry->Destination = ClassifySavedFacilityDestination(position.X, position.Y, position.Z);
+                entry->SavedPositionKnown = std::isfinite(position.X)
+                    && std::isfinite(position.Y) && std::isfinite(position.Z);
+                entry->SavedPositionX = position.X;
+                entry->SavedPositionY = position.Y;
+                entry->SavedPositionZ = position.Z;
+                entry->Arrived = false;
             }
             else
             {
                 entry->Destination = SavedFacilityDestination::Outside;
+                entry->SavedPositionKnown = false;
+                entry->Arrived = true;
             }
-            entry->Arrived = false;
 #ifdef _DEBUG
             DebugPawn* diagnostic = FindDebugPawn(character, true, -1.0);
             if (diagnostic != nullptr)
@@ -595,6 +605,7 @@ void __fastcall PlayerRestorationService::PreLoginAsyncDetour(SDK::ACrGameModeBa
     const SDK::FUniqueNetIdRepl& playerId,
     const SDK::TDelegate<void(const UC::FString&)>& completion)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PreLoginAsyncDetour);
     SDK::UWorld* world = gameMode != nullptr
         ? GameplayAuthorityService::ActorOwningWorld(gameMode) : nullptr;
     std::vector<std::uint8_t> identity;
@@ -635,13 +646,15 @@ void __fastcall PlayerRestorationService::PreLoginAsyncDetour(SDK::ACrGameModeBa
         _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(world)),
         _pendingControllers.size(), _pendingPositionPawns.size());
 #endif
-    _originalPreLoginAsync(gameMode, address, options, playerId, completion);
+    REPLAY_PERF_FORWARD(replayPerformanceScope,
+        _originalPreLoginAsync(gameMode, address, options, playerId, completion));
 }
 
 /** Retires the exact pending login identity before native connection state is destroyed. */
 void __fastcall PlayerRestorationService::NetConnectionCleanUpDetour(
     SDK::UNetConnection* connection)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::NetConnectionCleanUpDetour);
     const bool gameThread = _self != nullptr && _self->hooks != nullptr
         && _self->hooks->Engine != nullptr && _self->hooks->Engine->IsGameThread != nullptr
         && _self->hooks->Engine->IsGameThread();
@@ -712,7 +725,7 @@ void __fastcall PlayerRestorationService::NetConnectionCleanUpDetour(
             gameThread ? "yes" : "no", world != nullptr ? "available" : "unavailable");
     }
 #endif
-    _originalNetConnectionCleanUp(connection);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _originalNetConnectionCleanUp(connection));
 }
 
 /** Copies the native replicated player-ID bytes for exact login-to-connection correlation. */
@@ -745,8 +758,15 @@ bool PlayerRestorationService::NeedsFacilityProtection(const SDK::AActor* pawn)
 {
     const auto entry = std::find_if(_pendingPositionPawns.begin(), _pendingPositionPawns.end(),
         [pawn](const PendingPosition& item) { return item.Pawn == pawn; });
-    return entry == _pendingPositionPawns.end()
-        || NeedsFacilityRestorationProtection(entry->Destination, entry->Arrived);
+    return entry == _pendingPositionPawns.end() || NeedsFacilityProtection(*entry);
+}
+
+/** Includes native transform arrival for saved destinations outside the facility. */
+bool PlayerRestorationService::NeedsFacilityProtection(const PendingPosition& position)
+{
+    return NeedsFacilityRestorationProtection(position.Destination, position.Arrived)
+        || NeedsSavedPositionArrival(position.Destination, position.SavedPositionKnown,
+            position.Arrived);
 }
 
 /** Lets authoritative live membership take over once the saved-inside pawn arrives. */
@@ -758,19 +778,46 @@ void PlayerRestorationService::ObserveFacilityDestinations(SDK::UWorld* world)
     }
     for (PendingPosition& entry : _pendingPositionPawns)
     {
-        if (entry.Destination != SavedFacilityDestination::Inside || entry.Arrived
-            || entry.Pawn == nullptr || !GameplayAuthorityService::IsActorInWorld(entry.Pawn, world))
+        if (entry.Arrived || entry.Pawn == nullptr
+            || !GameplayAuthorityService::IsActorInWorld(entry.Pawn, world))
         {
             continue;
         }
-        bool inside = false;
-        if (FE1Facility::TryReadPlayerMembership(entry.Pawn, inside) && inside
-            && FE1Facility::ContainsActor(entry.Pawn))
+        if (entry.Destination == SavedFacilityDestination::Inside)
         {
-            entry.Arrived = true;
+            bool inside = false;
+            if (FE1Facility::TryReadPlayerMembership(entry.Pawn, inside) && inside
+                && FE1Facility::ContainsActor(entry.Pawn))
+            {
+                entry.Arrived = true;
 #ifdef _DEBUG
-            LOG_INFO("Replay: Player arrived at the saved facility destination: pawn = %p", entry.Pawn);
+                LOG_INFO("Replay: Player arrived at the saved facility destination: pawn = %p", entry.Pawn);
 #endif
+            }
+        }
+        else if (NeedsSavedPositionArrival(entry.Destination, entry.SavedPositionKnown,
+            entry.Arrived))
+        {
+            SDK::USceneComponent* root = (*NativeApi::Functions().Mapped.ActorRootComponent.In(
+                entry.Pawn));
+            if (root == nullptr)
+            {
+                continue;
+            }
+            const SDK::FVector position = root->K2_GetComponentLocation();
+            const double positionError = (std::max)(
+                (std::max)(std::abs(position.X - entry.SavedPositionX),
+                    std::abs(position.Y - entry.SavedPositionY)),
+                std::abs(position.Z - entry.SavedPositionZ));
+            if (std::isfinite(position.X) && std::isfinite(position.Y)
+                && std::isfinite(position.Z) && positionError <= 2.0)
+            {
+                entry.Arrived = true;
+#ifdef _DEBUG
+                LOG_INFO("Replay: Player arrived at the saved outside position: pawn = %p, positionError = %.3f",
+                    entry.Pawn, positionError);
+#endif
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 /** Implements FE1 finale Mass admission, native identity checks, and regeneration notification. */
 #include "FE1Finale.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "FE1DeviceTargets.h"
 #include "FE1Facility.h"
 #include "FE1FinaleSpawnerCatalog.h"
@@ -258,6 +259,7 @@ bool FE1Finale::IsFinaleWaveEvent(const SDK::ACrTimelineEvent* timelineEvent)
 void __fastcall FE1Finale::TimelineEventOnPlayDetour(
     SDK::ACrTimelineEvent* timelineEvent)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::TimelineEventOnPlayDetour);
     const SDK::ULevel* actorLevel = timelineEvent != nullptr ? timelineEvent->GetLevel() : nullptr;
     SDK::UWorld* world = actorLevel != nullptr
         ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(actorLevel)) : nullptr;
@@ -273,13 +275,13 @@ void __fastcall FE1Finale::TimelineEventOnPlayDetour(
         && originalRequirement;
     if (!suppressCombat)
     {
-        _originalTimelineEventOnPlay(timelineEvent);
+        REPLAY_PERF_FORWARD(replayPerformanceScope, _originalTimelineEventOnPlay(timelineEvent));
         return;
     }
 
     const std::string timelineName = timelineEvent->GetName();
     *completionRequirement = false;
-    _originalTimelineEventOnPlay(timelineEvent);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _originalTimelineEventOnPlay(timelineEvent));
     *completionRequirement = originalRequirement;
     LOG_INFO("Replay: finale wave combat suppressed by native timeline state: timeline = %s",
         timelineName.c_str());
@@ -289,6 +291,7 @@ void __fastcall FE1Finale::TimelineEventOnPlayDetour(
 void __fastcall FE1Finale::TimelineEventOnCompletedDetour(
     SDK::ACrTimelineEvent* timelineEvent)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::TimelineEventOnCompletedDetour);
     const SDK::ULevel* actorLevel = timelineEvent != nullptr ? timelineEvent->GetLevel() : nullptr;
     SDK::UWorld* world = actorLevel != nullptr
         ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(actorLevel)) : nullptr;
@@ -311,7 +314,7 @@ void __fastcall FE1Finale::TimelineEventOnCompletedDetour(
     {
         *completionRequirement = false;
     }
-    _originalTimelineEventOnCompleted(timelineEvent);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _originalTimelineEventOnCompleted(timelineEvent));
     if (temporarilyClearRequirement)
     {
         *completionRequirement = originalRequirement;

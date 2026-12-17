@@ -3,6 +3,7 @@
 #include "FacilityInspection.h"
 
 #include <cstring>
+#include <cstdint>
 #include <type_traits>
 
 #include "plugin_interface.h"
@@ -118,6 +119,60 @@ bool FacilityInspection::IsActorClass(const SDK::AActor* actor, const char* clas
     }
 
     return false;
+}
+
+/** Captures the existing UObject serial without allocating one or walking the object array. */
+bool FacilityInspection::TryCaptureWeakIdentity(const SDK::UObject* object,
+    SDK::FWeakObjectPtr* identity)
+{
+    if (object == nullptr || identity == nullptr)
+    {
+        return false;
+    }
+
+    const std::int32_t objectIndex = object->Index;
+    auto* objectArray = SDK::UObject::GObjects.GetTypedPtr();
+    if (objectArray == nullptr || objectIndex < 0 || objectIndex >= objectArray->NumElements)
+    {
+        return false;
+    }
+
+    const std::int32_t chunkIndex = objectIndex / SDK::TUObjectArray::ElementsPerChunk;
+    const std::int32_t itemIndex = objectIndex % SDK::TUObjectArray::ElementsPerChunk;
+    if (chunkIndex >= objectArray->NumChunks)
+    {
+        return false;
+    }
+
+    SDK::FUObjectItem** chunks = objectArray->GetDecrytedObjPtr();
+    if (chunks == nullptr || chunks[chunkIndex] == nullptr)
+    {
+        return false;
+    }
+
+    const SDK::FUObjectItem& item = chunks[chunkIndex][itemIndex];
+    if (item.Object != object)
+    {
+        return false;
+    }
+
+    std::int32_t serialNumber = 0;
+    std::memcpy(&serialNumber, item.Pad_8 + 8, sizeof(serialNumber));
+    if (serialNumber == 0)
+    {
+        return false;
+    }
+
+    SDK::FWeakObjectPtr candidate{};
+    candidate.ObjectIndex = objectIndex;
+    candidate.ObjectSerialNumber = serialNumber;
+    if (!NativeApi::Functions().FoundableWeakValid(&candidate))
+    {
+        return false;
+    }
+
+    *identity = candidate;
+    return true;
 }
 
 /** Reads the SDK-declared SpawnerGuid from the supplied live native spawner. */

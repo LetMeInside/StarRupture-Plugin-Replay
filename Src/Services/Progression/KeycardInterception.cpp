@@ -2,6 +2,7 @@
 #include "Native/NativeApi.h"
 #include "Config/Config.h"
 #include "KeycardInterception.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
 #include "Services/GameplayAuthorityService.h"
@@ -67,6 +68,7 @@ void KeycardInterception::Shutdown(IPluginSelf* self)
 bool __fastcall KeycardInterception::HasRequiredCardDetour(
     SDK::ACrMegamachineDoor* door)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::HasRequiredCardDetour);
     const auto policies = FacilityRegistry::Definitions();
     bool restrictionActive = false;
     const SDK::ULevel* level = door != nullptr ? door->GetLevel() : nullptr;
@@ -83,7 +85,11 @@ bool __fastcall KeycardInterception::HasRequiredCardDetour(
         }
     }
     const bool nativeValidationCalled = _original != nullptr;
-    const bool nativeValidationResult = nativeValidationCalled && _original(door);
+    bool nativeValidationResult = false;
+    if (nativeValidationCalled)
+    {
+        REPLAY_PERF_FORWARD(replayPerformanceScope, nativeValidationResult = _original(door));
+    }
 
 #if defined(_DEBUG)
     for (const FacilityDefinition* facility : policies)

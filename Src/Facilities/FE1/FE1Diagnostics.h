@@ -35,6 +35,9 @@ public:
     /** Reports only exact matches from the existing FE1 actor filters. */
     void ObserveActor(SDK::AActor* actor);
 
+    /** Retires cached class identities at world and plugin lifecycle boundaries. */
+    static void ClearClassClassificationCache();
+
 private:
     /** Reports the exterior panel's properties without changing its interaction behavior. */
     /** @param panel Panel supplied by the actor lifecycle callback. */

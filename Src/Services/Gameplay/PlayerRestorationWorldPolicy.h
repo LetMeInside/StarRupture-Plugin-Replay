@@ -38,6 +38,14 @@ inline bool NeedsFacilityRestorationProtection(SavedFacilityDestination destinat
         || (destination == SavedFacilityDestination::Inside && !arrived);
 }
 
+/** Keeps a known outside save pending until its native transform has actually arrived. */
+inline bool NeedsSavedPositionArrival(SavedFacilityDestination destination,
+    bool savedPositionKnown, bool arrived)
+{
+    return destination == SavedFacilityDestination::Outside
+        && savedPositionKnown && !arrived;
+}
+
 /** Confirms an observed arrival for a saved-inside destination. */
 inline bool IsSavedFacilityArrival(SavedFacilityDestination destination, bool arrived)
 {

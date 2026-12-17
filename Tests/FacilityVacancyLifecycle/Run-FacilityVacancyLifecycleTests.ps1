@@ -56,5 +56,29 @@ if ($LASTEXITCODE -ne 0)
     throw "Lifecycle regression checks failed with exit code $LASTEXITCODE. Outputs are in $outputDirectory"
 }
 
+$performanceTestSource = Join-Path $testDirectory 'DebugPerformanceInstrumentationTests.cpp'
+$performanceSource = Join-Path $productionIncludeDirectory 'Services\Diagnostics\DebugPerformanceInstrumentation.cpp'
+$pluginInterfaceDirectory = 'C:\Modding\StarRupture\StarRupture-Plugin-SDK\include'
+$performanceExecutable = Join-Path $outputDirectory 'DebugPerformanceInstrumentationTests.exe'
+$performanceCompileCommand = 'call "' + $vsDevCommand + '" -arch=x64 -host_arch=x64 >nul && cd /d "' `
+    + $outputDirectory + '" && cl.exe /nologo /std:c++20 /EHsc /MDd /D_DEBUG /I"' + $pluginInterfaceDirectory `
+    + '" /I"' + $productionIncludeDirectory + '" /Fe"DebugPerformanceInstrumentationTests.exe" "' `
+    + $performanceTestSource + '" "' + $performanceSource + '"'
+
+& $env:ComSpec /d /c $performanceCompileCommand
+
+if ($LASTEXITCODE -ne 0)
+{
+    throw "Performance instrumentation regression compilation failed with exit code $LASTEXITCODE. Outputs are in $outputDirectory"
+}
+
+& $performanceExecutable
+
+if ($LASTEXITCODE -ne 0)
+{
+    throw "Performance instrumentation regression checks failed with exit code $LASTEXITCODE. Outputs are in $outputDirectory"
+}
+
 & (Join-Path $testDirectory 'Test-FE1NativeStationOwnership.ps1')
 & (Join-Path $testDirectory 'Test-FE1EventAlienSuppression.ps1')
+& (Join-Path $testDirectory 'Test-PerformanceInstrumentation.ps1')

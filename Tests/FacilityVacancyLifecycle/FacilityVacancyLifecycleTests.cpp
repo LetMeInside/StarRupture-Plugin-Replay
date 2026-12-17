@@ -519,6 +519,10 @@ private:
         assert(NeedsFacilityRestorationProtection(inside, false));
         assert(!NeedsFacilityRestorationProtection(inside, true));
         assert(!NeedsFacilityRestorationProtection(outside, false));
+        assert(Replay::NeedsSavedPositionArrival(outside, true, false));
+        assert(!Replay::NeedsSavedPositionArrival(outside, true, true));
+        assert(!Replay::NeedsSavedPositionArrival(outside, false, false));
+        assert(!Replay::NeedsSavedPositionArrival(inside, true, false));
     }
 
     /** Confirms that resolved Outside occupancy needs no movement or input evidence. */

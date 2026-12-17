@@ -374,12 +374,13 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
         ? *matchedDefinition : definitions.front();
     SDK::ACrMegamachineDoor* exitDoor = nullptr;
     bool destinationLevelResident = false;
-    const bool exitActorResolved = FindExitDoor(world, evidenceDefinition, &exitDoor,
-        &destinationLevelResident);
+    const bool inspectRecoveryCell = rootPositionKnown && insideRegion;
+    const bool exitActorResolved = inspectRecoveryCell
+        && FindExitDoor(world, evidenceDefinition, &exitDoor, &destinationLevelResident);
     PlayerRecoveryDoorEvidence doorEvidence = PlayerRecoveryDoorEvidence::Unknown;
     std::int32_t doorStateValue = -1;
     auto* nativeGameState = static_cast<SDK::ACrGameStateBase*>(gameState);
-    if (nativeGameState != nullptr)
+    if (nativeGameState != nullptr && inspectRecoveryCell)
     {
         SDK::FGuid expectedGuid{};
         expectedGuid.A = static_cast<std::int32_t>(evidenceDefinition.ExitDoorGuid[0]);

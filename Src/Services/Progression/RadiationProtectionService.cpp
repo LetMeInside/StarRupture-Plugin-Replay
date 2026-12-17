@@ -2,6 +2,7 @@
 #include "Native/NativeApi.h"
 #include "RadiationProtectionPolicy.h"
 #include "RadiationProtectionService.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "plugin_helpers.h"
 
 #pragma push_macro("min")
@@ -61,6 +62,7 @@ void RadiationProtectionService::Shutdown(IPluginSelf* self)
 void __fastcall RadiationProtectionService::SetRadiationLevelDetour(
     SDK::UCrRadiationBordersSubsystem* subsystem, std::int32_t requestedLevel)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::SetRadiationLevelDetour);
     const auto* currentLevel = NativeApi::Functions().Mapped.RadiationBordersCurrentLevel.In(
         subsystem);
     const std::int32_t current = *currentLevel;
@@ -70,6 +72,6 @@ void __fastcall RadiationProtectionService::SetRadiationLevelDetour(
             current, requestedLevel);
         return;
     }
-    _original(subsystem, requestedLevel);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _original(subsystem, requestedLevel));
 }
 }

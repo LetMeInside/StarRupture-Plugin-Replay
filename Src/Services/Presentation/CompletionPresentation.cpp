@@ -6,6 +6,7 @@
 #include "CompletionPresentationPolicy.h"
 #include "CompletionPresentationNetwork.h"
 #include "Config/Config.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "Facilities/FacilityDefinition.h"
 #include "Facilities/FacilityRegistry.h"
 #include "Services/Facility/FacilityInspection.h"
@@ -192,6 +193,7 @@ void CompletionPresentation::RemoveHook(HookHandle& hook)
 /** Retires presentation while engine objects, hooks, and allocator are still available. */
 void CompletionPresentation::EngineShutdownCallback()
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::CompletionPresentationEngineShutdown);
     _engineShutdownStarted = true;
 #ifdef _DEBUG
     LOG_INFO("Replay: engine shutdown presentation callback entered");
@@ -524,9 +526,11 @@ void CompletionPresentation::ReleaseNativeText(SDK::FText* text)
 void __fastcall CompletionPresentation::PopupExecuteDetour(
     SDK::UCrPopupWindowFlowEvent* event, SDK::UWorld* world, bool executionFlag)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PopupExecuteDetour);
     if (!ReplayConfig::IsEnabled())
     {
-        _originalPopupExecute(event, world, executionFlag);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _originalPopupExecute(event, world, executionFlag));
         return;
     }
     if (event != nullptr && event->Class != nullptr
@@ -560,7 +564,8 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
     if (facility == nullptr || facility->Id != FacilityId::FE1 || facility->Completion == nullptr || world == nullptr
         || world != Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf()))
     {
-        _originalPopupExecute(event, world, executionFlag);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _originalPopupExecute(event, world, executionFlag));
         return;
     }
 
@@ -578,7 +583,8 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
         LOG_WARN("Replay: FE1 completion classification is Unknown in mode = %s, forwarding native popup unchanged",
             GameplayModeName(mode));
 #endif
-        _originalPopupExecute(event, world, executionFlag);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _originalPopupExecute(event, world, executionFlag));
         return;
     }
 
@@ -592,7 +598,8 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
         static_cast<unsigned>(classification));
     LOG_INFO("Replay: native FE1 popup Execute entering with local authoritative presentation context");
 #endif
-    _originalPopupExecute(event, world, executionFlag);
+    REPLAY_PERF_FORWARD(replayPerformanceScope,
+        _originalPopupExecute(event, world, executionFlag));
 #ifdef _DEBUG
     LOG_INFO("Replay: native FE1 popup Execute returned with local authoritative presentation context");
 #endif
@@ -604,11 +611,13 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     SDK::ACrPlayerControllerBase* controller, SDK::UTexture2D* image,
     SDK::FText* title, SDK::FText* body, void* closeCallback)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::ShowInfoPopupWindowDetour);
     PopupExecutionContext* context = _popupExecutionContext;
     if (!ReplayConfig::IsEnabled() || context == nullptr || context->World != Replay::FacilityInspection::CurrentWorld(Replay::FacilityLifecycle::RuntimeSelf())
         || _insideShowReplacement)
     {
-        _originalShowInfoPopupWindow(controller, image, title, body, closeCallback);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _originalShowInfoPopupWindow(controller, image, title, body, closeCallback));
         return;
     }
 
@@ -642,7 +651,8 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
 #ifdef _DEBUG
         LOG_INFO("Replay: original ShowInfoPopupWindow entering with native text");
 #endif
-        _originalShowInfoPopupWindow(controller, forwardedImage, title, body, closeCallback);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _originalShowInfoPopupWindow(controller, forwardedImage, title, body, closeCallback));
 #ifdef _DEBUG
         LOG_INFO("Replay: original ShowInfoPopupWindow returned with native text");
 #endif
@@ -656,8 +666,8 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     LOG_INFO("Replay: original ShowInfoPopupWindow entering with Replay text titleReplaced = %s",
         replacesTitle ? "yes" : "no");
 #endif
-    _originalShowInfoPopupWindow(controller, forwardedImage,
-        replacesTitle ? &replacementTitle : title, &replacementBody, closeCallback);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _originalShowInfoPopupWindow(controller,
+        forwardedImage, replacesTitle ? &replacementTitle : title, &replacementBody, closeCallback));
 #ifdef _DEBUG
     LOG_INFO("Replay: original ShowInfoPopupWindow returned with Replay text");
 #endif

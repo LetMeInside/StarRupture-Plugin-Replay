@@ -1,6 +1,7 @@
 /** Synchronizes the current authoritative FE1 playthrough classification. */
 #include "CompletionPresentationNetwork.h"
 #include "Config/Config.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 
 #include "Services/GameplayAuthorityService.h"
 #include "plugin_helpers.h"
@@ -59,6 +60,7 @@ std::int64_t NoticeClockMs()
 
 void RenderRegenerationNotice(IModLoaderImGui* ui)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::RenderRegenerationNotice);
     if (ReplayConfig::IsEnabled() && ui != nullptr && NoticeClockMs() < g_noticeUntilMs.load())
     {
         ui->TextColored(0.90f, 0.94f, 1.0f, 1.0f,
@@ -186,6 +188,7 @@ void SendCurrentStateToReadyClient(void* controller)
 
 void OnClientReady(void* controller)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::NetworkClientReady);
     SendCurrentStateToReadyClient(controller);
 }
 
@@ -259,6 +262,7 @@ void ApplyRemoteState(const PlaythroughStatePacket& packet, bool allowNotice = t
 void OnServerMessage(const char* pluginName, const char* typeTag,
     const std::uint8_t* data, std::size_t size)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::NetworkMessageReceived);
     if (g_self == nullptr || (g_active && g_mode != GameplayAuthorityMode::Client)
         || pluginName == nullptr || std::strcmp(pluginName, "Replay") != 0
         || typeTag == nullptr || std::strcmp(typeTag, StatePacketTypeTag) != 0
@@ -303,6 +307,7 @@ void OnServerMessage(const char* pluginName, const char* typeTag,
 
 void OnServerReady(const char* serverBuildTag)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::NetworkServerReady);
     if (!g_active || g_mode != GameplayAuthorityMode::Client)
     {
         return;

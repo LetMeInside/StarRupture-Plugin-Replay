@@ -1,6 +1,7 @@
 /** Defines Replay's configuration schema and reads persistent plugin settings. */
 #include "Config.h"
 #include "plugin_helpers.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -67,6 +68,7 @@ namespace
 /** Applies a client UI edit immediately and lets the loader finish writing its INI. */
 void ReplayConfig::OnConfigChanged(const char* section, const char* key, const char* value)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::ConfigChanged);
     if (section == nullptr || key == nullptr || value == nullptr
         || std::strcmp(section, "General") != 0 || std::strcmp(key, "Enabled") != 0)
     {

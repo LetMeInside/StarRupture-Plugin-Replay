@@ -1,5 +1,6 @@
 /** Owns authoritative completion and its qualified native flow timing hooks. */
 #include "GameplayCompletionService.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 
 #include "Facilities/FacilityRegistry.h"
 #include "Native/NativeApi.h"
@@ -138,6 +139,7 @@ void GameplayCompletionService::Shutdown()
 /** Marks engine shutdown before removing hooks that may access native engine state. */
 void GameplayCompletionService::EngineShutdownCallback()
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::GameplayCompletionEngineShutdown);
     _engineShutdownStarted = true;
     Shutdown();
 }
@@ -157,6 +159,7 @@ void GameplayCompletionService::RemoveHook(HookHandle& hook)
 void __fastcall GameplayCompletionService::OnCompletedDetour(
     SDK::ACrMegamachineMainEngine* station)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::OnCompletedDetour);
     const bool replayEnabled = ReplayConfig::IsEnabled();
     const SDK::ULevel* level = station != nullptr ? station->GetLevel() : nullptr;
     SDK::UWorld* world = level != nullptr ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) : nullptr;
@@ -184,7 +187,7 @@ void __fastcall GameplayCompletionService::OnCompletedDetour(
     }
 
     _completionCandidate = replayEnabled ? candidate : CompletionProof{};
-    _original(station);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _original(station));
     _completionCandidate = previous;
     if (!GameplayAuthorityService::AllowsGameplayMutation(world))
     {
@@ -209,12 +212,13 @@ void __fastcall GameplayCompletionService::OnCompletedDetour(
 void __fastcall GameplayCompletionService::FlowExecuteDetour(
     SDK::UCrFlowSubsystem* flow, const UC::FString& flowName)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::FlowExecuteDetour);
     const CompletionProof candidate = _completionCandidate;
     const CompletionFlowPolicy* policy = candidate.Facility != nullptr
         ? candidate.Facility->CompletionFlow : nullptr;
     if (flow == nullptr || policy == nullptr || policy->FlowName == nullptr)
     {
-        _originalFlowExecute(flow, flowName);
+        REPLAY_PERF_FORWARD(replayPerformanceScope, _originalFlowExecute(flow, flowName));
         return;
     }
 
@@ -236,7 +240,7 @@ void __fastcall GameplayCompletionService::FlowExecuteDetour(
         _pendingCompletionFlow = {};
     }
 
-    _originalFlowExecute(flow, flowName);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _originalFlowExecute(flow, flowName));
     if (!targetFlow)
     {
         return;
@@ -258,7 +262,8 @@ void __fastcall GameplayCompletionService::FlowExecuteDetour(
 /** Forwards native deactivation and discards proof retained by its flow. */
 void __fastcall GameplayCompletionService::FlowDeactivateDetour(SDK::UCrFlowSubsystem* flow)
 {
-    _originalFlowDeactivate(flow);
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::FlowDeactivateDetour);
+    REPLAY_PERF_FORWARD(replayPerformanceScope, _originalFlowDeactivate(flow));
     ClearReplayWaitBypass(flow);
     if (flow == _pendingCompletionFlowSubsystem)
     {
@@ -386,6 +391,7 @@ void GameplayCompletionService::ClearForSaveLoad()
 void __fastcall GameplayCompletionService::WaitFlowEventExecuteDetour(
     SDK::UCrWaitFlowEvent* event, SDK::UWorld* world, bool executionFlag)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::WaitFlowEventExecuteDetour);
     const auto* currentEvent = _replayWaitFlow != nullptr
         ? REPLAY_MAPPED_VALUE(FlowCurrentEvent, _replayWaitFlow,
             decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)) : nullptr;
@@ -408,7 +414,8 @@ void __fastcall GameplayCompletionService::WaitFlowEventExecuteDetour(
         _pendingCompletionFlow.Classification, standaloneWorld);
     if (!bypassWait)
     {
-        _originalWaitFlowEventExecute(event, world, executionFlag);
+        REPLAY_PERF_FORWARD(replayPerformanceScope,
+            _originalWaitFlowEventExecute(event, world, executionFlag));
         return;
     }
     REPLAY_MAPPED_VALUE(WaitWorld, event, decltype(SDK::UCrWaitFlowEvent::World)) = world;

@@ -14,6 +14,7 @@
 #endif
 #include "Services/GameplayAuthorityService.h"
 #include "Services/Presentation/CompletionPresentationNetwork.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "Facilities/FE1/FE1Finale.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #pragma push_macro("min")
@@ -61,6 +62,10 @@ static PluginInfo s_pluginInfo = {
 extern "C" __declspec(dllexport)
 void OnPluginLoadHooks(IPluginSelf* self, IPluginHookScanner* scanner)
 {
+#ifdef _DEBUG
+    Replay::DebugPerformanceInstrumentation::Start(self);
+#endif
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PluginLoadHooks);
     Replay::Fingerprints::Resolve(self, scanner, s_resolvedAddresses);
 }
 
@@ -69,12 +74,20 @@ extern "C"
     __declspec(dllexport)
     PluginInfo* GetPluginInfo()
     {
+#ifdef _DEBUG
+        Replay::DebugPerformanceInstrumentation::Start(nullptr);
+#endif
+        REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::GetPluginInfo);
         return &s_pluginInfo;
     }
 
     __declspec(dllexport)
     const PluginWireInfo* GetPluginWireInfo()
     {
+#ifdef _DEBUG
+        Replay::DebugPerformanceInstrumentation::Start(nullptr);
+#endif
+        REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::GetPluginWireInfo);
         return &s_pluginWireInfo;
     }
 
@@ -85,6 +98,11 @@ extern "C"
     __declspec(dllexport)
     bool PluginInit(IPluginSelf* self)
     {
+#ifdef _DEBUG
+        Replay::DebugPerformanceInstrumentation::Start(self);
+#endif
+        REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PluginInit);
+        REPLAY_PERF_FLUSH_AFTER_EXIT("plugin initialization");
         if (!PluginSdkRuntime::Init(self ? self->hooks : nullptr))
         {
             Replay::Fingerprints::RetireLateFields();
@@ -296,6 +314,8 @@ extern "C"
     __declspec(dllexport)
     void PluginShutdown()
     {
+        REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PluginShutdown);
+        REPLAY_PERF_SHUTDOWN_AFTER_EXIT();
 #ifdef _DEBUG
         LOG_INFO("Replay: PluginShutdown entered enabled = %s",
             ReplayConfig::IsEnabled() ? "yes" : "no");

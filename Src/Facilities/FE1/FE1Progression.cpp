@@ -32,6 +32,7 @@
 #include <type_traits>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -53,6 +54,17 @@
 
 namespace Replay
 {
+namespace
+{
+struct NativeSpawnerClassMatch
+{
+    SDK::FWeakObjectPtr Identity{};
+    bool Matches = false;
+};
+
+std::unordered_map<const SDK::UStruct*, NativeSpawnerClassMatch> g_nativeSpawnerClassMatches;
+}
+
 #ifdef _DEBUG
 bool FE1Progression::_debugSuppressionReported = false;
 std::array<FE1Progression::RedKeycardDiagnosticSnapshot, 3> FE1Progression::_lastRedKeycardDiagnostics{};
@@ -1581,40 +1593,80 @@ bool FE1Progression::IsNativeSpawnerActor(const SDK::AActor* actor)
         return false;
     }
 
+    // Actor BeginPlay is reported for the whole streamed world. Resolve each distinct
+    // class hierarchy once instead of walking it for every actor in a large save.
+    const auto cached = g_nativeSpawnerClassMatches.find(actor->Class);
+    if (cached != g_nativeSpawnerClassMatches.end())
+    {
+        if (cached->second.Identity.ObjectIndex == actor->Class->Index
+            && NativeApi::Functions().FoundableWeakValid(&cached->second.Identity))
+        {
+            return cached->second.Matches;
+        }
+
+        g_nativeSpawnerClassMatches.erase(cached);
+    }
+
     if (_aiSpawnerClass == nullptr)
     {
         IPluginSelf* self = FacilityLifecycle::RuntimeSelf();
         if (self == nullptr || self->hooks == nullptr || self->hooks->Engine == nullptr
             || !NativeApi::BindAssetLookup(*self->hooks->Engine))
         {
-            return Replay::FacilityInspection::IsActorClass(actor, "CrAISpawner");
+            const bool matches = Replay::FacilityInspection::IsActorClass(actor, "CrAISpawner");
+            CacheNativeSpawnerClassMatch(actor->Class, matches);
+            return matches;
         }
 
         const auto& lookup = NativeApi::AssetLookup();
         SDK::UPackage* package = lookup.FindPackageByName(nullptr, L"/Script/Chimera");
         if (package == nullptr)
         {
-            return Replay::FacilityInspection::IsActorClass(actor, "CrAISpawner");
+            const bool matches = Replay::FacilityInspection::IsActorClass(actor, "CrAISpawner");
+            CacheNativeSpawnerClassMatch(actor->Class, matches);
+            return matches;
         }
 
         _aiSpawnerClass = static_cast<SDK::UClass*>(
             lookup.FindObjectByName(nullptr, package, L"CrAISpawner", false));
         if (_aiSpawnerClass == nullptr)
         {
-            return Replay::FacilityInspection::IsActorClass(actor, "CrAISpawner");
+            const bool matches = Replay::FacilityInspection::IsActorClass(actor, "CrAISpawner");
+            CacheNativeSpawnerClassMatch(actor->Class, matches);
+            return matches;
         }
     }
 
+    bool matches = false;
     for (SDK::UStruct* currentClass = actor->Class; currentClass != nullptr;
         currentClass = currentClass->SuperStruct)
     {
         if (currentClass == _aiSpawnerClass)
         {
-            return true;
+            matches = true;
+            break;
         }
     }
 
-    return false;
+    CacheNativeSpawnerClassMatch(actor->Class, matches);
+    return matches;
+}
+
+void FE1Progression::CacheNativeSpawnerClassMatch(const SDK::UStruct* classObject,
+    bool matches)
+{
+    SDK::FWeakObjectPtr identity{};
+    if (FacilityInspection::TryCaptureWeakIdentity(classObject, &identity))
+    {
+        g_nativeSpawnerClassMatches.emplace(classObject,
+            NativeSpawnerClassMatch{identity, matches});
+    }
+}
+
+void FE1Progression::ClearClassClassificationCache()
+{
+    g_nativeSpawnerClassMatches.clear();
+    _aiSpawnerClass = nullptr;
 }
 
 void FE1Progression::ObserveEligibleSpawner(SDK::AActor* actor, SDK::UWorld* actorWorld,

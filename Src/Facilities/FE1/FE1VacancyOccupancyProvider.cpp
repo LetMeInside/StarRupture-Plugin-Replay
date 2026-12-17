@@ -11,6 +11,7 @@
 #include "Services/GameplayAuthorityService.h"
 #include "Services/Gameplay/PlayerRecoveryService.h"
 #include "Services/Gameplay/PlayerRestorationService.h"
+#include "Services/Diagnostics/DebugPerformanceInstrumentation.h"
 #include "plugin.h"
 #include "plugin_helpers.h"
 #include <cmath>
@@ -133,6 +134,7 @@ void FE1VacancyOccupancyProvider::NotifyWorldEnding(SDK::UWorld* world)
 /** Marks PostLogin as unresolved until the next complete controller/PlayerState snapshot. */
 void FE1VacancyOccupancyProvider::HandlePlayerJoined(void* playerController)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PlayerJoined);
     FacilityRuntimeState& state = FE1Facility::RuntimeState();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(_self);
     PlayerRestorationService::OnPlayerJoined(playerController, world);
@@ -143,6 +145,7 @@ void FE1VacancyOccupancyProvider::HandlePlayerJoined(void* playerController)
 /** Marks Logout as unresolved before ModLoader forwards the native teardown call. */
 void FE1VacancyOccupancyProvider::HandlePlayerLeft(void* exitingController)
 {
+    REPLAY_PERF_SCOPE(Replay::DebugPerformanceInstrumentation::EntryPoint::PlayerLeft);
     PlayerRestorationService::OnPlayerLeft(exitingController);
     PlayerRecoveryService::OnPlayerLeft(exitingController);
     NotifyRosterTransition();

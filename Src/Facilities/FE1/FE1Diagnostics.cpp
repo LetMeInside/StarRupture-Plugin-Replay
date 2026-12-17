@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <unordered_map>
 
 #include "plugin_helpers.h"
 
@@ -34,6 +35,14 @@
 namespace
 {
     constexpr char AccessPanelClassName[] = "BP_ForgottenEngine_EntryTerminal_C";
+
+    struct AccessPanelClassMatch
+    {
+        SDK::FWeakObjectPtr Identity{};
+        bool Matches = false;
+    };
+
+    std::unordered_map<const SDK::UStruct*, AccessPanelClassMatch> g_accessPanelClassMatches;
 }
 
 namespace Replay
@@ -46,11 +55,38 @@ FE1Diagnostics::FE1Diagnostics(IPluginSelf* self)
 /** Filters one callback object by direct class identity and reports only target actors. */
 void FE1Diagnostics::ObserveActor(SDK::AActor* actor)
 {
-    const std::string className = actor->Class->GetName();
-    if (className == AccessPanelClassName)
+    const auto cached = g_accessPanelClassMatches.find(actor->Class);
+    if (cached != g_accessPanelClassMatches.end())
     {
-        ObserveAccessPanel(actor, className);
+        if (cached->second.Identity.ObjectIndex == actor->Class->Index
+            && NativeApi::Functions().FoundableWeakValid(&cached->second.Identity))
+        {
+            if (cached->second.Matches)
+            {
+                ObserveAccessPanel(actor, AccessPanelClassName);
+            }
+            return;
+        }
+
+        g_accessPanelClassMatches.erase(cached);
     }
+
+    bool isAccessPanel = actor->Class->GetName() == AccessPanelClassName;
+    SDK::FWeakObjectPtr identity{};
+    if (FacilityInspection::TryCaptureWeakIdentity(actor->Class, &identity))
+    {
+        g_accessPanelClassMatches.emplace(actor->Class,
+            AccessPanelClassMatch{identity, isAccessPanel});
+    }
+    if (isAccessPanel)
+    {
+        ObserveAccessPanel(actor, AccessPanelClassName);
+    }
+}
+
+void FE1Diagnostics::ClearClassClassificationCache()
+{
+    g_accessPanelClassMatches.clear();
 }
 
 /** Reports the exact exterior panel identity and its unchanged native transaction fields. */

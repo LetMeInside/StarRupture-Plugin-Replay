@@ -24,6 +24,7 @@ namespace SDK
     class ACrTimelineEvent;
     class UClass;
     class ULevel;
+    class UStruct;
     class UWorld;
     struct FGuid;
     struct FMegamachineTimelineDeviceSaveData;
@@ -98,6 +99,9 @@ public:
     /** Observes one native spawner after checking class, admitted world, and bounds. */
     static void ObserveFacilitySpawnerBeginPlay(SDK::AActor* actor);
 
+    /** Retires streamed class identities at world and plugin lifecycle boundaries. */
+    static void ClearClassClassificationCache();
+
     /** Marks this save's current world for one completed-state admission check. */
     static void MarkSaveLoadRearmPending();
 
@@ -114,6 +118,9 @@ public:
 #endif
 
 private:
+    /** Stores one class result only when the class has a validated native weak identity. */
+    static void CacheNativeSpawnerClassMatch(const SDK::UStruct* classObject, bool matches);
+
     /** Evaluates the native completion predicate and optionally reports its current inputs. */
     static bool HasCompletedStationEvidence(SDK::UWorld* world,
         const SDK::FMegamachineTimelineDeviceSaveData* record,

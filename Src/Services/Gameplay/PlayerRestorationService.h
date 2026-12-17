@@ -48,7 +48,7 @@ public:
     /** Clears all pending identities when their authoritative world ends. */
     static void OnWorldEnding(SDK::UWorld* world);
 
-    /** Reports whether the controller has no unresolved native restoration operation. */
+    /** Reports whether the controller has no unresolved FE1 restoration protection. */
     static bool IsRestored(const SDK::AActor* pawn);
 
     /** Confirms position readiness for a controller's current possessed pawn. */
@@ -62,7 +62,7 @@ public:
     /** Reports login attempts and joined players whose authoritative position is unresolved. */
     static bool HasPendingRestoration(const SDK::UWorld* world);
 
-    /** Transfers saved-inside protection to live occupancy after authoritative arrival. */
+    /** Retires saved-position protection after facility or native transform arrival. */
     static void ObserveFacilityDestinations(SDK::UWorld* world);
 
 #ifdef _DEBUG
@@ -182,7 +182,14 @@ private:
         SDK::AActor* Pawn = nullptr;
         SavedFacilityDestination Destination = SavedFacilityDestination::Unknown;
         bool Arrived = false;
+        bool SavedPositionKnown = false;
+        double SavedPositionX = 0.0;
+        double SavedPositionY = 0.0;
+        double SavedPositionZ = 0.0;
     };
+
+    /** Checks whether one saved position still blocks FE1 recovery or vacancy. */
+    static bool NeedsFacilityProtection(const PendingPosition& position);
 
     /** Reports whether a controller still owns unresolved join protection. */
     static bool HasPendingController(const SDK::APlayerController* controller);

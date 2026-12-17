@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $solutionRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $sourceRoot = Join-Path $solutionRoot 'Src'
 $progression = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1Progression.cpp') -Raw
+$diagnostics = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1Diagnostics.cpp') -Raw
+$inspection = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facility\FacilityInspection.cpp') -Raw
 $policy = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1CompletedSavePolicy.h') -Raw
 $bridge = Get-Content -LiteralPath (Join-Path $sourceRoot 'Services\Facility\FacilityEventBridge.cpp') -Raw
 $facility = Get-Content -LiteralPath (Join-Path $sourceRoot 'Facilities\FE1\FE1Facility.cpp') -Raw
@@ -165,7 +167,7 @@ Assert-FE1SourceAbsent $finale 'PrepareIncompleteReplayRestoration|ResumePending
 
 Assert-FE1SourceMatch $radiationPolicy 'return requestedLevel < currentLevel;' 'Radiation protection must suppress only lower requests.'
 Assert-FE1SourceMatch $radiationService 'Mapped\.RadiationBordersCurrentLevel\.In\(\s*subsystem\s*\)' 'The radiation guard must read the mapped field from the actual detour subsystem.'
-Assert-FE1SourceMatch $radiationService 'ShouldSuppressDecrease\(current, requestedLevel\)[\s\S]{0,300}return;[\s\S]{0,180}_original\(subsystem, requestedLevel\);' 'The detour must suppress lower requests and forward equal or higher requests unchanged.'
+Assert-FE1SourceMatch $radiationService 'ShouldSuppressDecrease\(current, requestedLevel\)[\s\S]{0,300}return;[\s\S]{0,180}REPLAY_PERF_FORWARD\(replayPerformanceScope, _original\(subsystem, requestedLevel\)\);' 'The detour must suppress lower requests and forward equal or higher requests unchanged.'
 Assert-FE1SourceMatch $radiationService 'current = %d, requested = %d' 'Release diagnostics must report both levels for suppressed reductions.'
 Assert-FE1SourceAbsent $radiationService 'SetRadiationLevelImmediately|ReplayConfig|FacilityLifecycle|FirstPlaythrough|SubsequentPlaythrough|Cooldown|Occupancy' 'Radiation protection must remain independent of other Replay gameplay state and leave save restoration untouched.'
 Assert-FE1SourceMatch $fingerprints 'SR_FIELD\([\s\S]{0,200}UCrRadiationBordersSubsystem, CurrentRadiationLevel, 0\)' 'The native current radiation field must use the mapped field contract.'
@@ -197,6 +199,8 @@ Assert-FE1SourceAbsent $recoveryService 'const auto savedDoor = savedDoors\.Find
 Assert-FE1SourceMatch $recoveryService 'exitDoor->GetState\(\)' 'When resident, the Control Room door must use its live native state.'
 Assert-FE1SourceMatch $recoveryService 'cellName != definition\.ExitDoorCell[\s\S]{0,180}LevelActorsField\.In\(level\)' 'Recovery door lookup must filter the authored cell before enumerating its actors.'
 Assert-FE1SourceMatch $recoveryService 'cellName == definition\.DestinationCell' 'Destination-cell residency must be checked separately from Control Room door evidence.'
+Assert-FE1SourceMatch $recoveryService 'inspectRecoveryCell = rootPositionKnown && insideRegion;[\s\S]{0,180}inspectRecoveryCell\s*&& FindExitDoor' 'Recovery must not enumerate FE1 levels or the Control Room actor list for a player outside a qualified recovery region.'
+Assert-FE1SourceMatch $recoveryService 'nativeGameState != nullptr && inspectRecoveryCell' 'Recovery must avoid repeated native door-map lookups when the player is outside recovery regions.'
 Assert-FE1SourceMatch $recoveryService 'for \(const PlayerRecoveryDefinition& definition : definitions\)[\s\S]{0,8000}evidence\.InsideRegion = insideRegion;[\s\S]{0,1600}PlayerRecoveryPolicy::Decide\(evidence\)' 'Recovery must classify all configured regions and pass inside/outside evidence through the original lifecycle policy.'
 Assert-FE1SourceMatch $recoveryService 'PendingCandidates\(\)\[pendingIndex\][\s\S]{0,1000}pendingCandidate\.QualifiedRegion' 'The existing pending candidate must carry its qualified recovery region into each observation.'
 Assert-FE1SourceMatch $recoveryService 'Contains\(\*qualifiedRegion,[\s\S]{0,240}insideRegion = insideHorizontalRegion;' 'A retained candidate must remain eligible through transient vertical displacement while horizontal exit remains observable.'
@@ -211,9 +215,31 @@ Assert-FE1SourceMatch $recoveryPolicy 'std::any_of\(definition\.Regions\.begin\(
 Assert-FE1SourceMatch $recoveryService 'std::chrono::seconds reportPeriod\(5\)' 'Unresolved recovery observations must retain the five-second diagnostic rate without a sample limit.'
 Assert-FE1SourceMatch $recoveryCatalog 'Definition\(\),[\s\S]{0,500}level1Regions' 'The existing Control Room recovery rule must remain registered alongside Level 1 recovery.'
 Assert-FE1SourceMatch $configSource 'g_readAfter = now \+ std::chrono::seconds\(1\);' 'The config polling deadline must be rearmed after a loader config read.'
-Assert-FE1SourceMatch $eventBridge 'ShouldRunBoundedObservations\(deltaSeconds\)[\s\S]{0,180}ObservePendingDebug\(world\)' 'Debug pending-restoration sampling must share the bounded gameplay observation cadence.'
+Assert-FE1SourceMatch $eventBridge 'ShouldRunBoundedObservations\(deltaSeconds\)[\s\S]{0,400}ObservePendingDebug\(world\)' 'Debug pending-restoration sampling must share the bounded gameplay observation cadence.'
+Assert-FE1SourceMatch $restorationService 'IsActorInWorld\(pawn, _world\)[\s\S]{0,120}!NeedsFacilityProtection\(pawn\)' 'A saved destination outside FE1 must no longer keep the recovery barrier unresolved after native transform arrival.'
+Assert-FE1SourceMatch $restorationService 'NeedsSavedPositionArrival\(entry\.Destination, entry\.SavedPositionKnown,[\s\S]{0,1000}positionError <= 2\.0[\s\S]{0,300}entry\.Arrived = true' 'An outside saved position must retire its recovery barrier only after the pawn reaches the native saved transform.'
+Assert-FE1SourceMatch $restorationService 'SavedPositionX = position\.X[\s\S]{0,120}SavedPositionY = position\.Y[\s\S]{0,80}SavedPositionZ = position\.Z' 'Restoration must retain the native saved transform for arrival qualification.'
+Assert-FE1SourceMatch $progression 'g_nativeSpawnerClassMatches\.find\(actor->Class\)[\s\S]{0,260}FoundableWeakValid\(&cached->second\.Identity\)[\s\S]{0,140}return cached->second\.Matches' 'Spawner class matches must be reused only while their native weak object identity remains valid.'
+Assert-FE1SourceMatch $progression 'NativeSpawnerClassMatch\{identity, matches\}' 'Spawner cache entries must retain both positive and negative class results.'
+Assert-FE1SourceMatch $progression 'CacheNativeSpawnerClassMatch\(actor->Class, matches\)[\s\S]{0,160}void FE1Progression::CacheNativeSpawnerClassMatch[\s\S]{0,200}FacilityInspection::TryCaptureWeakIdentity\(classObject, &identity\)' 'Spawner class cache entries must capture an already assigned native serial before insertion.'
+Assert-FE1SourceMatch $diagnostics 'g_accessPanelClassMatches\.find\(actor->Class\)[\s\S]{0,280}FoundableWeakValid\(&cached->second\.Identity\)' 'Debug panel classifications must reuse a class result only while its native weak object identity remains valid.'
+Assert-FE1SourceMatch $diagnostics 'AccessPanelClassMatch\{identity, isAccessPanel\}' 'Debug panel cache entries must retain both positive and negative class results.'
+Assert-FE1SourceMatch $diagnostics 'bool isAccessPanel = actor->Class->GetName\(\) == AccessPanelClassName;' 'Uncached Debug panel classification must preserve the existing class name comparison.'
+Assert-FE1SourceMatch $diagnostics 'FacilityInspection::TryCaptureWeakIdentity\(actor->Class, &identity\)[\s\S]{0,180}g_accessPanelClassMatches\.emplace\(actor->Class' 'Debug panel cache entries must capture an already assigned native serial before insertion.'
+Assert-FE1SourceMatch $inspection 'std::memcpy\(&serialNumber, item\.Pad_8 \+ 8, sizeof\(serialNumber\)\)[\s\S]{0,350}candidate\.ObjectIndex = objectIndex[\s\S]{0,180}FoundableWeakValid\(&candidate\)' 'Weak identity capture must use the existing FUObjectItem serial and native weak validator without serial allocation.'
+Assert-FE1SourceMatch $inspection 'if \(serialNumber == 0\)[\s\S]{0,80}return false;' 'Classes without an allocated native weak serial must remain uncached instead of receiving a fabricated identity.'
+Assert-FE1SourceMatch $inspection 'chunks\[chunkIndex\]\[itemIndex\][\s\S]{0,100}item\.Object != object' 'Weak identity capture must resolve one current indexed object slot without enumerating UObject records.'
+Assert-FE1SourceMatch $progression 'g_nativeSpawnerClassMatches\.erase\(cached\)[\s\S]{0,120}' 'A stale or reused class address must be evicted before reclassification.'
+Assert-FE1SourceMatch $diagnostics 'g_accessPanelClassMatches\.erase\(cached\)[\s\S]{0,120}' 'A stale or reused diagnostic class address must be evicted before reclassification.'
+Assert-FE1SourceMatch $eventBridge 'FE1Progression::ClearClassClassificationCache\(\);[\s\S]{0,120}FE1Diagnostics::ClearClassClassificationCache\(\);' 'Class classification caches must be retired at the existing world teardown and plugin shutdown boundaries.'
+if ([regex]::Matches($bridge, 'FE1Progression::ClearClassClassificationCache\(\);[\s\S]{0,120}FE1Diagnostics::ClearClassClassificationCache\(\);').Count -lt 2)
+{
+    throw 'Both world teardown and plugin shutdown must retire the class classification caches.'
+}
+Assert-FE1SourceMatch $eventBridge 'HandleActorBeginPlay\(void\* actor\)[\s\S]{0,180}EntryPoint::ActorBeginPlay' 'Actor callback timing must use the shared entry point measurement.'
+Assert-FE1SourceMatch $eventBridge 'bounded observation work measured at %s: calls = %llu, totalMs = %.2f' 'Existing bounded observation timing must remain visible after actor timing moves to the shared entry point report.'
 Assert-FE1SourceMatch $configSource 'const auto now = std::chrono::steady_clock::now\(\);[\s\S]{0,300}g_readAfter = now \+ std::chrono::seconds\(1\);' 'General.Enabled loader reads must be bounded by the existing one-second refresh cadence.'
-Assert-FE1SourceMatch $eventBridge 'if \(!bridge\.ShouldRunBoundedObservations\(deltaSeconds\)\)[\s\S]{0,180}PlayerRestorationService::ObservePendingDebug\(world\);' 'Pending restoration diagnostics must share the existing one-second observation cadence.'
+Assert-FE1SourceMatch $eventBridge 'if \(!bridge\.ShouldRunBoundedObservations\(deltaSeconds\)\)[\s\S]{0,400}PlayerRestorationService::ObservePendingDebug\(world\);' 'Pending restoration diagnostics must share the existing one-second observation cadence.'
 Assert-FE1SourceMatch $restorationService 'FE1PlayerRecoveryCatalog::Definitions\(\)' 'Pending restoration diagnostics must classify static recovery geometry for both the Control Room and Level 1.'
 Assert-FE1SourceAbsent $recoveryService 'GetActorBounds|SegmentCrossesDoorBounds|DoorBlocksDestinationPath' 'Softlock recovery geometry must remain statically authored without runtime collision-bound reconstruction.'
 

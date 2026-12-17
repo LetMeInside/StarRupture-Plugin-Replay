@@ -10,8 +10,10 @@ namespace SDK
     class AActor;
     class ACrAISpawner;
     class ULevel;
+    class UObject;
     class UWorld;
     class FName;
+    class FWeakObjectPtr;
     struct FGuid;
 }
 
@@ -40,6 +42,10 @@ public:
 
     /** Matches one class name against the supplied actor's superclass chain. */
     static bool IsActorClass(const SDK::AActor* actor, const char* className);
+
+    /** Captures a validated weak identity through one indexed UObject slot lookup. */
+    static bool TryCaptureWeakIdentity(const SDK::UObject* object,
+        SDK::FWeakObjectPtr* identity);
 
     /** Copies a specified reflected actor GUID only when its native shape matches. */
     static bool ReadActorGuid(IPluginSelf* self, SDK::AActor* actor,

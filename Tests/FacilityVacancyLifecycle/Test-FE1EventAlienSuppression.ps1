@@ -57,13 +57,13 @@ Assert-ReplaySourceMatch $finaleSource 'AllowsGameplayMutation\(world\)' `
     'Suppression must be admitted only for runtime authoritative gameplay.'
 Assert-ReplaySourceMatch $finaleSource 'const bool originalRequirement = completionRequirement != nullptr[\s\S]{0,100}\*completionRequirement;[\s\S]{0,650}originalRequirement' `
     'Suppression must preserve the property value captured before the native event starts.'
-Assert-ReplaySourceMatch $finaleSource '\*completionRequirement = false;[\s\S]{0,120}_originalTimelineEventOnPlay\(timelineEvent\);[\s\S]{0,120}\*completionRequirement = originalRequirement;' `
+Assert-ReplaySourceMatch $finaleSource '\*completionRequirement = false;[\s\S]{0,180}REPLAY_PERF_FORWARD\(replayPerformanceScope, _originalTimelineEventOnPlay\(timelineEvent\)\);[\s\S]{0,120}\*completionRequirement = originalRequirement;' `
     'The native combat requirement must be cleared before native OnPlay selects the timeline state.'
 Assert-ReplaySourceMatch $finaleSource 'state == SDK::ECrTimelineState::Playing[\s\S]{0,100}&& originalRequirement' `
     'Completion admission must only temporarily change the originally true requirement on a Playing wave.'
 Assert-ReplaySourceAbsent $finaleSource 'TimelineEventOnCompletedDetour\([\s\S]{0,1500}ReadDisableEventAliens' `
     'A configuration change during an active wave must not revoke its already selected native progression.'
-Assert-ReplaySourceMatch $finaleSource '\*completionRequirement = false;[\s\S]{0,160}_originalTimelineEventOnCompleted\(timelineEvent\);[\s\S]{0,150}\*completionRequirement = originalRequirement;' `
+Assert-ReplaySourceMatch $finaleSource '\*completionRequirement = false;[\s\S]{0,180}REPLAY_PERF_FORWARD\(replayPerformanceScope, _originalTimelineEventOnCompleted\(timelineEvent\)\);[\s\S]{0,150}\*completionRequirement = originalRequirement;' `
     'The native completion callback must see the cleared property, after which Replay restores the captured value.'
 Assert-ReplaySourceAbsent $finaleSource 'std::vector<.*Timeline|TWeakObjectPtr<.*ACrTimelineEvent|pending.*TimelineEvent' `
     'Suppression must not retain actors in a separate event state manager.'
