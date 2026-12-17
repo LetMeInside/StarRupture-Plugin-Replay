@@ -1,54 +1,24 @@
-# Initial release
+# Replay 1.0.0 — Initial Release
 
-## Facility regeneration
+Replay makes the Forgotten Engine playable again after a completed playthrough. The facility returns to its native gameplay state so you can restore its systems, recover loot, and face the original three-wave finale again.
 
-- Regenerate ordinary enemies and restore native infection-clearance progression.
-- Restore infection-controlled doors, native keycard and door progression, and the backup generator.
-- Restore the native Central Core submission device and retain the original fabrication requirements.
-- Replay the original three-wave finale.
+## Features
 
-## Loot and rewards
+- Regenerates eligible completed saves when the world is ready, players are outside the facility, and its relevant areas have unloaded.
+- Restores native Vermin, infection, doors, keycards, the backup generator, foundable loot, and Control Center ammunition supplies.
+- Randomizes eight LEM rewards within their authored tiers and preserves the original Central Core recipe and finale.
+- Awards one randomized Greater (Tier 3) LEM and 50 Warbonds per eligible player after a subsequent finale completion, subject to shared crate capacity.
+- Supports single-player, hosted co-op, and Dedicated Server play. Install Replay on the host or server; joining players do not need it for server-side regeneration.
+- Uses the normal one-hour gameplay cooldown after a verified completion and departure. Startup regeneration of eligible completed saves is not subject to that cooldown.
 
-- Regenerate authored foundable and dead-body loot.
-- Randomize eight authored LEM entries within their original tiers.
-- Restock the four Control Center ammunition boxes.
-- Respect effective native item stack-size limits.
+## Requirements and installation
 
-## Regeneration lifecycle
+Requires StarRupture Update 3 and AlienX Mod Loader 1.28.1 or later. Install the Client Release for client or hosted play, or the Dedicated Server Release on a Dedicated Server. Extract the package into `StarRupture\\Binaries\\Win64\\ModLoader\\`; the package places Replay in `Plugins\\`. Remote clients do not need Replay installed for authoritative regeneration.
 
-- Regenerate eligible completed saves and support repeated regeneration in one gameplay session.
-- Use an independent one-hour gameplay cooldown that continues across temporary re-entry.
-- Defer regeneration until all relevant players leave and the relevant authored cells unload.
-- Apply `General.Enabled` at plugin initialization, main-menu reload, or application restart.
+Replay is enabled by default and can be enabled or disabled at any time through its ModLoader configuration.
 
-## Multiplayer
+**Control Panel interaction:** If you cannot insert the Core into the Control Panel, press and release the ALT key, then try again. This is a StarRupture keybinding issue, not a Replay issue.
 
-- Support standalone and hosted co-op in StarRupture Update 3.
-- Allow remote players to replay FE1 independently of the host character.
-- Preserve native shared quest-item behavior.
-- Allow connected clients to participate without Replay installed.
+## Known limitation
 
-## Persistence and compatibility
-
-- Require AlienX Mod Loader v1.27.0 or later.
-- Preserve permanent global progression, radiation, and subsequent facility unlocks.
-- Restore supported incomplete local replay stages.
-- Recover qualifying interrupted finales by restarting the original three-wave sequence.
-
-## Presentation
-
-- Display Replay artwork in matching FE1 completion popups, including on Replay-enabled connected clients.
-- Distinguish original and replay completion messages when classification is available.
-
-## Known limitations
-
-- An interrupted finale may restart from the first wave. Exact mid-combat continuation is unsupported.
-- Dedicated Server support is not currently available and is planned for a future release.
-- Incomplete local replay progress may not survive plugin removal.
-
-## Subsequent FE1 playthroughs
-
-- Award one randomized Greater (Tier 3) LEM and 50 Warbonds per eligible participant for a successful subsequent finale completion. Rewards go to the shared Control Room crate for players to divide, subject to its available inventory capacity.
-- Shorten the subsequent-playthrough completion sequence while preserving the native popup and close behavior.
-- Continue facility regeneration after subsequent completions, including natural finale handoff and supported incomplete replay save restoration.
-- Reduce idle gameplay work and correct the reported periodic frame stutters.
+If you interrupt the finale, recovery may restart all three waves after the facility unloads.

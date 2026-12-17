@@ -11,6 +11,8 @@
 #include "Native/NativeApi.h"
 #include "FE1Finale.h"
 #include "FE1Progression.h"
+#include "FE1FoundableCatalog.h"
+#include "Services/Regeneration/FoundableRegeneration.h"
 #include "plugin_helpers.h"
 #include "Services/Facility/FacilityInspection.h"
 #include "Services/Facility/FacilityLifecycle.h"
@@ -143,6 +145,10 @@ void FE1Facility::ObserveActor(IPluginSelf* self, SDK::AActor* actor)
 #ifdef _DEBUG
     FE1Diagnostics diagnostics(self);
     diagnostics.ObserveActor(actor);
+    auto* level = actor != nullptr ? actor->GetLevel() : nullptr;
+    auto* actorWorld = level != nullptr
+        ? (*NativeApi::Functions().Mapped.LevelOwningWorld.In(level)) : nullptr;
+    FoundableRegeneration::DebugObserveReferenceRepresentation(self, actor, actorWorld);
 #else
     (void)self;
 #endif
@@ -151,6 +157,12 @@ void FE1Facility::ObserveActor(IPluginSelf* self, SDK::AActor* actor)
 void FE1Facility::OnSaveLoaded()
 {
     LOG_INFO("Replay: save loaded boundary observed");
+#ifdef _DEBUG
+    auto* self = GetSelf();
+    FoundableRegeneration::DebugObserveReferenceInventory(self,
+        FE1FoundableCatalog::Definition(), FacilityInspection::CurrentWorld(self),
+        "native save restoration");
+#endif
     FE1Progression::MarkSaveLoadRearmPending();
 }
 

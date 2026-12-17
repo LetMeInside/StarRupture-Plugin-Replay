@@ -15,6 +15,7 @@
 struct IPluginSelf;
 namespace SDK
 {
+class AActor;
 class UWorld;
 class UClass;
 class UAuItemDataBase;
@@ -54,8 +55,21 @@ public:
     /** Resolves every persistent inventory and builds all replacements before live mutation. */
     bool Prepare(SDK::UWorld* world, void* entityManager);
 
-    /** Publishes prepared contents after the caller applies the admitted ordinary-spawner reset. */
-    void Commit();
+    /** Publishes and verifies every prepared inventory after ordinary reset mutation. */
+    bool Commit(SDK::UWorld* world);
+
+    /** Revalidates the committed native inventories after later regeneration mutations. */
+    bool VerifyCommitted(SDK::UWorld* world, const char* stage);
+
+#ifdef _DEBUG
+    /** Logs the catalog's exterior reference inventory from an existing lifecycle boundary. */
+    static void DebugObserveReferenceInventory(IPluginSelf* self,
+        const FoundableLootDefinition& definition, SDK::UWorld* world, const char* stage);
+
+    /** Observes the exact reference inventory when its native foundable representation begins play. */
+    static void DebugObserveReferenceRepresentation(IPluginSelf* self,
+        SDK::AActor* actor, SDK::UWorld* world);
+#endif
 
     /** Checks only the previously blocked persistent inventory without preparing a reset batch. */
     static ResidentRepresentationStatus CheckResidentRepresentation(SDK::UWorld* world,
@@ -75,13 +89,14 @@ private:
     /** Native implementation details and resolved bindings, defined in the implementation file. */
     struct Native;
 
-    /** Owns the stage allocation and borrows the unchanged live inventory until commit. */
+    /** Owns staged contents and retains only durable identity between Mass accesses. */
     struct Target
     {
-        SDK::FCrItemsStorageContainer* Live = nullptr;
         SDK::FCrItemsStorageContainer* Staged = nullptr;
+        std::vector<std::int64_t> GeneratedQuantities;
         std::uint32_t PersistentId = 0;
         std::array<std::uint32_t, 4> SpawnerGuid{};
+        std::int32_t OriginalSlotCount = 0;
         bool UsesInputContainer = false;
     };
 
@@ -104,17 +119,73 @@ private:
     /** Resolves the live map entries and verifies the native identity and ownership of all targets. */
     bool ResolveTargets(SDK::UWorld* world, void* entityManager);
 
+    /** Reacquires each validated destination only for the duration of its staging operation. */
+    bool PrepareResolvedTargets(SDK::UWorld* world);
+
+    /** Prepares one exact target after disposing of all earlier borrowed Mass references. */
+    bool PrepareResolvedTarget(SDK::UWorld* world, Target& target);
+
     /** Validates and stages ownership metadata for one existing persistent foundable entity. */
     bool ResolveTargetEntry(const SDK::FCrMassPersistentEntityID& persistentId,
         const SDK::FGuid& spawnerGuid, void* entityManager, SDK::UCrMassPersistentIDSubsystem& ids,
         SDK::UScriptStruct* foundableType, SDK::UScriptStruct* inventoryType,
         SDK::UScriptStruct* actorType, const void* executedSet);
 
+    /** Defers staging while an actor representation still owns the authoritative inventory. */
+    bool DeferResidentTarget(Target& target,
+        const SDK::FCrMassPersistentEntityID& persistentId,
+        const std::array<std::uint32_t, 4>& spawnerGuid,
+        void* entityManager, SDK::UScriptStruct* actorType,
+        const SDK::FMassEntityHandle& handle,
+        const SDK::FCrItemsStorageContainer& storage);
+
+    /** Records the exact resident deferral identity and applies existing pre-mutation policy. */
+    bool DeferPreparedTarget(Target& target,
+        const SDK::FMassEntityHandle& handle, bool storageOwnerValid,
+        bool actorRepresentationValid);
+
     /** Validates one live inventory and stages removal and replacement using its native slot layout. */
-    bool PrepareTarget(Target& target, const FoundablePlacement& placement);
+    bool PrepareTarget(Target& target, const FoundablePlacement& placement,
+        SDK::FCrItemsStorageContainer& live);
+
+    /** Applies every accepted authored and preset roll to one independent staged inventory. */
+    bool InsertPlacementRows(Target& target, const FoundablePlacement& placement);
+
+    /** Counts staged stacks and emits the reference target's staging observation. */
+    void CompleteTargetStaging(const Target& target);
+
+    /** Recognizes only the two previously verified native one-slot overflow exceptions. */
+    bool IsAllowedCapacityOverflow(const Target& target,
+        const FoundablePlacement& placement, const FoundableLootRow& row,
+        bool authoredRow,
+        std::size_t rowIndex, int stackQuantity, int32_t uninserted) const;
+
+    /** Confirms staged quantities match the successful generation operations for this target. */
+    bool VerifyStagedInventory(const Target& target,
+        const FoundablePlacement& placement) const;
+
+    /** Reacquires and validates the exact prepared destination from its persistent identity. */
+    bool ReacquireTarget(SDK::UWorld* world, const Target& target,
+        void** entityManager, const SDK::UScriptStruct** actorType,
+        SDK::FCrItemsStorageContainer** storage, SDK::FMassEntityHandle* handle,
+        bool verifySelection = true);
+
+    /** Publishes one target and verifies its freshly reacquired authoritative contents. */
+    bool CommitTarget(SDK::UWorld* world, Target& target);
+
+    /** Verifies one target's freshly reacquired inventory against its accepted staged result. */
+    bool VerifyTarget(SDK::UWorld* world, const Target& target,
+        const char* stage);
+
+    /** Logs an essential inventory integrity failure and suppresses batch success. */
+    bool ReportIntegrityFailure(const Target& target, const char* stage,
+        const char* reason);
 
     /** Creates independent native storage, copies its slot rules, and clears only the staged contents. */
-    bool StageTargetInventory(Target& target);
+    bool StageTargetInventory(Target& target, const SDK::FCrItemsStorageContainer& live);
+
+    /** Allocates and initializes staging before any authoritative fragment is borrowed. */
+    bool InitializeTargetInventory(Target& target);
 
     /** Creates one bounded native stack with a fresh item identity and inserts it through the native container. */
     bool InsertNativeStack(Target& target, SDK::UAuItemDataBase* item, int quantity,
@@ -137,6 +208,28 @@ private:
 
     /** Reports a failed preparation step without touching live inventories. */
     bool Fail(const char* reason);
+
+#ifdef _DEBUG
+    /** Observes exact staged slots before production staging verification can fail. */
+    void DebugLogCompletedStaging(const Target& target) const;
+
+    /** Resolves the reference target's exact live authoritative storage by catalog identity. */
+    static bool DebugResolveReferenceInventory(IPluginSelf* self,
+        const FoundablePlacement& placement, SDK::UWorld* world,
+        std::uint32_t& persistentId, bool& usesInputContainer,
+        void*& entityManager, const SDK::UScriptStruct*& actorType,
+        SDK::FCrItemsStorageContainer*& storage, SDK::FMassEntityHandle& handle,
+        bool reportUnavailable = true);
+
+    /** Logs every slot of a freshly resolved reference inventory. */
+    static void DebugLogObservedSlots(IPluginSelf* self,
+        const SDK::FCrItemsStorageContainer& storage, const char* stage);
+
+    /** Writes a bounded slot-by-slot view for the catalog-selected reference target. */
+    void DebugLogReferenceInventory(const Target& target,
+        const SDK::FCrItemsStorageContainer& storage, const SDK::FMassEntityHandle& handle,
+        const char* stage, bool storageOwnerValid, bool actorRepresentationValid) const;
+#endif
 
     /** Loads and registers one independently randomized Tier 3 LEM for each participant. */
     static bool ResolveReplayRewardLems(SDK::UWorld* world,
@@ -199,6 +292,7 @@ private:
     std::size_t _committed = 0;
     std::size_t _failures = 0;
     bool _prepared = false;
+    bool _commitAttempted = false;
     bool _residentDeferral = false;
     bool _residentDeferralUsesInputContainer = false;
     std::uint32_t _residentDeferralPersistentId = 0;

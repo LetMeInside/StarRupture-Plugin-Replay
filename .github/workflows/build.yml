@@ -18,7 +18,7 @@ env:
   VERSION_HEADER: Src/resource.h
   PLUGIN_PROPS: Src/Replay.props
   BUILD_CLIENT: 'true'
-  BUILD_SERVER: 'false'
+  BUILD_SERVER: 'true'
   # After Replay's official public launch is approved, change this to 'true'.
   ENABLE_DISCORD_RELEASE_NOTIFICATIONS: 'false'
 
@@ -74,6 +74,7 @@ jobs:
             throw 'BUILD_CLIENT and BUILD_SERVER must be set to the string true or false in build.yml.'
           }
           if ($env:BUILD_CLIENT -eq 'false' -and $env:BUILD_SERVER -eq 'false') { throw 'Enable BUILD_CLIENT or BUILD_SERVER in build.yml before publishing.' }
+          if ($env:BUILD_CLIENT -ne 'true' -or $env:BUILD_SERVER -ne 'true') { throw 'A public Replay release must include both Client and Dedicated Server packages.' }
           if ([string]::IsNullOrWhiteSpace($env:NEXUS_APIKEY) -or $env:NEXUS_APIKEY -match '^(TODO|CHANGEME|PLACEHOLDER)$') {
             throw 'Configure the NEXUS_APIKEY repository secret before publishing.'
           }
@@ -264,8 +265,8 @@ jobs:
             $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
             try {
               $entries = @($zip.Entries | Where-Object { -not $_.FullName.EndsWith('/') } | ForEach-Object FullName | Sort-Object)
-              $expectedEntries = @("Plugins/$env:PLUGIN_NAME.dll", "Plugins/$env:PLUGIN_NAME.json", "Plugins/$env:PLUGIN_NAME.pdb") | Sort-Object
-              if ($entries.Count -ne 3 -or (Compare-Object $entries $expectedEntries).Count -ne 0) { throw "Package validation failed for $target; expected exactly three files under Plugins/." }
+              $expectedEntries = @("Plugins/$env:PLUGIN_NAME.dll", "Plugins/$env:PLUGIN_NAME.pdb", "Plugins/$env:PLUGIN_NAME.json") | Sort-Object
+              if ($entries.Count -ne $expectedEntries.Count -or (Compare-Object $entries $expectedEntries).Count -ne 0) { throw "Package validation failed for $target; expected exactly $($expectedEntries.Count) files under Plugins/: $($expectedEntries -join ', ')." }
             } finally { $zip.Dispose() }
             Write-Host "Prepared and validated $archive"
           }

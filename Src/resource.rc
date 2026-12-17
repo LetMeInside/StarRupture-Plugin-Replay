@@ -21,6 +21,7 @@ BEGIN
             VALUE "FileDescription", "Revisit the Forgotten Engine with regenerated enemies, infection, loot and the original finale.\0"
             VALUE "FileVersion", VERSION_STRING "\0"
             VALUE "InternalName", "Replay.dll\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Kian369 / LetMeInside\0"
             VALUE "OriginalFilename", "Replay.dll\0"
             VALUE "ProductName", "Replay\0"
             VALUE "ProductVersion", VERSION_STRING "\0"

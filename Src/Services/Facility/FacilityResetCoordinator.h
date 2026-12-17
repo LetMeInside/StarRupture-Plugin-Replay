@@ -80,6 +80,12 @@ private:
     /** Removes the station record, applies Inactive last, and verifies the whole operation. */
     bool CommitStationAndProgressionTransition(SDK::UWorld* world,
         Replay::TimelineDeviceRegeneration& generator,
+        Replay::TimelineDeviceRegeneration& station,
+        Replay::FoundableRegeneration& foundables);
+
+    /** Removes the Control Station record and confirms both timeline records are absent. */
+    bool CommitAndVerifyStationRemoval(SDK::ACrGameStateBase* gameState,
+        Replay::TimelineDeviceRegeneration& generator,
         Replay::TimelineDeviceRegeneration& station);
 
     /** Revalidates authority, native ownership, Active progression, and original radiation. */
@@ -96,7 +102,8 @@ private:
     bool CommitInfectionAndFoundableBatches(
         Replay::InfectionRegeneration& infections,
         Replay::FoundableRegeneration& foundables,
-        bool timelineRecordRemoved, std::size_t selectedEnemyTargets);
+        SDK::UWorld* world, bool timelineRecordRemoved,
+        std::size_t selectedEnemyTargets);
 
     /** Commits the staged timeline device record and ordinary reset after final validation. */
     bool CommitTimelineAndOrdinaryReset(SDK::UWorld* world,

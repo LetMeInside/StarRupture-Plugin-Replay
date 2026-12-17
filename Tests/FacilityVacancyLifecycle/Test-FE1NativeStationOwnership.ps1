@@ -193,12 +193,17 @@ Assert-FE1SourceOrder $regenerationBody @(
 ) 'The infection, Mass, Control Station, and progression reset stages are out of the approved order.'
 $finalTransition = $coordinator.Substring($coordinator.IndexOf('bool FacilityResetCoordinator::CommitStationAndProgressionTransition'))
 Assert-FE1SourceOrder $finalTransition @(
-    'station\.RefreshAfterMapMutation\(',
-    'station\.Commit\(',
-    'station\.VerifyTargetAbsent\(',
+    'CommitAndVerifyStationRemoval\(',
     'NativeApi::SetForgottenEngineState\(',
     'VerifyFinalNativeState\('
 ) 'Control Station removal, final progression mutation, and verification are out of order.'
+$stationRemoval = $coordinator.Substring($coordinator.IndexOf('bool FacilityResetCoordinator::CommitAndVerifyStationRemoval'))
+Assert-FE1SourceOrder $stationRemoval @(
+    'station\.RefreshAfterMapMutation\(',
+    'station\.Commit\(',
+    'station\.VerifyTargetAbsent\(',
+    'generator\.VerifyTargetAbsent\('
+) 'Control Station removal and both timeline record absence checks are out of order.'
 Assert-FE1SourceMatch $finale '!state\.ResetBatchApplied' 'Regeneration notification must require complete-operation success.'
 Assert-FE1SourceMatch $finale '#include "Services/Regeneration/SpawnerRegeneration\.h"' 'FE1Finale must include the complete SpawnerRegeneration definition directly.'
 Assert-FE1SourceMatch $progression '#include "Services/Regeneration/SpawnerRegeneration\.h"' 'FE1Progression must include its returned SpawnerRegeneration type directly.'

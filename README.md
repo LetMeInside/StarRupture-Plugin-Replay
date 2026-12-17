@@ -10,12 +10,51 @@ The Vermin are returning, infection is spreading, and the facility needs you onc
 
 Return to the Forgotten Engine, restore its systems, recover loot, discover randomized LEMs, and face the original three-wave finale as many times as you dare.
 
+## Features
+
+Replay does more than simply respawn enemies. It regenerates the Forgotten Engine, restoring its challenges, exploration opportunities and rewards for subsequent playthroughs.
+
+### Facility regeneration
+
+- Rearms Vermin spawners throughout the Forgotten Engine.
+- Reseeds loot containers and other foundables.
+- Regenerates infection growths and cysts.
+- Restores door locks and access restrictions.
+- Resets the backup generator and Control Panel.
+- Rearms all three finale combat waves.
+- Preserves the radiation level and previously unlocked world progression.
+
+### Progression and player protection
+
+- Prevents premature use of the red keycard until the initially unpowered Control Room door has been opened.
+- Prevents regeneration while players are inside the Forgotten Engine.
+- Provides automatic player recovery to prevent softlocks caused by players loading into restricted areas after regeneration.
+- Supports existing completed savegames as well as new playthroughs.
+
+### Completion and rewards
+
+- Rewards each participating player with one Greater Tier 3 LEM and 50 Warbonds upon completing a subsequent playthrough.
+- Deposits the combined player rewards in the Control Room supply crate.
+- Displays a custom completion screen for subsequent playthroughs.
+- Automatically regenerates the Forgotten Engine after all players have left the facility and the one-hour gameplay cooldown has elapsed.
+- Displays a notification when the Forgotten Engine has been reinfested by Vermin.
+
+**Important:** Before starting the Control Room event, empty the blue supply crate to ensure there is enough room for the event rewards. After completing the event, check the blue supply crate to collect your rewards.
+
+### Native gameplay compatibility
+
+Replay regenerates the actual game state using native game mechanics. A regenerated Forgotten Engine remains playable even if Replay is subsequently uninstalled.
+
+Replay supports solo gameplay, hosted multiplayer sessions and Dedicated Servers.
+
+[![Best Played With MiniMap](Docs/Images/Best-Played-With-MiniMap.jpg)](https://www.nexusmods.com/starrupture/mods/150)
+
 ## Reclaim the Forgotten Engine
 
 - **Fight the recolonization.** Ordinary Vermin return and cysts spread infection again. Clear the cysts to open infection-controlled doors the way you did on the first run.
 - **Bring the facility back online.** Find and use the native keycards, unlock doors along the original route, and restart the backup generator.
 - **Search the facility again.** Containers and dead bodies yield their authored loot again. Eight LEM rewards are randomized within their original tiers, and the four Control Center ammunition boxes are restocked.
-- **Reactivate the Engine.** Fabricate the Central Core with the original recipe, submit it at the restored device, and survive the original three-wave finale.
+- **Reactivate the Engine.** Fabricate the Main Engine Central Core with the original recipe, submit it at the restored device, and survive the original three-wave finale.
 - **Earn a repeatable reward.** Each player physically inside the Forgotten Engine when a subsequent finale is completed earns one randomized Greater (Tier 3) LEM and 50 Warbonds in the shared Control Room reward crate. Players divide the rewards themselves; delivery depends on available crate capacity, and the reward is shared per facility completion rather than instanced per player.
 
 ## When the Vermin return
@@ -26,7 +65,9 @@ If the hour expires while anyone is inside or the relevant parts of the facility
 
 ## Play solo or bring a crew
 
-Replay works in single-player, co-op hosted from the game client, and Dedicated Server multiplayer. Install it on the host or Dedicated Server; joining players do not need to install it. In hosted co-op, other players can clear the facility, use shared keycards, and submit the Central Core while the host keeps building back at base. The host or Dedicated Server handles regeneration and saves.
+Replay works in single-player, co-op hosted from the game client, and Dedicated Server multiplayer. Install it on the host or Dedicated Server for authoritative gameplay regeneration. Remote players may optionally install the Client Release to receive Replay's custom completion presentation and regeneration notifications. A remote player who joins after startup regeneration has already happened will not receive that earlier regeneration notification. In hosted co-op, other players can clear the facility, use shared keycards, and submit the Main Engine Central Core while the host keeps building back at base. The host or Dedicated Server handles regeneration and saves.
+
+[![Join the MiniMapLib & Mods Discord](Docs/Images/MiniMapLib-Discord-Banner.jpg)](https://discord.gg/ah4ezwnW97)
 
 ## Requirements
 
@@ -47,18 +88,18 @@ Replay is enabled by default and can be enabled or disabled at any time through 
 
 ## Save compatibility
 
-Replay uses StarRupture's normal saves. It resets local progress in the Forgotten Engine while preserving permanent progression, radiation, and later facility unlocks. Keep a backup before using Replay on a save you care about.
+Replay uses StarRupture's normal saves. It resets local progress in the Forgotten Engine while preserving permanent progression, radiation, and later facility unlocks. Always keep a backup of your savefile before using mods.
 
 ## Uninstallation
 
-1. Exit StarRupture or stop the Dedicated Server and remove Replay.dll, Replay.json, and Replay.pdb from its ModLoader\Plugins\ folder.
+1. Exit StarRupture or stop the Dedicated Server and remove Replay.dll, Replay.pdb, and Replay.json from its ModLoader\Plugins\ folder.
 2. Restart the game or Dedicated Server. A Forgotten Engine reset already saved will remain.
 
 ## Known limitations
 
 If you interrupt the finale, recovery may restart all three waves after the facility unloads.
 
-[![Join the MiniMapLib & Mods Discord](Docs/Images/MiniMapLib-Discord-Banner.jpg)](https://discord.gg/ah4ezwnW97)
+**Control Panel interaction:** If you cannot insert the Main Engine Central Core into the Control Panel, press and release the ALT key, then try again. This is a StarRupture keybinding issue, not a Replay issue.
 
 ## Software license
 

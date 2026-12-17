@@ -330,7 +330,7 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
         return false;
     }
 
-    if (!CommitInfectionAndFoundableBatches(infections, foundables,
+    if (!CommitInfectionAndFoundableBatches(infections, foundables, world,
         timelineRecordRemoved, selectedGuids.size()))
     {
         return false;
@@ -352,7 +352,8 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
     }
     _state.ResetLastCompletedStage = ResetMutationStage::FinaleMassSpawners;
 
-    if (!CommitStationAndProgressionTransition(world, timelineDevice, stationDevice))
+    if (!CommitStationAndProgressionTransition(world, timelineDevice,
+        stationDevice, foundables))
     {
         return false;
     }
@@ -368,35 +369,17 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
 /** Removes the station record, applies Inactive last, and verifies the whole operation. */
 bool FacilityResetCoordinator::CommitStationAndProgressionTransition(
     SDK::UWorld* world, Replay::TimelineDeviceRegeneration& generator,
-    Replay::TimelineDeviceRegeneration& station)
+    Replay::TimelineDeviceRegeneration& station,
+    Replay::FoundableRegeneration& foundables)
 {
     auto* gameState = world == nullptr ? nullptr
         : static_cast<SDK::ACrGameStateBase*>(
             (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (!ValidateFinalTransitionContext(world, gameState)
-        || !station.RefreshAfterMapMutation(gameState,
-            _plan.TimelineDeviceGuid))
+        || !CommitAndVerifyStationRemoval(gameState, generator, station))
     {
-        LOG_ERROR("Replay: final regeneration stage rejected, station snapshot, authority, ownership, or radiation changed");
         return false;
     }
-
-    _state.ResetLastCompletedStage = ResetMutationStage::FinaleMassSpawners;
-    const auto stationResult = station.Commit();
-    LogTimelineDeviceCommitResult(stationResult);
-#ifdef _DEBUG
-    LOG_INFO("Replay: Control Station native map removal attempted = %s, verified = %s",
-        stationResult.RemovalAttempted ? "yes" : "no",
-        stationResult.Succeeded && stationResult.RecordRemoved ? "yes" : "no");
-#endif
-    if (!stationResult.Succeeded || !stationResult.RecordRemoved
-        || !station.VerifyTargetAbsent() || !generator.VerifyTargetAbsent())
-    {
-        LOG_ERROR("Replay: final regeneration station removal failed or backup generator absence did not verify, global progression was not changed");
-        return false;
-    }
-    _state.ResetLastCompletedStage = ResetMutationStage::ControlStation;
-
     if (!ValidateFinalTransitionContext(world, gameState)
         || !station.VerifyTargetAbsent() || !generator.VerifyTargetAbsent())
     {
@@ -414,7 +397,45 @@ bool FacilityResetCoordinator::CommitStationAndProgressionTransition(
     LOG_INFO("Replay: native SetMegamachineState(Inactive) completed, verifying replication helper and preserved radiation");
 #endif
     _state.ResetLastCompletedStage = ResetMutationStage::GlobalProgression;
-    return VerifyFinalNativeState(world, gameState, generator, station);
+    if (!VerifyFinalNativeState(world, gameState, generator, station))
+    {
+        return false;
+    }
+    if (!foundables.VerifyCommitted(world, "after native Inactive transition"))
+    {
+        LOG_ERROR("Replay: final foundable inventory verification failed after native progression transition, regeneration success and notification suppressed");
+        return false;
+    }
+    return true;
+}
+
+/** Commits the station removal and proves both timeline records are absent. */
+bool FacilityResetCoordinator::CommitAndVerifyStationRemoval(
+    SDK::ACrGameStateBase* gameState,
+    Replay::TimelineDeviceRegeneration& generator,
+    Replay::TimelineDeviceRegeneration& station)
+{
+    if (!station.RefreshAfterMapMutation(gameState, _plan.TimelineDeviceGuid))
+    {
+        LOG_ERROR("Replay: final regeneration stage rejected, station snapshot, authority, ownership, or radiation changed");
+        return false;
+    }
+    _state.ResetLastCompletedStage = ResetMutationStage::FinaleMassSpawners;
+    const auto result = station.Commit();
+    LogTimelineDeviceCommitResult(result);
+#ifdef _DEBUG
+    LOG_INFO("Replay: Control Station native map removal attempted = %s, verified = %s",
+        result.RemovalAttempted ? "yes" : "no",
+        result.Succeeded && result.RecordRemoved ? "yes" : "no");
+#endif
+    if (result.Succeeded && result.RecordRemoved
+        && station.VerifyTargetAbsent() && generator.VerifyTargetAbsent())
+    {
+        _state.ResetLastCompletedStage = ResetMutationStage::ControlStation;
+        return true;
+    }
+    LOG_ERROR("Replay: final regeneration station removal failed or backup generator absence did not verify, global progression was not changed");
+    return false;
 }
 
 /** Revalidates authority, native ownership, Active progression, and original radiation. */
@@ -486,7 +507,8 @@ bool FacilityResetCoordinator::VerifyFinalNativeState(SDK::UWorld* world,
 bool FacilityResetCoordinator::CommitInfectionAndFoundableBatches(
     Replay::InfectionRegeneration& infections,
     Replay::FoundableRegeneration& foundables,
-    bool timelineRecordRemoved, std::size_t selectedEnemyTargets)
+    SDK::UWorld* world, bool timelineRecordRemoved,
+    std::size_t selectedEnemyTargets)
 {
     const Replay::InfectionRegeneration::CommitResult infectionResult = infections.Commit();
     if (!infectionResult.Succeeded)
@@ -501,7 +523,11 @@ bool FacilityResetCoordinator::CommitInfectionAndFoundableBatches(
     }
 
     _state.ResetLastCompletedStage = ResetMutationStage::Infections;
-    foundables.Commit();
+    if (!foundables.Commit(world))
+    {
+        LOG_ERROR("Replay: foundable commit or authoritative verification failed after native mutation, regeneration success and notification suppressed");
+        return false;
+    }
     _state.ResetLastCompletedStage = ResetMutationStage::Foundables;
     return true;
 }

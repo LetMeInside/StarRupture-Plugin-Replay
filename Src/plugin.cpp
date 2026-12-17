@@ -37,7 +37,7 @@ static const PluginWireInfo s_pluginWireInfo = {
 };
 
 #ifndef MODLOADER_BUILD_TAG
-#define MODLOADER_BUILD_TAG "0.1.0"
+#define MODLOADER_BUILD_TAG "1.0.0"
 #endif
 
 #ifdef MODLOADER_SERVER_BUILD
