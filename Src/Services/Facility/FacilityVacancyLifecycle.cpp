@@ -102,7 +102,7 @@ void FacilityVacancyLifecycle::ObserveUnknownOccupancy(FacilityRuntimeState& sta
 
     if (logTransition)
     {
-        LOG_INFO("Replay: aggregate facility occupancy became unknown; cooldown progress retained");
+        LOG_INFO("Replay: aggregate facility occupancy became unknown, cooldown progress retained");
     }
 }
 
@@ -117,7 +117,7 @@ void FacilityVacancyLifecycle::ObserveInsideOccupancy(FacilityRuntimeState& stat
 {
     if (!state.VacancyOccupancyKnown || !state.VacancyOccupied)
     {
-        LOG_INFO("Replay: aggregate facility occupancy confirmed Inside; regeneration admission is paused world-load=%llu",
+        LOG_INFO("Replay: aggregate facility occupancy confirmed Inside, regeneration admission is paused worldLoad = %llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
 
@@ -158,7 +158,7 @@ void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& sta
         state.VacancyDepartureQualified = true;
         state.RegenerationCooldownAdmissionAttempted = false;
         MarkPendingCompletionDeparture(state);
-        LOG_INFO("Replay: aggregate facility occupancy confirmed Outside after Inside; departure qualified world-load=%llu",
+        LOG_INFO("Replay: aggregate facility occupancy confirmed Outside after Inside, departure qualified worldLoad = %llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
     else if (vacancyRestored)
@@ -167,13 +167,13 @@ void FacilityVacancyLifecycle::ObserveOutsideOccupancy(FacilityRuntimeState& sta
         state.VacancyDepartureQualified = true;
         state.RegenerationCooldownAdmissionAttempted = false;
         MarkPendingCompletionDeparture(state);
-        LOG_INFO("Replay: aggregate Outside occupancy restored after Unknown; departure evidence refreshed");
+        LOG_INFO("Replay: aggregate Outside occupancy restored after Unknown, departure evidence refreshed");
     }
     else if (!state.VacancyDepartureQualified)
     {
         if (newlyOutside)
         {
-            LOG_INFO("Replay: aggregate facility occupancy confirmed Outside without a qualified departure world-load=%llu",
+            LOG_INFO("Replay: aggregate facility occupancy confirmed Outside without a qualified departure worldLoad = %llu",
                 static_cast<unsigned long long>(state.WorldLoadIdentity));
         }
         return;
@@ -197,7 +197,7 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
     if (world == nullptr || state.VacancyWorld != world
         || (attemptIdentity != 0 && state.RegenerationAttemptIdentity != attemptIdentity))
     {
-        LOG_WARN("Replay: stale local-completion notification rejected attempt=%llu",
+        LOG_WARN("Replay: stale local completion notification rejected attempt = %llu",
             static_cast<unsigned long long>(attemptIdentity));
         return false;
     }
@@ -228,7 +228,7 @@ bool FacilityVacancyLifecycle::MarkCycleComplete(FacilityRuntimeState& state,
     }
     else
     {
-        LOG_INFO("Replay: facility cycle completed attempt=%llu; waiting for aggregate entry and departure",
+        LOG_INFO("Replay: facility cycle completed attempt = %llu, waiting for aggregate entry and departure",
             static_cast<unsigned long long>(attemptIdentity));
     }
     return true;
@@ -305,7 +305,7 @@ void FacilityVacancyLifecycle::AdvanceRegenerationCooldown(FacilityRuntimeState&
 
     state.RegenerationCooldownArmed = false;
     state.RegenerationCooldownExpired = true;
-    LOG_INFO("Replay: regeneration cooldown expired; admission will follow current occupancy and residency world-load=%llu cooldown=%llu attempt=%llu",
+    LOG_INFO("Replay: regeneration cooldown expired, admission will follow current occupancy and residency worldLoad = %llu, cooldown = %llu, attempt = %llu",
         static_cast<unsigned long long>(state.WorldLoadIdentity),
         static_cast<unsigned long long>(state.RegenerationCooldownIdentity),
         static_cast<unsigned long long>(state.RegenerationAttemptIdentity));
@@ -376,7 +376,7 @@ void FacilityVacancyLifecycle::EndWorld(FacilityRuntimeState& state, SDK::UWorld
 
     if (state.VacancyWorld != nullptr)
     {
-        LOG_INFO("Replay: facility world teardown; outstanding cooldown cancelled world-load=%llu",
+        LOG_INFO("Replay: facility world teardown, outstanding cooldown cancelled worldLoad = %llu",
             static_cast<unsigned long long>(state.WorldLoadIdentity));
     }
     state.VacancyWorld = nullptr;
@@ -440,7 +440,7 @@ void FacilityVacancyLifecycle::StartRegenerationCooldown(FacilityRuntimeState& s
     state.RegenerationCooldownExpired = false;
     state.RegenerationCooldownAdmissionWaiting = false;
     state.RegenerationCooldownAdmissionAttempted = false;
-    LOG_INFO("Replay: regeneration cooldown started after qualified departure world-load=%llu cooldown=%llu",
+    LOG_INFO("Replay: regeneration cooldown started after qualified departure worldLoad = %llu, cooldown = %llu",
         static_cast<unsigned long long>(state.WorldLoadIdentity),
         static_cast<unsigned long long>(state.RegenerationCooldownIdentity));
 }

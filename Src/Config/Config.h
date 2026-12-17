@@ -30,6 +30,12 @@ public:
      */
     static bool ReadDisableCommonAliens(IPluginSelf* self);
 
+    /** Reads whether native FE1 wave events should play without entering combat state.
+     * @param self Plugin identity whose current ModLoader configuration is read.
+     * @return The current Debug value, defaulting to false when unavailable.
+     */
+    static bool ReadDisableEventAliens(IPluginSelf* self);
+
     inline static constexpr char ShortRegenerationCooldownKey[] = "EnableShortCooldown";
 
     /** Reads whether door regeneration is disabled at the facility reset boundary.

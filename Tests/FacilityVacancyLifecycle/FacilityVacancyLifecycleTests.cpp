@@ -43,6 +43,7 @@ public:
         TestUnknownAndInsideOccupancyBlockAdmission();
         TestExpiredCooldownWaitsForResolvedConnectionRoster();
         TestRewardEligibilityAndRegenerationAdmission();
+        TestIncompleteStartupCycleReachesCooldownAdmission();
         TestOutsideAdmissionWithoutActivityEvidence();
         TestIncomingConnectionAdmissionHandoffAndCleanup();
         TestReconnectRecoveryAdmissionAndGeneratorVeto();
@@ -103,6 +104,7 @@ private:
             == Classification::Unknown);
         assert(Policy::ClassifyInactiveProgression(true, true, 0, false)
             == Classification::OriginalProgression);
+        // A missing station record is not a completion claim in a regenerated save.
         assert(Policy::ClassifyInactiveProgression(true, true, 1, false)
             == Classification::RegeneratedProgression);
         assert(Policy::ClassifyInactiveProgression(true, true, 2, false)
@@ -124,10 +126,10 @@ private:
             == Replay::CompletionMessageClassification::SubsequentPlaythrough);
         assert(Policy::ToPresentationClassification(Classification::Unknown)
             == Replay::CompletionMessageClassification::Unknown);
-        assert(!Policy::IsCompletedSaveEligible(false, true, true, true));
-        assert(!Policy::IsCompletedSaveEligible(false, false, true, true));
-        assert(!Policy::IsCompletedSaveEligible(false, true, false, true));
-        assert(Policy::IsCompletedSaveEligible(true, true, true, true));
+        assert(!Policy::IsStartupCompletedSaveEligible(false, true, true, true));
+        assert(!Policy::IsStartupCompletedSaveEligible(false, false, true, true));
+        assert(!Policy::IsStartupCompletedSaveEligible(false, true, false, true));
+        assert(Policy::IsStartupCompletedSaveEligible(true, true, true, true));
 
         using Completion = Replay::CompletionMessageClassification;
         assert(Policy::AcceptNativeCompletion(Completion::FirstPlaythrough,
@@ -456,6 +458,47 @@ private:
         assert(!FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Outside, true));
         assert(!FacilityOccupancy::CanAuthorizeRegeneration(false, OccupancyResult::Outside, false));
         assert(FacilityOccupancy::CanAuthorizeRegeneration(true, OccupancyResult::Outside, false));
+    }
+
+    /** Exercises incomplete-save completion through accepted lifecycle and cooldown admission. */
+    static void TestIncompleteStartupCycleReachesCooldownAdmission()
+    {
+        using Policy = Replay::FE1CompletedSavePolicy;
+        using Classification = Policy::Classification;
+        using Completion = Replay::CompletionMessageClassification;
+        enum class DeviceState { MissingParts, ReadyToStart, Starting, AlienFormDetected, Running };
+        const std::array<Classification, 2> incompleteClassifications{
+            Classification::OriginalProgression,
+            Classification::RegeneratedProgression
+        };
+
+        for (const Classification initialClassification : incompleteClassifications)
+        {
+            const Completion presentation = Policy::ToPresentationClassification(
+                initialClassification);
+            const bool startupEligible = Policy::IsStartupCompletedSaveEligible(
+                false, true, true, true);
+            assert(!startupEligible);
+            assert(presentation == (initialClassification == Classification::OriginalProgression
+                ? Completion::FirstPlaythrough : Completion::SubsequentPlaythrough));
+            assert(Policy::AcceptNativeCompletion(presentation, true, true, false,
+                false, true, false));
+            assert(Policy::ClassifyCompletedSave(true, true,
+                DeviceState::Running, true) == Classification::CompletedLocalPlaythrough);
+
+            SDK::UWorld world{};
+            Replay::FacilityRuntimeState state = CreateExpiredVacancy(&world);
+            Replay::RegenerationCooldownTicket ticket{};
+            assert(!state.CompletedSaveAdmissionEligible);
+            assert(state.VacancyCycleComplete);
+            assert(state.VacancyDepartureQualified);
+            assert(state.RegenerationCooldownExpired);
+            assert(Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
+                state, &world, &ticket));
+            assert(Replay::FacilityVacancyLifecycle::IsCurrentTicket(state, ticket));
+            assert(!Replay::FacilityVacancyLifecycle::TakeCooldownAdmissionOpportunity(
+                state, &world, &ticket));
+        }
     }
 
     /** Keeps only unresolved or not-yet-arrived saved FE1 destinations protected. */

@@ -54,7 +54,7 @@ bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
     if (subsystem == nullptr || finishedSpawnerGuids == nullptr || matchingBefore == nullptr
         || selectedGuids == nullptr || preservedGuids == nullptr)
     {
-        LOG_WARN("Replay: reset preflight denied; required output or subsystem owner is unavailable");
+        LOG_WARN("Replay: reset preflight denied, required output or subsystem owner is unavailable");
         return false;
     }
 
@@ -63,19 +63,19 @@ bool SpawnerRegeneration::PrepareSpawnerBatch(SDK::UWorld* world,
         || !CaptureFinishedGuidBatch(*finishedSpawnerGuids, matchingBefore,
             selectedGuids, preservedGuids, disableCommonAliens))
     {
-        LOG_WARN("Replay: reset preflight denied; authoritative live finished set layout or snapshot unavailable");
+        LOG_WARN("Replay: reset preflight denied, authoritative live finished set layout or snapshot unavailable");
         return false;
     }
 
-    LOG_INFO("Replay: selected spawner catalog entries=%llu; live finished records before=%llu",
+    LOG_INFO("Replay: selected spawner catalog entries = %llu, live finished records, before = %llu",
         static_cast<unsigned long long>(_selection.AuthoredGuidCount),
         static_cast<unsigned long long>(*matchingBefore));
 #ifdef _DEBUG
-    LOG_INFO("Replay: selected reset targets=%llu; Debug DisableCommonAliens=%s",
+    LOG_INFO("Replay: selected reset targets = %llu, Debug, DisableCommonAliens = %s",
         static_cast<unsigned long long>(selectedGuids->size()),
         disableCommonAliens ? "on" : "off");
 #else
-    LOG_INFO("Replay: selected reset targets=%llu; Debug-specific suppression is compiled out",
+    LOG_INFO("Replay: selected reset targets = %llu, Debug specific suppression is compiled out",
         static_cast<unsigned long long>(selectedGuids->size()));
 #endif
     return true;
@@ -94,7 +94,7 @@ bool SpawnerRegeneration::PreflightSpawnerBatch(SDK::UWorld* world,
         return false;
     }
 
-    LOG_INFO("Replay: unloaded selected-spawner reset preflight passed; finished records=%llu",
+    LOG_INFO("Replay: unloaded selected spawner reset preflight passed, finished records = %llu",
         static_cast<unsigned long long>(matchingFinishedRecords));
     return true;
 }
@@ -108,7 +108,7 @@ bool SpawnerRegeneration::ApplyFinishedSpawnerReset(SDK::UWorld* world,
 {
     if (world == nullptr || world != FacilityInspection::CurrentWorld(_self) || subsystem == nullptr)
     {
-        LOG_WARN("Replay: reset preflight denied; world or native subsystem owner changed");
+        LOG_WARN("Replay: reset preflight denied, world or native subsystem owner changed");
         return false;
     }
 
@@ -117,7 +117,7 @@ bool SpawnerRegeneration::ApplyFinishedSpawnerReset(SDK::UWorld* world,
         return false;
     }
 
-    LOG_INFO("Replay: invoking native per-GUID unregister batch on the authoritative world; targets=%llu",
+    LOG_INFO("Replay: invoking native per GUID unregister batch on the authoritative world, targets = %llu",
         static_cast<unsigned long long>(selectedGuids.size()));
     std::size_t removed = 0;
     for (const auto& words : selectedGuids)
@@ -308,18 +308,18 @@ bool SpawnerRegeneration::ConfirmNoResidentCatalogActors(SDK::UWorld* world,
     std::size_t residentCatalogActors = 0;
     if (!InspectCatalogActorResidency(world, selectedGuids, &residentCatalogActors))
     {
-        LOG_WARN("Replay: reset preflight denied; resident ULevel::Actors relationships were not inspectable");
+        LOG_WARN("Replay: reset preflight denied, resident ULevel::Actors relationships were not inspectable");
         return false;
     }
 
     if (residentCatalogActors != 0)
     {
-        LOG_WARN("Replay: reset preflight denied; selected catalog actors remain resident=%llu",
+        LOG_WARN("Replay: reset preflight denied, selected catalog actors remain resident = %llu",
             static_cast<unsigned long long>(residentCatalogActors));
         return false;
     }
 
-    LOG_INFO("Replay: current catalog-cell residency check passed; selected resident actors=0");
+    LOG_INFO("Replay: current catalog cell residency check passed, selected resident actors = 0");
     return true;
 }
 
@@ -332,15 +332,15 @@ bool SpawnerRegeneration::PrepareNativeSpawnerWork(SDK::UWorld* world,
     std::size_t pendingSelectedRequests = 0;
     if (!InspectPendingSpawnRequests(world, selectedGuids, &pendingSelectedRequests))
     {
-        LOG_WARN("Replay: reset preflight denied; authoritative spawn request set could not be inspected");
+        LOG_WARN("Replay: reset preflight denied, authoritative spawn request set could not be inspected");
         return false;
     }
 
-    LOG_INFO("Replay: selected pending spawn requests=%llu",
+    LOG_INFO("Replay: selected pending spawn requests = %llu",
         static_cast<unsigned long long>(pendingSelectedRequests));
     if (pendingSelectedRequests != 0)
     {
-        LOG_WARN("Replay: reset preflight denied; selected native spawn requests remain");
+        LOG_WARN("Replay: reset preflight denied, selected native spawn requests remain");
         return false;
     }
 
@@ -407,7 +407,7 @@ bool SpawnerRegeneration::PrepareSpawnerRetirement(SDK::UWorld* world,
             || (requireFinishedFlag && (!finishedFlagInBounds || fragment[finishedFlagOffset] == 0))
             || activeAiCount < 0 || activeAiCount != 0)
         {
-            LOG_WARN("Replay: selected retained spawner is stale, mismatched, unfinished where required, or active-AI count is nonzero/unknown=%d",
+            LOG_WARN("Replay: selected retained spawner is stale, mismatched, unfinished where required, or active AI count is nonzero or unknown, activeAiCount = %d",
                 activeAiCount);
             return false;
         }
@@ -415,7 +415,7 @@ bool SpawnerRegeneration::PrepareSpawnerRetirement(SDK::UWorld* world,
         _retainedSpawnerHandles.push_back(handle);
     }
 
-    LOG_INFO("Replay: selected Mass spawners staged for retirement=%zu active-AI=%llu finished-required=%s",
+    LOG_INFO("Replay: selected Mass spawners staged for retirement = %zu, activeAI = %llu, finishedRequired = %s",
         _retainedSpawnerHandles.size(), static_cast<unsigned long long>(activeAiOwners),
         requireFinishedFlag ? "yes" : "no");
     return true;
@@ -429,7 +429,7 @@ bool SpawnerRegeneration::PreflightInactiveSpawnerRetirement(SDK::UWorld* world,
     if (!InspectPendingSpawnRequests(world, selectedGuids, &pendingSelectedRequests)
         || pendingSelectedRequests != 0)
     {
-        LOG_WARN("Replay: timeline-owned spawner retirement preflight denied; selected pending requests=%llu",
+        LOG_WARN("Replay: timeline owned spawner retirement preflight denied, selected pending requests = %llu",
             static_cast<unsigned long long>(pendingSelectedRequests));
         return false;
     }
@@ -439,7 +439,7 @@ bool SpawnerRegeneration::PreflightInactiveSpawnerRetirement(SDK::UWorld* world,
         return false;
     }
 
-    LOG_INFO("Replay: timeline-owned spawner retirement preflight admitted selected-pending-requests=0");
+    LOG_INFO("Replay: timeline owned spawner retirement preflight admitted selectedPendingRequests = 0");
     return true;
 }
 
@@ -472,7 +472,7 @@ bool SpawnerRegeneration::RetirePreparedSpawners(SDK::UWorld* world,
 
     const auto& api = NativeApi::Functions();
 #ifdef _DEBUG
-    LOG_INFO("Replay: native selected Mass destruction entering handles=%zu", _retainedSpawnerHandles.size());
+    LOG_INFO("Replay: native selected Mass destruction entering handles = %zu", _retainedSpawnerHandles.size());
 #endif
     api.BatchDestroyMassEntities(manager,
         {_retainedSpawnerHandles.data(), static_cast<std::int32_t>(_retainedSpawnerHandles.size())});
@@ -491,7 +491,7 @@ bool SpawnerRegeneration::RetirePreparedSpawners(SDK::UWorld* world,
         return false;
     }
 
-    LOG_INFO("Replay: native Mass retirement verified handles=%zu", _retainedSpawnerHandles.size());
+    LOG_INFO("Replay: native Mass retirement verified handles = %zu", _retainedSpawnerHandles.size());
     _retainedSpawnerHandles.clear();
     return true;
 }
@@ -505,13 +505,13 @@ bool SpawnerRegeneration::CanInspectSpawnerBatch(SDK::UWorld* world,
         || _self == nullptr || _self->hooks == nullptr || _self->hooks->Engine == nullptr
         || _self->hooks->Engine->IsGameThread == nullptr || !_self->hooks->Engine->IsGameThread())
     {
-        LOG_WARN("Replay: reset preflight denied; current authoritative game-thread world check failed");
+        LOG_WARN("Replay: reset preflight denied, current authoritative game thread world check failed");
         return false;
     }
 
     if (selectedGuids.size() != matchingFinishedRecords)
     {
-        LOG_WARN("Replay: reset preflight denied; live finished-record target count is inconsistent");
+        LOG_WARN("Replay: reset preflight denied, live finished record target count is inconsistent");
         return false;
     }
 
@@ -736,11 +736,11 @@ bool SpawnerRegeneration::VerifyFinishedSpawnerReset(SDK::UWorld* world,
         ? REPLAY_MAPPED_VALUE(RadiationLevel, mapMenuHelper,
             decltype(SDK::ACrMapMenuDataReplicationHelper::CurrentRadiationLevelReplicated))
         : -1;
-    LOG_INFO("Replay: native reset invocation complete; selected=%llu removed=%llu remaining=%llu preserved-finished-records=%llu unchanged=%s FE-active-before/after=%s/%s radiation-before/after=%d/%d",
+    LOG_INFO("Replay: native reset invocation complete, selected = %llu, removed = %llu, remaining = %llu, preservedFinishedRecords = %llu, unchanged = %s, forgottenEngineActiveBeforeAfter = %s/%s, radiationBeforeAfter = %d/%d",
         static_cast<unsigned long long>(selectedGuids.size()), static_cast<unsigned long long>(removed),
         static_cast<unsigned long long>(matchingRemaining),
         static_cast<unsigned long long>(preservedGuids.size()), preservedUnchanged ? "yes" : "no",
-        globalActiveBefore ? "Active" : "not-Active",
+        globalActiveBefore ? "Active" : "not Active",
         completionKnown && globalActiveAfter ? "Active" : "changed/unknown",
         radiationBefore, radiationAfter);
     return removed == selectedGuids.size() && matchingRemaining == 0 && preservedUnchanged

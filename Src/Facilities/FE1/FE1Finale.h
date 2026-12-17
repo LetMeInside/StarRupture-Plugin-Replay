@@ -1,12 +1,14 @@
 /** Declares FE1 finale admission, Mass retirement, identity, and notification services. */
 #pragma once
 
+#include "plugin.h"
 #include <cstdint>
 
 namespace SDK
 {
     class AActor;
     class ACrGameStateBase;
+    class ACrTimelineEvent;
     struct FMegamachineTimelineDeviceSaveData;
     class UWorld;
 }
@@ -29,12 +31,41 @@ public:
     /** Publishes one fully verified regeneration through existing authoritative presentation. */
     static void NotifyRegenerationSucceeded(SDK::UWorld* world);
 
+#ifdef _DEBUG
+    /** Installs native timeline hooks for the Debug only finale combat option. */
+    static bool InitializeEventAlienSuppression(IPluginSelf* self);
+
+    /** Removes Debug only timeline hooks before native bindings are retired. */
+    static void ShutdownEventAlienSuppression(IPluginSelf* self);
+#endif
+
 private:
     /** Validates native Active, helper agreement, radiation, and the exact Running station record. */
     static bool InspectNativeRegenerationOwnerState(SDK::UWorld* world,
         int32_t* radiation);
 
+#ifdef _DEBUG
+    using TimelineEventCallback = void(__fastcall*)(SDK::ACrTimelineEvent*);
+
+    /** Matches the authored wave timeline actor class that owns all three finale waves. */
+    static bool IsFinaleWaveEvent(const SDK::ACrTimelineEvent* timelineEvent);
+
+    /** Enters native Playing state for an authored finale wave when Debug combat is disabled. */
+    static void __fastcall TimelineEventOnPlayDetour(SDK::ACrTimelineEvent* timelineEvent);
+
+    /** Restores the authored enemy completion requirement after native wave completion. */
+    static void __fastcall TimelineEventOnCompletedDetour(
+        SDK::ACrTimelineEvent* timelineEvent);
+#endif
+
     static std::uint64_t _notifiedWorldLoadIdentity;
     static std::uint64_t _notifiedRegenerationAttemptIdentity;
+#ifdef _DEBUG
+    static IPluginSelf* _eventAlienSuppressionSelf;
+    static HookHandle _timelineEventOnPlayHook;
+    static HookHandle _timelineEventOnCompletedHook;
+    static TimelineEventCallback _originalTimelineEventOnPlay;
+    static TimelineEventCallback _originalTimelineEventOnCompleted;
+#endif
 };
 }

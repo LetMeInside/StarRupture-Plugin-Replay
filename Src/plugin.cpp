@@ -14,6 +14,7 @@
 #endif
 #include "Services/GameplayAuthorityService.h"
 #include "Services/Presentation/CompletionPresentationNetwork.h"
+#include "Facilities/FE1/FE1Finale.h"
 #include "Facilities/FE1/FE1VacancyOccupancyProvider.h"
 #pragma push_macro("min")
 #pragma push_macro("max")
@@ -145,7 +146,7 @@ extern "C"
 
         if (!Replay::CompletionPresentationNetwork::Initialize(g_self))
         {
-            LOG_WARN("Replay: authoritative completion presentation networking unavailable; native popup fallback remains active");
+            LOG_WARN("Replay: authoritative completion presentation networking unavailable, native popup fallback remains active");
         }
 
         if (!Replay::FacilityLifecycle::InitializeRuntime(g_self))
@@ -239,7 +240,7 @@ extern "C"
 #ifdef MODLOADER_CLIENT_BUILD
         if (!Replay::CompletionPresentation::Initialize(g_self))
         {
-            LOG_WARN("Replay: optional Client completion presentation hooks unavailable; authoritative gameplay completion remains active");
+            LOG_WARN("Replay: optional Client completion presentation hooks unavailable, authoritative gameplay completion remains active");
         }
 #endif
 
@@ -261,6 +262,28 @@ extern "C"
             return false;
         }
 
+#ifdef _DEBUG
+        if (!Replay::FE1Finale::InitializeEventAlienSuppression(g_self))
+        {
+            LOG_ERROR("Replay: initialization failed at stage: Debug finale timeline hooks");
+            Replay::RadiationProtectionService::Shutdown(g_self);
+            Replay::FE1Finale::ShutdownEventAlienSuppression(g_self);
+            Replay::KeycardInterception::Shutdown(g_self);
+            Replay::FE1VacancyOccupancyProvider::Shutdown();
+            Replay::GameplayCompletionService::Shutdown();
+#ifdef MODLOADER_CLIENT_BUILD
+            Replay::CompletionPresentation::Shutdown();
+#endif
+            Replay::FacilityEventBridge::Instance().Shutdown();
+            Replay::FacilityLifecycle::ShutdownRuntime();
+            Replay::GameplayAuthorityService::Shutdown();
+            Replay::CompletionPresentationNetwork::Shutdown();
+            Replay::NativeApi::Shutdown();
+            g_self = nullptr;
+            return false;
+        }
+#endif
+
         s_runtimeStarted = true;
         ReplayConfig::StartListening(g_self);
         LOG_INFO("Replay: initialization complete");
@@ -274,7 +297,7 @@ extern "C"
     void PluginShutdown()
     {
 #ifdef _DEBUG
-        LOG_INFO("Replay: PluginShutdown entered enabled=%s",
+        LOG_INFO("Replay: PluginShutdown entered enabled = %s",
             ReplayConfig::IsEnabled() ? "yes" : "no");
 #endif
         ReplayConfig::StopListening(g_self);
@@ -282,6 +305,9 @@ extern "C"
         {
             s_runtimeStarted = false;
             Replay::RadiationProtectionService::Shutdown(g_self);
+#ifdef _DEBUG
+            Replay::FE1Finale::ShutdownEventAlienSuppression(g_self);
+#endif
             Replay::CompletionPresentationNetwork::Shutdown();
             Replay::FE1VacancyOccupancyProvider::Shutdown();
 #ifdef _DEBUG

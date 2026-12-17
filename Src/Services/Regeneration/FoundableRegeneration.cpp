@@ -473,7 +473,7 @@ struct FoundableRegeneration::Native
         {
 #ifdef _DEBUG
             self->logger->Warn(self,
-                "Replay: reward crate visual refresh skipped reason=resident actor or actor class unavailable");
+                "Replay: reward crate visual refresh skipped reason = resident actor or actor class unavailable");
 #endif
             return false;
         }
@@ -491,7 +491,7 @@ struct FoundableRegeneration::Native
         {
 #ifdef _DEBUG
             self->logger->Warn(self,
-                "Replay: reward crate visual refresh skipped reason=reflected refresh layout unavailable; visibility=%s materials=%s",
+                "Replay: reward crate visual refresh skipped reason = reflected refresh layout unavailable, visibility = %s, materials = %s",
                 visibilityFunction != nullptr ? "resolved" : "unresolved",
                 materialsFunction != nullptr ? "resolved" : "unresolved");
 #endif
@@ -552,7 +552,7 @@ struct FoundableRegeneration::Native
             actorMassComponent, actorMassEntityMatches, storageMassComponent,
             storageMassEntityMatches, visibilityFunction, materialsFunction,
             occupancyFunction);
-        LogNativeOccupancyQuery(self, actor, occupancyFunction, "before-visibility");
+        LogNativeOccupancyQuery(self, actor, occupancyFunction, "before visibility");
         return occupancyFunction;
     }
 
@@ -572,12 +572,12 @@ struct FoundableRegeneration::Native
         const auto materialsName = materialsFunction != nullptr
             ? materialsFunction->GetName() : "<unresolved>";
         self->logger->Info(self,
-            "Replay: reward crate actor persistent-id=%u entity=%d/%d actor=%p class=%s expected-reward-class=%s storage-base-compatible=%s",
+            "Replay: reward crate actor persistentId = %u, entity = %d/%d, actor = %p, class = %s, expectedRewardClass = %s, storageBaseCompatible = %s",
             static_cast<unsigned int>(persistentId), entity.Index, entity.SerialNumber, actor,
             actor->Class->GetName().c_str(), expectedRewardClass ? "yes" : "no",
             storageActorCompatible ? "yes" : "no");
         self->logger->Info(self,
-            "Replay: reward crate components Storage=%p/%s/%s actor-MassActorComponent=%p/%s storage-MassActorComponent=%p/%s inventory-type=%u actor-Mass-entity=%d/%d matches=%s storage-Mass-entity=%d/%d matches=%s",
+            "Replay: reward crate components Storage = %p/%s/%s, actorMassActorComponent = %p/%s, storageMassActorComponent = %p/%s, inventoryType = %u, actorMassEntity = %d/%d, matches = %s, storageMassEntity = %d/%d, matches = %s",
             storageComponent,
             storageComponent != nullptr ? storageComponent->GetName().c_str() : "<null>",
             storageComponent != nullptr && storageComponent->Class != nullptr
@@ -600,13 +600,13 @@ struct FoundableRegeneration::Native
                 storageMassComponent, decltype(SDK::UCrMassActorComponent::EntityHandle)).SerialNumber : -1,
             storageMassEntityMatches ? "yes" : "no");
         self->logger->Info(self,
-            "Replay: reward crate refresh lookups visibility=%p/%s materials=%p/%s native-IsStorageEmpty=%p",
+            "Replay: reward crate refresh lookups visibility = %p/%s, materials = %p/%s, nativeIsStorageEmpty = %p",
             visibilityFunction, visibilityName.c_str(), materialsFunction,
             materialsName.c_str(), occupancyFunction);
         if (occupancyFunction == nullptr)
         {
             self->logger->Info(self,
-                "Replay: reward crate native occupancy query unavailable reason=storage actor class/function unresolved");
+                "Replay: reward crate native occupancy query unavailable reason = storage actor class/function unresolved");
         }
     }
 #endif
@@ -644,13 +644,13 @@ struct FoundableRegeneration::Native
         if (visibilityParametersReady)
         {
             self->logger->Info(self,
-                "Replay: reward crate visibility refresh ProcessEvent entering function=%p BeginPlay=false",
+                "Replay: reward crate visibility refresh ProcessEvent entering function = %p, BeginPlay = false",
                 visibilityFunction);
         }
         else
         {
             self->logger->Warn(self,
-                "Replay: reward crate visibility refresh unavailable reason=late parameter mapping unresolved");
+                "Replay: reward crate visibility refresh unavailable reason = late parameter mapping unresolved");
         }
 #endif
         if (visibilityParametersReady)
@@ -661,21 +661,21 @@ struct FoundableRegeneration::Native
         if (visibilityParametersReady)
         {
             self->logger->Info(self,
-                "Replay: reward crate visibility refresh ProcessEvent returned function=%p",
+                "Replay: reward crate visibility refresh ProcessEvent returned function = %p",
                 visibilityFunction);
         }
-        LogNativeOccupancyQuery(self, actor, occupancyFunction, "after-visibility");
+        LogNativeOccupancyQuery(self, actor, occupancyFunction, "after visibility");
         self->logger->Info(self,
-            "Replay: reward crate material refresh ProcessEvent entering function=%p",
+            "Replay: reward crate material refresh ProcessEvent entering function = %p",
             materialsFunction);
 #endif
         actor->ProcessEvent(materialsFunction, nullptr);
 #ifdef _DEBUG
         self->logger->Info(self,
-            "Replay: reward crate material refresh ProcessEvent returned function=%p",
+            "Replay: reward crate material refresh ProcessEvent returned function = %p",
             materialsFunction);
-        LogNativeOccupancyQuery(self, actor, occupancyFunction, "after-materials");
-        LogReplayRewardContainer(self, "after-refresh", persistentId, inventoryName, live,
+        LogNativeOccupancyQuery(self, actor, occupancyFunction, "after materials");
+        LogReplayRewardContainer(self, "after refresh", persistentId, inventoryName, live,
             participantCount, insertedLems, insertedWarbonds, warbondMaxStack);
 #endif
         return visibilityParametersReady;
@@ -726,7 +726,7 @@ struct FoundableRegeneration::Native
         }
 
         self->logger->Info(self,
-            "Replay: reward crate diagnostic stage=%s persistent-id=%u inventory=%s array-rows=%d occupied-stacks=%u item-units=%llu intended-LEMs=%u actual-LEMs=%u intended-Warbonds=%u actual-Warbonds=%u effective-Warbond-CDO-MaxStack=%d Warbond-stack-slots-required=%d minimum-reward-slots-assuming-one-slot-per-LEM=%d",
+            "Replay: reward crate diagnostic stage = %s, persistentId = %u, inventory = %s, arrayRows = %d, occupiedStacks = %u, itemUnits = %llu, intendedLEMs = %u, actualLEMs = %u, intendedWarbonds = %u, actualWarbonds = %u, effectiveWarbondCDOMaxStack = %d, WarbondStackSlotsRequired = %d, minimumRewardSlotsAssumingOneSlotPerLEM = %d",
             stage, static_cast<unsigned int>(persistentId), inventoryName, items.Num(),
             static_cast<unsigned int>(occupiedStacks),
             static_cast<unsigned long long>(itemUnits),
@@ -786,7 +786,7 @@ struct FoundableRegeneration::Native
         bool isEmpty = false;
         const bool queried = QueryNativeStorageEmpty(actor, function, &isEmpty);
         self->logger->Info(self,
-            "Replay: reward crate native occupancy query stage=%s dispatched=%s IsStorageEmpty=%s",
+            "Replay: reward crate native occupancy query stage = %s, dispatched = %s, IsStorageEmpty = %s",
             stage, queried ? "yes" : "no",
             queried ? (isEmpty ? "yes" : "no") : "unavailable");
     }
@@ -943,10 +943,10 @@ FoundableRegeneration::~FoundableRegeneration()
     const auto elapsed = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - _started).count();
     _self->logger->Info(_self,
-        "Replay: foundables catalog=%zu targets=%zu presets=%zu resolved=%zu previously-empty=%zu "
-        "previously-nonempty=%zu confirmed-partial=%zu regenerated=%zu empty-row-exclusions=%zu "
-        "item-classes=%zu lem-rows-selected=%zu preset-placements-applied=%zu generated-stacks=%zu "
-        "authored-capacity-limited-rows=%zu failures=%zu elapsed-ms=%.2f",
+        "Replay: foundables catalog = %zu, targets = %zu, presets = %zu, resolved = %zu, previouslyEmpty = %zu, "
+        "previouslyNonempty = %zu, confirmedPartial = %zu, regenerated = %zu, emptyRowExclusions = %zu, "
+        "itemClasses = %zu, lemRowsSelected = %zu, presetPlacementsApplied = %zu, generatedStacks = %zu, "
+        "authoredCapacityLimitedRows = %zu, failures = %zu, elapsedMs = %.2f",
         _definition.ConsideredCount, _targets.size(), _definition.Presets.size(), _resolved, _empty,
         _withRemainingLoot, _partiallyLooted, _committed,
         _definition.EmptyRowExclusionCount,
@@ -1032,7 +1032,7 @@ bool FoundableRegeneration::AwardReplayCompletionReward(IPluginSelf* self, SDK::
         LogFailedReplayRewardDelivery(self, 0, "no confirmed FE1 participants");
 #ifdef _DEBUG
         self->logger->Info(self,
-            "Replay: reward crate visual refresh skipped reason=no confirmed FE1 participants");
+            "Replay: reward crate visual refresh skipped reason = no confirmed FE1 participants");
 #endif
         return false;
     }
@@ -1041,14 +1041,14 @@ bool FoundableRegeneration::AwardReplayCompletionReward(IPluginSelf* self, SDK::
         LogFailedReplayRewardDelivery(self, participantCount, "asset lookup unavailable");
 #ifdef _DEBUG
         self->logger->Info(self,
-            "Replay: reward crate visual refresh skipped reason=asset lookup unavailable");
+            "Replay: reward crate visual refresh skipped reason = asset lookup unavailable");
 #endif
         return false;
     }
 
 #ifdef _DEBUG
     self->logger->Info(self,
-        "Replay: reward crate diagnostic placement-guid=%08X-%08X-%08X-%08X participants=%u",
+        "Replay: reward crate diagnostic placementGuid = %08X-%08X-%08X-%08X, participants = %u",
         static_cast<unsigned int>(spawnerGuid[0]), static_cast<unsigned int>(spawnerGuid[1]),
         static_cast<unsigned int>(spawnerGuid[2]), static_cast<unsigned int>(spawnerGuid[3]),
         static_cast<unsigned int>(participantCount));
@@ -1071,14 +1071,14 @@ bool FoundableRegeneration::AwardReplayCompletionReward(IPluginSelf* self, SDK::
             "reward crate Mass inventory could not be resolved");
 #ifdef _DEBUG
         self->logger->Info(self,
-            "Replay: reward crate visual refresh skipped reason=storage layout or authoritative Mass inventory resolution failed");
+            "Replay: reward crate visual refresh skipped reason = storage layout or authoritative Mass inventory resolution failed");
 #endif
         return false;
     }
 
 #ifdef _DEBUG
     self->logger->Info(self,
-        "Replay: reward crate diagnostic resolved persistent-id=%u inventory=%s participants=%u",
+        "Replay: reward crate diagnostic resolved persistentId = %u, inventory = %s, participants = %u",
         static_cast<unsigned int>(persistentId), usesInputContainer ? "Input" : "Main",
         static_cast<unsigned int>(participantCount));
 #endif
@@ -1236,14 +1236,14 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
 #ifdef _DEBUG
     const std::int32_t warbondMaxStack = warbond != nullptr ? REPLAY_MAPPED_VALUE(ItemMaxStack, warbond, decltype(SDK::UAuItemDataBase::MaxStack)) : 0;
     const char* inventoryName = usesInputContainer ? "Input" : "Main";
-    Native::LogReplayRewardContainer(self, "before-insertion", persistentId,
+    Native::LogReplayRewardContainer(self, "before insertion", persistentId,
         inventoryName, live,
         participantCount, 0, 0, warbondMaxStack);
 #endif
     InsertReplayReward(live, lemItems, warbond, participantCount * 50,
         insertedLems, insertedWarbonds);
 #ifdef _DEBUG
-    Native::LogReplayRewardContainer(self, "after-insertion", persistentId,
+    Native::LogReplayRewardContainer(self, "after insertion", persistentId,
         inventoryName, live,
         participantCount, *insertedLems, *insertedWarbonds, warbondMaxStack);
 #endif
@@ -1251,7 +1251,7 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
     {
 #ifdef _DEBUG
         self->logger->Info(self,
-            "Replay: reward crate visual refresh skipped reason=no positive item insertion persistent-id=%u",
+            "Replay: reward crate visual refresh skipped reason = no positive item insertion, persistentId = %u",
             static_cast<unsigned int>(persistentId));
 #endif
         return;
@@ -1264,7 +1264,7 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
         &ownerResolutionStatus, &fragmentResolutionStatus);
 #ifdef _DEBUG
     self->logger->Info(self,
-        "Replay: reward crate resident actor resolution persistent-id=%u storage-owner=%s mass-actor-fragment=%s actor=%p",
+        "Replay: reward crate resident actor resolution persistentId = %u, storageOwner = %s, massActorFragment = %s, actor = %p",
         static_cast<unsigned int>(persistentId), ownerResolutionStatus,
         fragmentResolutionStatus, actorRepresentation);
 #endif
@@ -1272,7 +1272,7 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
     {
 #ifdef _DEBUG
         self->logger->Info(self,
-            "Replay: reward crate visual refresh skipped storage-owner=%s mass-actor-fragment=%s persistent-id=%u",
+            "Replay: reward crate visual refresh skipped storageOwner = %s, massActorFragment = %s, persistentId = %u",
             ownerResolutionStatus, fragmentResolutionStatus,
             static_cast<unsigned int>(persistentId));
 #endif
@@ -1285,7 +1285,7 @@ void FoundableRegeneration::InsertAndRefreshReplayReward(
         warbond != nullptr ? REPLAY_MAPPED_VALUE(ItemMaxStack, warbond, decltype(SDK::UAuItemDataBase::MaxStack)) : 0, entity))
     {
         self->logger->Warn(self,
-            "Replay: reward crate occupancy visual refresh was unavailable; inventory delivery is unchanged");
+            "Replay: reward crate occupancy visual refresh was unavailable, inventory delivery is unchanged");
     }
 }
 
@@ -1325,7 +1325,7 @@ bool FoundableRegeneration::LogReplayRewardDelivery(IPluginSelf* self,
     const char* outcome = complete ? "complete"
         : (insertedLems > 0 || insertedWarbonds > 0 ? "partial" : "failed");
     self->logger->Info(self,
-        "Replay: FE1 participant reward delivery=%s participants=%u intended-LEMs=%u inserted-LEMs=%u intended-Warbonds=%u inserted-Warbonds=%u",
+        "Replay: FE1 participant reward delivery = %s, participants = %u, intendedLEMs = %u, insertedLEMs = %u, intendedWarbonds = %u, insertedWarbonds = %u",
         outcome, static_cast<unsigned int>(participantCount),
         static_cast<unsigned int>(participantCount), static_cast<unsigned int>(insertedLems),
         static_cast<unsigned int>(intendedWarbonds), static_cast<unsigned int>(insertedWarbonds));
@@ -1337,7 +1337,7 @@ void FoundableRegeneration::LogFailedReplayRewardDelivery(IPluginSelf* self,
     std::uint32_t participantCount, const char* reason)
 {
     self->logger->Warn(self,
-        "Replay: FE1 participant reward delivery=failed participants=%u intended-LEMs=%u intended-Warbonds=%u inserted-LEMs=0 inserted-Warbonds=0 reason=%s",
+        "Replay: FE1 participant reward delivery = failed, participants = %u, intendedLEMs = %u, intendedWarbonds = %u, insertedLEMs = 0, insertedWarbonds = 0, reason = %s",
         static_cast<unsigned int>(participantCount), static_cast<unsigned int>(participantCount),
         static_cast<unsigned int>(participantCount * 50), reason);
 }
@@ -1457,7 +1457,7 @@ void FoundableRegeneration::LogGemSelectionDiagnostics() const
     for (const auto& authoredRow : _definition.AuthoredLemRows)
     {
         _self->logger->Debug(_self,
-            "Replay: %s LEM selection original=%ls selected=%ls tier=%u fallback-authored=%s",
+            "Replay: %s LEM selection original = %ls, selected = %ls, tier = %u, fallbackAuthored = %s",
             _definition.FacilityName,
             _definition.ItemClassPaths[authoredRow.ItemClassIndex],
             _selectedLemPaths[authoredRow.ItemClassIndex], static_cast<unsigned int>(authoredRow.Tier),
@@ -1548,7 +1548,7 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
         _residentDeferralSpawnerGuid = expectedGuid;
         _residentDeferralUsesInputContainer = target.UsesInputContainer;
         _self->logger->Warn(_self,
-            "Replay: foundable resident representation details persistent-id=%u storage-owner-valid=%s mass-actor-valid=%s",
+            "Replay: foundable resident representation details persistentId = %u, storageOwnerValid = %s, massActorValid = %s",
             REPLAY_MAPPED_VALUE(PersistentEntityId, &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID)), storageOwnerValid ? "yes" : "no",
             actorRepresentationValid ? "yes" : "no");
         return Fail("foundable still has a resident storage representation");
@@ -1820,8 +1820,8 @@ void FoundableRegeneration::ReportInsertionFailure(const Target& target,
     const auto placementNumber = static_cast<std::size_t>(&placement - _definition.Placements.data()) + 1;
     const auto& slots = REPLAY_MAPPED_VALUE(StorageItems, target.Staged, decltype(SDK::FCrItemsStorageContainer::Items));
     _self->logger->Warn(_self,
-        "Replay: insertion failed placement=%zu guid=%08X-%08X-%08X-%08X persistent-id=%u "
-        "container=%s loot-row-item=%ls requested=%d uninserted=%d max-stack=%d live-slots=%d staged-slots=%d",
+        "Replay: insertion failed placement = %zu, guid = %08X-%08X-%08X-%08X, persistentId = %u, "
+        "container = %s, lootRowItem = %ls, requested = %d, uninserted = %d, maxStack = %d, liveSlots = %d, stagedSlots = %d",
         placementNumber, guid[0], guid[1], guid[2], guid[3], target.PersistentId,
         target.UsesInputContainer ? "input" : "main", _definition.ItemClassPaths[row.ItemClassIndex],
         REPLAY_MAPPED_VALUE(SimpleItemCount, &stack, decltype(SDK::FAuSimpleItem::Count)),
@@ -1844,8 +1844,8 @@ void FoundableRegeneration::ReportInsertionFailure(const Target& target,
                 SimpleItemDataBase, &stack, decltype(SDK::FAuSimpleItem::ItemDataBase));
         }
         _self->logger->Warn(_self,
-            "Replay: insertion slot id=%d column=%d row=%d disabled=%d filters=%d "
-            "filter-accepts-item=%d occupied=%d count=%d same-item=%d",
+            "Replay: insertion slot id = %d, column = %d, row = %d, disabled = %d, filters = %d, "
+            "filterAcceptsItem = %d, occupied = %d, count = %d, sameItem = %d",
             REPLAY_MAPPED_VALUE(StorageSlotId, &slot,
                 decltype(SDK::FCrStorageItem::SlotID)).ID,
             REPLAY_MAPPED_VALUE(StorageColumn, &slot,
@@ -1876,7 +1876,7 @@ void FoundableRegeneration::Commit()
     {
         Native::Publish(*target.Live, *target.Staged, _storageType);
 #ifdef _DEBUG
-        _self->logger->Debug(_self, "Replay: restored foundable %08X-%08X-%08X-%08X persistent-id=%u",
+        _self->logger->Debug(_self, "Replay: restored foundable %08X-%08X-%08X-%08X persistentId = %u",
             target.SpawnerGuid[0], target.SpawnerGuid[1], target.SpawnerGuid[2], target.SpawnerGuid[3],
             target.PersistentId);
 #endif

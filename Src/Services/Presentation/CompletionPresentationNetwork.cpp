@@ -74,7 +74,7 @@ void ShowRegenerationNotice()
     }
     if (g_regenerationNoticeWidget == nullptr)
     {
-        LOG_WARN("Replay: FE1 regeneration notice unavailable; local UI widget was not registered");
+        LOG_WARN("Replay: FE1 regeneration notice unavailable, local UI widget was not registered");
         return;
     }
     g_noticeUntilMs.store(NoticeClockMs() + 8000);
@@ -179,7 +179,7 @@ void SendCurrentStateToReadyClient(void* controller)
         return;
     }
 
-    LOG_INFO("Replay: FE1 playthrough state sent to joining Client classification=%s revision=%llu",
+    LOG_INFO("Replay: FE1 playthrough state sent to joining Client classification = %s, revision = %llu",
         ClassificationName(packet.Classification),
         static_cast<unsigned long long>(packet.Revision));
 }
@@ -214,7 +214,7 @@ void ApplyRemoteState(const PlaythroughStatePacket& packet, bool allowNotice = t
     {
         if (g_remoteSessionId != 0 && packet.SessionId < g_remoteSessionId)
         {
-            LOG_INFO("Replay: ignored stale FE1 playthrough session snapshot session=%llu current-session=%llu",
+            LOG_INFO("Replay: ignored stale FE1 playthrough session snapshot session = %llu, currentSession = %llu",
                 static_cast<unsigned long long>(packet.SessionId),
                 static_cast<unsigned long long>(g_remoteSessionId));
             return;
@@ -225,7 +225,7 @@ void ApplyRemoteState(const PlaythroughStatePacket& packet, bool allowNotice = t
     }
     if (packet.Revision <= g_remoteRevision)
     {
-        LOG_INFO("Replay: ignored stale or duplicate FE1 playthrough state session=%llu revision=%llu",
+        LOG_INFO("Replay: ignored stale or duplicate FE1 playthrough state session = %llu, revision = %llu",
             static_cast<unsigned long long>(packet.SessionId),
             static_cast<unsigned long long>(packet.Revision));
         return;
@@ -243,7 +243,7 @@ void ApplyRemoteState(const PlaythroughStatePacket& packet, bool allowNotice = t
         ShowRegenerationNotice();
     }
 #ifdef _DEBUG
-    LOG_INFO("Replay: FE1 playthrough state synchronized session=%llu revision=%llu previous=%s current=%s",
+    LOG_INFO("Replay: FE1 playthrough state synchronized session = %llu, revision = %llu, previous = %s, current = %s",
         static_cast<unsigned long long>(packet.SessionId),
         static_cast<unsigned long long>(packet.Revision),
         ClassificationName(previous), ClassificationName(packet.Classification));
@@ -283,7 +283,7 @@ void OnServerMessage(const char* pluginName, const char* typeTag,
                     && packet.Revision <= g_preReadyState.Revision)))
         {
 #ifdef _DEBUG
-            LOG_INFO("Replay: ignored stale pre-ready FE1 state snapshot session=%llu revision=%llu",
+            LOG_INFO("Replay: ignored stale pre ready FE1 state snapshot session = %llu, revision = %llu",
                 static_cast<unsigned long long>(packet.SessionId),
                 static_cast<unsigned long long>(packet.Revision));
 #endif
@@ -292,7 +292,7 @@ void OnServerMessage(const char* pluginName, const char* typeTag,
         g_preReadyState = packet;
         g_hasPreReadyState = true;
 #ifdef _DEBUG
-        LOG_INFO("Replay: FE1 state snapshot buffered until ModLoader server-ready callback session=%llu revision=%llu",
+        LOG_INFO("Replay: FE1 state snapshot buffered until ModLoader server ready callback session = %llu, revision = %llu",
             static_cast<unsigned long long>(packet.SessionId),
             static_cast<unsigned long long>(packet.Revision));
 #endif
@@ -318,7 +318,7 @@ void OnServerReady(const char* serverBuildTag)
     g_noticeUntilMs.store(0);
     g_clientServerReady = true;
     g_observedServerReady = true;
-    LOG_INFO("Replay: compatible FE1 presentation authority ready build-tag=%s",
+    LOG_INFO("Replay: compatible FE1 presentation authority ready buildTag = %s",
         serverBuildTag != nullptr ? serverBuildTag : "<null>");
 
     if (hasPreReadyState)
@@ -333,7 +333,7 @@ bool CompletionPresentationNetwork::Initialize(IPluginSelf* self)
 {
     if (self == nullptr || self->hooks == nullptr || self->hooks->Network == nullptr)
     {
-        LOG_WARN("Replay: playthrough state networking unavailable; remote Clients will retain native popup text");
+        LOG_WARN("Replay: playthrough state networking unavailable, remote Clients will retain native popup text");
         return false;
     }
     g_self = self;
@@ -414,7 +414,7 @@ bool CompletionPresentationNetwork::BeginSession(SDK::UWorld* world,
 
         if (mode == GameplayAuthorityMode::Standalone)
         {
-            LOG_INFO("Replay: FE1 playthrough state active locally mode=Standalone classification=%s",
+            LOG_INFO("Replay: FE1 playthrough state active locally mode = Standalone, classification = %s",
                 ClassificationName(g_authoritativeClassification));
             return true;
         }
@@ -424,7 +424,7 @@ bool CompletionPresentationNetwork::BeginSession(SDK::UWorld* world,
             || g_self->hooks->Network->SendPacketToClient == nullptr
             || g_self->hooks->Network->SendPacketToAllClients == nullptr)
         {
-            LOG_WARN("Replay: authority playthrough state callbacks unavailable; local presentation remains active");
+            LOG_WARN("Replay: authority playthrough state callbacks unavailable, local presentation remains active");
             return false;
         }
         g_self->hooks->Network->RegisterClientReadyCallback(g_self, &OnClientReady);
@@ -432,7 +432,7 @@ bool CompletionPresentationNetwork::BeginSession(SDK::UWorld* world,
         const PlaythroughStatePacket initialState = CurrentPacket();
         g_self->hooks->Network->SendPacketToAllClients(g_self, StatePacketTypeTag,
             reinterpret_cast<const std::uint8_t*>(&initialState), sizeof(initialState));
-        LOG_INFO("Replay: FE1 playthrough state authority active mode=%s classification=%s session=%llu",
+        LOG_INFO("Replay: FE1 playthrough state authority active mode = %s, classification = %s, session = %llu",
             ModeName(mode), ClassificationName(g_authoritativeClassification),
             static_cast<unsigned long long>(g_authoritativeSessionId));
         return true;
@@ -447,12 +447,12 @@ bool CompletionPresentationNetwork::BeginSession(SDK::UWorld* world,
         || g_self->hooks->Network->UnregisterServerReadyCallback == nullptr
         || g_self->hooks->Network->IsServerReady == nullptr)
     {
-        LOG_WARN("Replay: Client server-ready state callback unavailable; FE1 presentation remains native until state is qualified");
+        LOG_WARN("Replay: Client server ready state callback unavailable, FE1 presentation remains native until state is qualified");
         return false;
     }
     g_self->hooks->Network->RegisterServerReadyCallback(g_self, &OnServerReady);
     g_clientReadyCallbackRegistered = true;
-    LOG_INFO("Replay: FE1 playthrough state Client session active; awaiting authoritative snapshot");
+    LOG_INFO("Replay: FE1 playthrough state Client session active, awaiting authoritative snapshot");
     return true;
 #else
     g_active = false;
@@ -622,7 +622,7 @@ bool CompletionPresentationNetwork::SetAuthoritativeClassification(SDK::UWorld* 
         g_self->hooks->Network->SendPacketToAllClients(g_self, StatePacketTypeTag,
             reinterpret_cast<const std::uint8_t*>(&packet), sizeof(packet));
     }
-    LOG_INFO("Replay: authoritative FE1 playthrough classification changed to %s revision=%llu",
+    LOG_INFO("Replay: authoritative FE1 playthrough classification changed to %s revision = %llu",
         ClassificationName(classification),
         static_cast<unsigned long long>(g_authoritativeRevision));
     return true;
@@ -652,7 +652,7 @@ bool CompletionPresentationNetwork::PublishSuccessfulRegeneration(SDK::UWorld* w
         ShowRegenerationNotice();
     }
 #endif
-    LOG_INFO("Replay: confirmed FE1 regeneration published revision=%llu mode=%s",
+    LOG_INFO("Replay: confirmed FE1 regeneration published revision = %llu, mode = %s",
         static_cast<unsigned long long>(packet.Revision), ModeName(g_mode));
     return true;
 }

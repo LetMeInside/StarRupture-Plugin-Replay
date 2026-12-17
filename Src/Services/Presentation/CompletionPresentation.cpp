@@ -105,7 +105,7 @@ bool CompletionPresentation::Initialize(IPluginSelf* self)
     _self->hooks->Engine->RegisterOnShutdown(&EngineShutdownCallback);
     _engineShutdownCallbackRegistered = true;
 
-    LOG_INFO("Replay: optional Client completion presentation hooks installed; artwork initialization remains lazy");
+    LOG_INFO("Replay: optional Client completion presentation hooks installed, artwork initialization remains lazy");
     return true;
 }
 
@@ -305,7 +305,7 @@ bool CompletionPresentation::CreateNativeText(const wchar_t* text, SDK::FText* r
         try
         {
 #ifdef _DEBUG
-            LOG_INFO("Replay: completion text conversion entering Kismet ProcessEvent function=%p object=%p",
+            LOG_INFO("Replay: completion text conversion entering Kismet ProcessEvent function = %p, object = %p",
                 _stringToTextFunction, _textLibraryDefaultObject);
 #endif
             _textLibraryDefaultObject->ProcessEvent(_stringToTextFunction, parameters.Data());
@@ -328,7 +328,7 @@ bool CompletionPresentation::CreateNativeText(const wchar_t* text, SDK::FText* r
         }
 
 #ifdef _DEBUG
-        LOG_INFO("Replay: completion native text constructed data=%p", createdText.TextData);
+        LOG_INFO("Replay: completion native text constructed data = %p", createdText.TextData);
 #endif
         *result = createdText;
         createdText.TextData = nullptr;
@@ -417,7 +417,7 @@ bool CompletionPresentation::GetLocalizedDisplayString(
     try
     {
 #ifdef _DEBUG
-        LOG_INFO("Replay: completion text conversion entering reflected ProcessEvent function=%p",
+        LOG_INFO("Replay: completion text conversion entering reflected ProcessEvent function = %p",
             _textToStringFunction);
 #endif
         _textLibraryDefaultObject->ProcessEvent(_textToStringFunction, parameters.Data());
@@ -503,18 +503,18 @@ void CompletionPresentation::ReleaseNativeText(SDK::FText* text)
 
     using ReleaseTextReferenceFunction = void(__fastcall*)(void*);
 #ifdef _DEBUG
-    LOG_INFO("Replay: completion FText Release dispatch preparing text=%p data=%p",
+    LOG_INFO("Replay: completion FText Release dispatch preparing text = %p, data = %p",
         text, text->TextData);
 #endif
     auto** vtable = *reinterpret_cast<void***>(text->TextData);
     void* releaseSlot = vtable != nullptr ? vtable[2] : nullptr;
 #ifdef _DEBUG
-    LOG_INFO("Replay: completion FText Release entering text=%p data=%p vtable=%p slot2=%p",
+    LOG_INFO("Replay: completion FText Release entering text = %p, data = %p, vtable = %p, slot2 = %p",
         text, text->TextData, vtable, releaseSlot);
 #endif
     reinterpret_cast<ReleaseTextReferenceFunction>(releaseSlot)(text->TextData);
 #ifdef _DEBUG
-    LOG_INFO("Replay: completion FText Release returned text=%p data=%p",
+    LOG_INFO("Replay: completion FText Release returned text = %p, data = %p",
         text, text->TextData);
 #endif
     text->TextData = nullptr;
@@ -547,7 +547,7 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
                 ? image->Outer->Name.GetRawString() : "<null>";
             const std::string imageName = image != nullptr
                 ? image->Name.GetRawString() : "<null>";
-            LOG_INFO("Replay: FE1 popup Execute candidate event-class=%s object=%s image-class=%s image-package=%s image-name=%s context=%s value=%s world-current=%s",
+            LOG_INFO("Replay: FE1 popup Execute candidate eventClass = %s, object = %s, imageClass = %s, imagePackage = %s, imageName = %s, context = %s, value = %s, worldCurrent = %s",
                 event->Class->GetName().c_str(), event->GetName().c_str(),
                 imageClass.c_str(), imagePackage.c_str(), imageName.c_str(),
                 context.ToString().c_str(), contextValue.ToString().c_str(),
@@ -568,14 +568,14 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
     const CompletionMessageClassification classification =
         CompletionPresentationNetwork::ReadClassification(world, mode);
 #ifdef _DEBUG
-    LOG_INFO("Replay: FE1 completion popup classification mode=%s value=%s(%u)",
+    LOG_INFO("Replay: FE1 completion popup classification mode = %s, value = %s(%u)",
         GameplayModeName(mode), CompletionClassificationName(classification),
         static_cast<unsigned>(classification));
 #endif
     if (classification == CompletionMessageClassification::Unknown)
     {
 #ifdef _DEBUG
-        LOG_WARN("Replay: FE1 completion classification is Unknown in mode=%s; forwarding native popup unchanged",
+        LOG_WARN("Replay: FE1 completion classification is Unknown in mode = %s, forwarding native popup unchanged",
             GameplayModeName(mode));
 #endif
         _originalPopupExecute(event, world, executionFlag);
@@ -587,7 +587,7 @@ void __fastcall CompletionPresentation::PopupExecuteDetour(
     _popupExecutionContext = &context;
 
 #ifdef _DEBUG
-    LOG_INFO("Replay: FE1 completion presentation accepted mode=%s source=current-playthrough-state classification=%s(%u)",
+    LOG_INFO("Replay: FE1 completion presentation accepted mode = %s, source = current playthrough state, classification = %s(%u)",
         GameplayModeName(mode), CompletionClassificationName(classification),
         static_cast<unsigned>(classification));
     LOG_INFO("Replay: native FE1 popup Execute entering with local authoritative presentation context");
@@ -613,12 +613,12 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     }
 
 #ifdef _DEBUG
-    LOG_INFO("Replay: completion popup artwork lookup entering classification=%u",
+    LOG_INFO("Replay: completion popup artwork lookup entering classification = %u",
         static_cast<unsigned int>(context->Classification));
 #endif
     SDK::UTexture2D* artwork = context->Policy->Artwork.GetTexture(_self);
 #ifdef _DEBUG
-    LOG_INFO("Replay: completion popup artwork lookup returned texture=%p",
+    LOG_INFO("Replay: completion popup artwork lookup returned texture = %p",
         artwork);
 #endif
     SDK::FText replacementTitle{};
@@ -629,11 +629,11 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     const bool built = textBuilt && artwork != nullptr;
     SDK::UTexture2D* forwardedImage = built ? artwork : image;
 #ifdef _DEBUG
-    LOG_INFO("Replay: completion popup replacement-text construction returned built=%s artwork-ready=%s presentation-ready=%s classification=%s title=%p body=%p",
+    LOG_INFO("Replay: completion popup replacement text construction returned built = %s, artworkReady = %s, presentationReady = %s, classification = %s, title = %p, body = %p",
         textBuilt ? "yes" : "no", artwork != nullptr ? "yes" : "no",
         built ? "yes" : "no", CompletionClassificationName(context->Classification), title, body);
 #endif
-    LOG_INFO("Replay: completion popup forwarding image=%s text=%s",
+    LOG_INFO("Replay: completion popup forwarding image = %s, text = %s",
         built ? "Replay" : "native", built ? "Replay" : "native");
     if (!built)
     {
@@ -653,7 +653,7 @@ void __fastcall CompletionPresentation::ShowInfoPopupWindowDetour(
     const bool replacesTitle = context->Classification
         == CompletionMessageClassification::SubsequentPlaythrough;
 #ifdef _DEBUG
-    LOG_INFO("Replay: original ShowInfoPopupWindow entering with Replay text title-replaced=%s",
+    LOG_INFO("Replay: original ShowInfoPopupWindow entering with Replay text titleReplaced = %s",
         replacesTitle ? "yes" : "no");
 #endif
     _originalShowInfoPopupWindow(controller, forwardedImage,

@@ -78,7 +78,7 @@ bool FacilityResetCoordinator::ResetRegeneration(SDK::UWorld* world, bool vacanc
 #ifdef _DEBUG
     disableDoorResets = ReplayConfig::ReadDisableDoorResets(_self);
 #endif
-    LOG_INFO("Replay: %s facility reset effective DisableDoorResets=%s", _plan.FacilityName,
+    LOG_INFO("Replay: %s facility reset effective DisableDoorResets = %s", _plan.FacilityName,
         disableDoorResets ? "on" : "off");
 
     SDK::UMassEnemySpawnSubsystem* subsystem = nullptr;
@@ -102,7 +102,7 @@ bool FacilityResetCoordinator::ResetRegeneration(SDK::UWorld* world, bool vacanc
     if (!facilityState.ResetBatchApplied && facilityState.ResetBatchMutationStarted)
     {
         facilityState.VacancyFailureLatched = true;
-        LOG_ERROR("Replay: %s regeneration partially mutated native state; last verified stage=%s; automatic retries latched for this world load",
+        LOG_ERROR("Replay: %s regeneration partially mutated native state, last verified stage = %s, automatic retries latched for this world load",
             _plan.FacilityName,
             ResetMutationStageName(facilityState.ResetLastCompletedStage));
     }
@@ -136,7 +136,7 @@ bool FacilityResetCoordinator::AdmitOrdinarySpawnerBatch(SDK::UWorld* world,
     {
         return false;
     }
-    LOG_INFO("Replay: %s native regeneration attempt identity=%llu admitted for preflight world=%p",
+    LOG_INFO("Replay: %s native regeneration attempt identity = %llu admitted for preflight, world = %p",
         _plan.FacilityName, static_cast<unsigned long long>(attemptIdentity),
         static_cast<void*>(world));
     facilityState.ResetBatchAttempted = true;
@@ -159,7 +159,7 @@ bool FacilityResetCoordinator::HasSharedResetAdmission(SDK::UWorld* world) const
     if (world == nullptr || _plan.HasSharedRegenerationAdmission == nullptr
         || !_plan.HasSharedRegenerationAdmission(world))
     {
-        LOG_WARN("Replay: shared reset admission denied; authority, aggregate Outside occupancy, or authored-cell residency is unresolved");
+        LOG_WARN("Replay: shared reset admission denied, authority, aggregate Outside occupancy, or authored cell residency is unresolved");
         return false;
     }
 
@@ -174,7 +174,7 @@ bool FacilityResetCoordinator::PrepareVacancyAttempt(SDK::UWorld* world)
         || facilityState.VacancyWorld != world || !facilityState.VacancyOccupancyKnown
         || facilityState.VacancyOccupied || facilityState.VacancyFailureLatched)
     {
-        LOG_WARN("Replay: vacancy reset preflight denied; current interval or known-empty evidence is unavailable");
+        LOG_WARN("Replay: vacancy reset preflight denied, current interval or known empty evidence is unavailable");
         return false;
     }
 
@@ -189,7 +189,7 @@ bool FacilityResetCoordinator::PrepareVacancyAttempt(SDK::UWorld* world)
         || !facilityState.ResetBatchMutationStarted || facilityState.ResetBatchApplied;
     if (!priorOperationSafe || !facilityState.VacancyCycleComplete)
     {
-        LOG_WARN("Replay: vacancy reset preflight denied; earlier attempt is incomplete, uncertain, or still handing off");
+        LOG_WARN("Replay: vacancy reset preflight denied, earlier attempt is incomplete, uncertain, or still handing off");
         return false;
     }
 
@@ -212,18 +212,20 @@ void FacilityResetCoordinator::RetireCompletedVacancyAttempt()
     facilityState.ResetLastCompletedStage = ResetMutationStage::None;
 }
 
-/** Checks the game-thread, facility eligibility and native subsystem admission contract. */
+/** Checks the game thread, current completed native state and finale admission contract. */
 bool FacilityResetCoordinator::IsNativeResetAdmissionReady(SDK::UWorld* world)
 {
     if (_self == nullptr || _self->hooks == nullptr || _self->hooks->Engine == nullptr
         || _self->hooks->Engine->IsGameThread == nullptr || !_self->hooks->Engine->IsGameThread())
     {
-        LOG_WARN("Replay: reset preflight denied; authoritative game-thread continuation unavailable");
+        LOG_WARN("Replay: reset preflight denied, authoritative game thread continuation unavailable");
         return false;
     }
 
-    if (!_plan.IsResetEligible(world))
+    if (_plan.HasCompletedNativeState == nullptr
+        || !_plan.HasCompletedNativeState(world))
     {
+        LOG_WARN("Replay: reset preflight denied because current native completion evidence is incomplete");
         return false;
     }
 
@@ -241,7 +243,7 @@ bool FacilityResetCoordinator::ApplyAdmittedReset(SDK::UWorld* world,
     auto& facilityState = _state;
     if (!HasSharedResetAdmission(world))
     {
-        LOG_WARN("Replay: reset transaction admission denied; shared regeneration gate changed");
+        LOG_WARN("Replay: reset transaction admission denied, shared regeneration gate changed");
         return false;
     }
 
@@ -262,13 +264,13 @@ bool FacilityResetCoordinator::ApplyAdmittedReset(SDK::UWorld* world,
     if (!completionKnown || !globalActive || !nativeStateKnown
         || nativeState != SDK::ECrMegamachineState::Active || radiation < 0)
     {
-        LOG_WARN("Replay: reset preflight denied; native Active progression, replication helper, or radiation before-state is unavailable or inconsistent");
+        LOG_WARN("Replay: reset preflight denied, native Active progression, replication helper, or radiation before state is unavailable or inconsistent");
         return false;
     }
 
     facilityState.RegenerationRadiationBefore = radiation;
 #ifdef _DEBUG
-    LOG_INFO("Replay: native regeneration preflight accepted; native-state=Active replication-state=Active radiation=%d station-and-generator-snapshots=verified",
+    LOG_INFO("Replay: native regeneration preflight accepted, nativeState = Active, replicationState = Active, radiation = %d, stationAndGeneratorSnapshots = verified",
         radiation);
 #endif
 
@@ -294,7 +296,7 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
     Replay::MassSpawnerRearm massSpawner(_self, _plan.MassSpawner);
     if (!massSpawner.Prepare(world))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; %s spawner admission failed", _plan.FacilityName, _plan.MassSpawnerName);
+        LOG_WARN("Replay: %s reset denied before live mutation, %s spawner admission failed", _plan.FacilityName, _plan.MassSpawnerName);
         return false;
     }
 
@@ -302,7 +304,7 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
         (*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (!stationDevice.Prepare(gameState))
     {
-        LOG_WARN("Replay: %s reset denied before mutation; exact Control Station record snapshot failed",
+        LOG_WARN("Replay: %s reset denied before mutation, exact Control Station record snapshot failed",
             _plan.FacilityName);
         return false;
     }
@@ -315,7 +317,7 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
 
     if (!stationDevice.ValidatePreparedState())
     {
-        LOG_WARN("Replay: %s reset denied before mutation; Control Station record changed after preflight",
+        LOG_WARN("Replay: %s reset denied before mutation, Control Station record changed after preflight",
             _plan.FacilityName);
         return false;
     }
@@ -357,7 +359,7 @@ bool FacilityResetCoordinator::PrepareAndApplyRegenerationBatches(SDK::UWorld* w
 
     _state.ResetLastCompletedStage = ResetMutationStage::Complete;
     _state.ResetBatchApplied = true;
-    LOG_INFO("Replay: %s complete native regeneration verified; Control Station and backup generator records absent, Forgotten Engine Inactive, radiation preserved, unrelated records preserved",
+    LOG_INFO("Replay: %s complete native regeneration verified, Control Station and backup generator records absent, Forgotten Engine Inactive, radiation preserved, unrelated records preserved",
         _plan.FacilityName);
 
     return true;
@@ -375,7 +377,7 @@ bool FacilityResetCoordinator::CommitStationAndProgressionTransition(
         || !station.RefreshAfterMapMutation(gameState,
             _plan.TimelineDeviceGuid))
     {
-        LOG_ERROR("Replay: final regeneration stage rejected; station snapshot, authority, ownership, or radiation changed");
+        LOG_ERROR("Replay: final regeneration stage rejected, station snapshot, authority, ownership, or radiation changed");
         return false;
     }
 
@@ -383,14 +385,14 @@ bool FacilityResetCoordinator::CommitStationAndProgressionTransition(
     const auto stationResult = station.Commit();
     LogTimelineDeviceCommitResult(stationResult);
 #ifdef _DEBUG
-    LOG_INFO("Replay: Control Station native map removal attempted=%s verified=%s",
+    LOG_INFO("Replay: Control Station native map removal attempted = %s, verified = %s",
         stationResult.RemovalAttempted ? "yes" : "no",
         stationResult.Succeeded && stationResult.RecordRemoved ? "yes" : "no");
 #endif
     if (!stationResult.Succeeded || !stationResult.RecordRemoved
         || !station.VerifyTargetAbsent() || !generator.VerifyTargetAbsent())
     {
-        LOG_ERROR("Replay: final regeneration station removal failed or backup generator absence did not verify; global progression was not changed");
+        LOG_ERROR("Replay: final regeneration station removal failed or backup generator absence did not verify, global progression was not changed");
         return false;
     }
     _state.ResetLastCompletedStage = ResetMutationStage::ControlStation;
@@ -398,7 +400,7 @@ bool FacilityResetCoordinator::CommitStationAndProgressionTransition(
     if (!ValidateFinalTransitionContext(world, gameState)
         || !station.VerifyTargetAbsent() || !generator.VerifyTargetAbsent())
     {
-        LOG_ERROR("Replay: final native progression transition denied; authority, ownership, or radiation changed after station removal");
+        LOG_ERROR("Replay: final native progression transition denied, authority, ownership, or radiation changed after station removal");
         return false;
     }
     if (!NativeApi::SetForgottenEngineState(world,
@@ -409,7 +411,7 @@ bool FacilityResetCoordinator::CommitStationAndProgressionTransition(
     }
 
 #ifdef _DEBUG
-    LOG_INFO("Replay: native SetMegamachineState(Inactive) completed; verifying replication helper and preserved radiation");
+    LOG_INFO("Replay: native SetMegamachineState(Inactive) completed, verifying replication helper and preserved radiation");
 #endif
     _state.ResetLastCompletedStage = ResetMutationStage::GlobalProgression;
     return VerifyFinalNativeState(world, gameState, generator, station);
@@ -471,11 +473,11 @@ bool FacilityResetCoordinator::VerifyFinalNativeState(SDK::UWorld* world,
         && station.VerifyUnrelatedEntries();
     if (!verified)
     {
-        LOG_ERROR("Replay: complete regeneration verification failed after native progression write; success and notification suppressed");
+        LOG_ERROR("Replay: complete regeneration verification failed after native progression write, success and notification suppressed");
         return false;
     }
 
-    LOG_INFO("Replay: native Forgotten Engine transition verified Inactive; replication helper agrees and radiation=%d was preserved",
+    LOG_INFO("Replay: native Forgotten Engine transition verified Inactive, replication helper agrees and radiation = %d was preserved",
         _state.RegenerationRadiationBefore);
     return true;
 }
@@ -489,7 +491,7 @@ bool FacilityResetCoordinator::CommitInfectionAndFoundableBatches(
     const Replay::InfectionRegeneration::CommitResult infectionResult = infections.Commit();
     if (!infectionResult.Succeeded)
     {
-        LOG_ERROR("Replay: infection commit failed; native regeneration=failed; backup-generator-record-removed=%s ordinary-targets=%llu cyst-records-restored=%llu area-volume-records-restored=%llu infection-native-writes=%llu foundable-and-later-stages=not-committed",
+        LOG_ERROR("Replay: infection commit failed, native regeneration = failed, backupGeneratorRecordRemoved = %s, ordinaryTargets = %llu, cystRecordsRestored = %llu, areaVolumeRecordsRestored = %llu, infectionNativeWrites = %llu, foundableAndLaterStages = not committed",
             timelineRecordRemoved ? "yes" : "no",
             static_cast<unsigned long long>(selectedEnemyTargets),
             static_cast<unsigned long long>(infectionResult.RestoredRecords),
@@ -523,14 +525,14 @@ bool FacilityResetCoordinator::CommitTimelineAndOrdinaryReset(SDK::UWorld* world
     if (!ValidatePreparedRegenerationBatches(world, timelineDevice, doors,
         infections, disableDoorResets))
     {
-        LOG_WARN("Replay: %s reset denied before native mutation; staged local snapshots changed",
+        LOG_WARN("Replay: %s reset denied before native mutation, staged local snapshots changed",
             _plan.FacilityName);
         return false;
     }
 
     _state.ResetBatchMutationStarted = true;
 #ifdef _DEBUG
-    LOG_INFO("Replay: native regeneration mutation starting; first possible write is ordinary spawner reset");
+    LOG_INFO("Replay: native regeneration mutation starting, first possible write is ordinary spawner reset");
 #endif
     if (!_spawners.ApplyFinishedSpawnerReset(world, subsystem,
         finishedSpawnerGuids, selectedGuids, preservedGuids, globalActive,
@@ -553,7 +555,7 @@ bool FacilityResetCoordinator::CommitTimelineAndOrdinaryReset(SDK::UWorld* world
 /** Reports failure after the ordinary spawner operation. */
 void FacilityResetCoordinator::ReportOrdinaryResetFailure()
 {
-    LOG_ERROR("Replay: native regeneration failed during ordinary spawner reset; backup generator and later stages were not committed");
+    LOG_ERROR("Replay: native regeneration failed during ordinary spawner reset, backup generator and later stages were not committed");
 }
 
 /** Validates the live world and native subsystem required by the commit stage. */
@@ -566,7 +568,7 @@ bool FacilityResetCoordinator::ValidateTimelineResetCommitContext(SDK::UWorld* w
     {
         return true;
     }
-    LOG_WARN("Replay: %s reset denied before %s commit; ordinary native reset preflight is unavailable", _plan.FacilityName, _plan.TimelineDeviceShortName);
+    LOG_WARN("Replay: %s reset denied before %s commit, ordinary native reset preflight is unavailable", _plan.FacilityName, _plan.TimelineDeviceShortName);
     return false;
 }
 
@@ -581,7 +583,7 @@ bool FacilityResetCoordinator::CommitDoorAndTimelineDeviceReset(SDK::UWorld* wor
         || !ValidatePreparedRegenerationBatches(world, timelineDevice, doors,
             infections, disableDoorResets))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; %s, infection, or world state changed after preparation", _plan.FacilityName, _plan.TimelineDeviceShortName);
+        LOG_WARN("Replay: %s reset denied before live mutation, %s, infection, or world state changed after preparation", _plan.FacilityName, _plan.TimelineDeviceShortName);
         return false;
     }
 
@@ -596,7 +598,7 @@ bool FacilityResetCoordinator::CommitDoorAndTimelineDeviceReset(SDK::UWorld* wor
     LogTimelineDeviceCommitResult(timelineResult);
     if (!timelineResult.Succeeded)
     {
-        LOG_ERROR("Replay: %s commit failed after door batch; door-reset=%s ordinary, infection, foundable, and finale commits stopped; removal-attempted=%s removed-verified=%s post-state-verified=%s entries-before/after=%llu/%llu", _plan.TimelineDeviceShortName,
+        LOG_ERROR("Replay: %s commit failed after door batch, doorReset = %s ordinary, infection, foundable, and finale commits stopped, removalAttempted = %s, removedVerified = %s, postStateVerified = %s, entriesBeforeAfter = %llu/%llu", _plan.TimelineDeviceShortName,
             disableDoorResets ? "skipped" : "committed",
             timelineResult.RemovalAttempted ? "yes" : "no",
             timelineResult.RecordRemoved ? "yes" : "no",
@@ -630,7 +632,7 @@ bool FacilityResetCoordinator::CommitDoorRegenerationBatch(
     Replay::DoorRegeneration& doors)
 {
     const Replay::DoorRegeneration::CommitResult result = doors.Commit();
-    LOG_INFO("Replay: %s door reset=%s targets-present=%llu records-removed=%llu infection-controller-door-records-reset=%llu records-preserved=%llu entries-before/after=%llu/%llu", _plan.FacilityName,
+    LOG_INFO("Replay: %s door reset = %s, targetsPresent = %llu, recordsRemoved = %llu, infectionControllerDoorRecordsReset = %llu, recordsPreserved = %llu, entriesBeforeAfter = %llu/%llu", _plan.FacilityName,
         result.Succeeded ? "verified" : "failed",
         static_cast<unsigned long long>(result.TargetsPresent),
         static_cast<unsigned long long>(result.RecordsRemoved),
@@ -643,7 +645,7 @@ bool FacilityResetCoordinator::CommitDoorRegenerationBatch(
         _state.ResetLastCompletedStage = ResetMutationStage::Doors;
         return true;
     }
-    LOG_ERROR("Replay: %s reset denied before %s commit; door batch failed verification", _plan.FacilityName, _plan.TimelineDeviceShortName);
+    LOG_ERROR("Replay: %s reset denied before %s commit, door batch failed verification", _plan.FacilityName, _plan.TimelineDeviceShortName);
     return false;
 }
 
@@ -651,10 +653,10 @@ bool FacilityResetCoordinator::CommitDoorRegenerationBatch(
 void FacilityResetCoordinator::LogTimelineDeviceCommitResult(
     const Replay::TimelineDeviceRegeneration::CommitResult& result)
 {
-    LOG_INFO("Replay: %s record reset=%s removed=%s removal-attempted=%s post-state-verified=%s entries-before/after=%llu/%llu unrelated-preserved=%llu", _plan.TimelineDeviceName,
+    LOG_INFO("Replay: %s record reset = %s, removed = %s, removalAttempted = %s, postStateVerified = %s, entriesBeforeAfter = %llu/%llu, unrelatedPreserved = %llu", _plan.TimelineDeviceName,
         result.Succeeded ? "verified" : "failed",
         result.RecordRemoved ? "yes"
-            : result.TargetWasPresent ? "not-verified" : "no-op-already-absent",
+            : result.TargetWasPresent ? "not verified" : "no op already absent",
         result.RemovalAttempted ? "yes" : "no",
         result.PostStateVerified ? "yes" : "no",
         static_cast<unsigned long long>(result.EntriesBefore),
@@ -673,13 +675,13 @@ bool FacilityResetCoordinator::PrepareRegenerationBatches(SDK::UWorld* world,
     auto* gameState = world == nullptr ? nullptr : static_cast<SDK::ACrGameStateBase*>((*NativeApi::Functions().Mapped.WorldGameState.In(world)));
     if (!_plan.ConfirmNoResidentTimelineDevice(_self, world))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; %s residency is present or could not be verified", _plan.FacilityName, _plan.TimelineDeviceName);
+        LOG_WARN("Replay: %s reset denied before live mutation, %s residency is present or could not be verified", _plan.FacilityName, _plan.TimelineDeviceName);
         return false;
     }
 
     if (!disableDoorResets && !_plan.ConfirmNoResidentDoors(world))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; a native %s door is resident or door-cell residency could not be verified", _plan.FacilityName, _plan.FacilityName);
+        LOG_WARN("Replay: %s reset denied before live mutation, a native %s door is resident or door cell residency could not be verified", _plan.FacilityName, _plan.FacilityName);
         return false;
     }
 
@@ -702,17 +704,17 @@ bool FacilityResetCoordinator::PrepareTimelineAndDoorBatches(
     LOG_INFO("Replay: facility reset %s record preparation starting", _plan.TimelineDeviceName);
     if (!timelineDevice.Prepare(gameState))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; %s record preparation failed", _plan.FacilityName, _plan.TimelineDeviceName);
+        LOG_WARN("Replay: %s reset denied before live mutation, %s record preparation failed", _plan.FacilityName, _plan.TimelineDeviceName);
         return false;
     }
 
     if (disableDoorResets)
     {
-        LOG_INFO("Replay: %s door regeneration skipped by Debug.DisableDoorResets; other reset stages continue", _plan.FacilityName);
+        LOG_INFO("Replay: %s door regeneration skipped by Debug.DisableDoorResets, other reset stages continue", _plan.FacilityName);
     }
     else if (!doors.Prepare(gameState))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; complete door batch preparation failed", _plan.FacilityName);
+        LOG_WARN("Replay: %s reset denied before live mutation, complete door batch preparation failed", _plan.FacilityName);
         return false;
     }
 
@@ -726,15 +728,15 @@ bool FacilityResetCoordinator::PrepareEncounterRegenerationBatches(SDK::UWorld* 
     Replay::FoundableRegeneration& foundables,
     bool disableDoorResets)
 {
-    LOG_INFO("Replay: facility reset infection regeneration preparation starting; selected ordinary enemy targets=%llu",
+    LOG_INFO("Replay: facility reset infection regeneration preparation starting, selected ordinary enemy targets = %llu",
         static_cast<unsigned long long>(selectedEnemyTargets));
     if (!infections.Prepare(world, !disableDoorResets))
     {
-        LOG_WARN("Replay: %s reset denied before live mutation; complete infection preparation failed", _plan.FacilityName);
+        LOG_WARN("Replay: %s reset denied before live mutation, complete infection preparation failed", _plan.FacilityName);
         return false;
     }
 
-    LOG_INFO("Replay: facility reset foundable regeneration preparation starting; selected ordinary enemy targets=%llu",
+    LOG_INFO("Replay: facility reset foundable regeneration preparation starting, selected ordinary enemy targets = %llu",
         static_cast<unsigned long long>(selectedEnemyTargets));
     if (!foundables.Prepare(world, entityManager))
     {
@@ -753,10 +755,10 @@ bool FacilityResetCoordinator::PrepareEncounterRegenerationBatches(SDK::UWorld* 
             _state.ResetBatchWorld = nullptr;
             _state.EligibleWorld = nullptr;
             _state.ResetSpawnerGuids.clear();
-            LOG_INFO("Replay: foundable preflight deferred for retiring Mass representation placement=%08X-%08X-%08X-%08X persistent-id=%u; no live reset mutation occurred",
+            LOG_INFO("Replay: foundable preflight deferred for retiring Mass representation placement = %08X-%08X-%08X-%08X, persistentId = %u, no live reset mutation occurred",
                 spawnerGuid[0], spawnerGuid[1], spawnerGuid[2], spawnerGuid[3], persistentId);
         }
-        LOG_WARN("Replay: %s reset denied before live mutation; complete foundable preparation failed", _plan.FacilityName);
+        LOG_WARN("Replay: %s reset denied before live mutation, complete foundable preparation failed", _plan.FacilityName);
         return false;
     }
 

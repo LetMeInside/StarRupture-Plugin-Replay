@@ -68,7 +68,7 @@ bool FE1VacancyOccupancyProvider::Initialize(IPluginSelf* self)
     }
     self->hooks->Players->RegisterOnPlayerJoined(HandlePlayerJoined);
     self->hooks->Players->RegisterOnPlayerLeft(HandlePlayerLeft);
-    LOG_INFO("Replay: authoritative occupancy sampling enabled for standalone, listen-host, and dedicated-server worlds");
+    LOG_INFO("Replay: authoritative occupancy sampling enabled for standalone, listen host, and dedicated server worlds");
     return true;
 }
 
@@ -283,7 +283,7 @@ void FE1VacancyOccupancyProvider::ObserveTick(SDK::UWorld* world)
     if (!occupancyWasOutside && occupancyIsOutside && state.SaveLoadRearmPending
         && state.SaveLoadAdmissionDeferred)
     {
-        LOG_INFO("Replay: deferred completed-save admission resumed after aggregate occupancy became Outside");
+        LOG_INFO("Replay: deferred completed save admission resumed after aggregate occupancy became Outside");
         FE1Progression::StartPendingSaveLoadRearm();
     }
 

@@ -20,6 +20,7 @@ namespace SDK
     class ACrGameStateBase;
     class ACrMegamachineDoor;
     class ACrMegamachineMainEngine;
+    class ACrTimelineEvent;
     class ACrPlayerControllerBase;
     struct FAuItemId;
     struct FAuSimpleItem;
@@ -56,6 +57,7 @@ namespace SDK
     class UScriptStruct;
     class UTexture2D;
     class UNetConnection;
+    class UWorldSubsystem;
     class UWorld;
     struct FUniqueNetIdRepl;
     template <typename Signature> class TDelegate;
@@ -175,6 +177,7 @@ public:
     using RetainObjectFunction = void(__fastcall*)(SDK::UObject*);
     using ReleaseObjectFunction = void(__fastcall*)(SDK::UObject*);
 #ifdef _DEBUG
+    using TimelineEventCallback = void(__fastcall*)(SDK::ACrTimelineEvent*);
     using GetWorldTimerManagerFunction = void*(__fastcall*)(const SDK::UWorld*);
     using FindTimerFunction = void*(__fastcall*)(void*, const SDK::FTimerHandle&);
     using ClearTimerFunction = void(__fastcall*)(void*, SDK::FTimerHandle);
@@ -234,6 +237,8 @@ public:
         RetainObjectFunction RetainObject = nullptr;
         ReleaseObjectFunction ReleaseObject = nullptr;
 #ifdef _DEBUG
+        TimelineEventCallback TimelineEventOnPlay = nullptr;
+        TimelineEventCallback TimelineEventOnCompleted = nullptr;
         GetWorldTimerManagerFunction GetWorldTimerManager = nullptr;
         FindTimerFunction FindTimer = nullptr;
         ClearTimerFunction ClearTimer = nullptr;
@@ -301,6 +306,10 @@ public:
     /** Publishes Forgotten Engine progression through the native subsystem notification path. */
     static bool SetForgottenEngineState(SDK::UWorld* world,
         SDK::ECrMegamachineState state);
+
+    /** Resolves a world subsystem through the validated reflected lookup contract. */
+    static SDK::UWorldSubsystem* GetWorldSubsystem(SDK::UWorld* world,
+        SDK::UClass* subsystemClassObject);
 
     /** Resolves the actor's reflected teleport function using the published mapping. */
     static SDK::UFunction* ResolveActorTeleport(SDK::AActor* actor);

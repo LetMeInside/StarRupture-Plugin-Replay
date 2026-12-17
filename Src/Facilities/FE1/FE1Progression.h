@@ -15,6 +15,7 @@ namespace UC
 }
 namespace SDK
 {
+    enum class ECrMegamachineState : std::uint8_t;
     class AActor;
     class ACrAISpawner;
     class ACrGameStateBase;
@@ -87,6 +88,9 @@ public:
     static bool IsCompletedStationRecord(SDK::UWorld* world,
         const SDK::FMegamachineTimelineDeviceSaveData& record);
 
+    /** Requires the current native Active state and exact activated Running station record. */
+    static bool HasCurrentCompletedNativeState(SDK::UWorld* world);
+
     /** Limits replay card denial to the three FE1 card doors before powered entrance access. */
     static bool ShouldRestrictRedKeycardShortcut(
         const SDK::ACrMegamachineDoor* door);
@@ -110,6 +114,18 @@ public:
 #endif
 
 private:
+    /** Evaluates the native completion predicate and optionally reports its current inputs. */
+    static bool HasCompletedStationEvidence(SDK::UWorld* world,
+        const SDK::FMegamachineTimelineDeviceSaveData* record,
+        bool reportCurrentEvidence);
+
+    /** Logs the same current native values used by shared reset admission. */
+    static void ReportCurrentNativeCompletionEvidence(bool completed,
+        bool nativeStateKnown, SDK::ECrMegamachineState nativeState,
+        bool replicatedStateKnown, SDK::ECrMegamachineState replicatedState,
+        bool stationRecordAvailable, bool exactRecord,
+        std::int32_t stationState, bool activated);
+
     /** Reports captured native record and lifecycle evidence for one rejected completion. */
     static void LogRejectedLocalCompletion(const FacilityRuntimeState& state,
         const SDK::ACrMegamachineMainEngine* station, bool currentGlobalActive);
@@ -120,6 +136,20 @@ private:
 
     /** Shares the native station interpretation across admission and completion. */
     using SavedProgressionClassification = FE1CompletedSavePolicy::Classification;
+
+    /** Names one native save classification for Replay's human readable logs. */
+    static const char* SavedProgressionClassificationName(
+        SavedProgressionClassification classification);
+
+    /** Names one presentation classification for Replay's human readable logs. */
+    static const char* PresentationClassificationName(
+        CompletionMessageClassification classification);
+
+    /** Names one native global state for Replay's human readable logs. */
+    static const char* MegamachineStateName(SDK::ECrMegamachineState state);
+
+    /** Names one native timeline-device state for Replay's human readable logs. */
+    static const char* TimelineDeviceStateName(std::int32_t state);
 
     /** Separates a harmless deferral, rejected preflight, success and uncertain mutation. */
     enum class VacancyResetOutcome : std::uint8_t
@@ -137,8 +167,8 @@ private:
     static void RunAdmittedRegenerationCooldown(
         const RegenerationCooldownTicket& ticket);
 
-    /** Requires authority and the cached completed-save classification for this world. */
-    static bool IsCompletedSaveEligible(SDK::UWorld* world);
+    /** Requires authority and the cached startup classification for this world. */
+    static bool IsStartupCompletedSaveEligible(SDK::UWorld* world);
 
     /** Defers a completed save until aggregate occupancy is Outside and reset cells are unloaded. */
     static bool IsCompletedSaveAdmissionReady(SDK::UWorld* world);
@@ -158,6 +188,17 @@ private:
 
     /** Classifies only local progression states that native save records distinguish reliably. */
     static SavedProgressionClassification ClassifySavedProgression(SDK::UWorld* world);
+
+    /** Classifies an inactive save from native radiation and any existing station record. */
+    static SavedProgressionClassification ClassifyInactiveSavedProgression(
+        SDK::ACrGameStateBase* gameState, std::int32_t radiation);
+
+    /** Classifies an active save from the exact activated Running station record. */
+    static SavedProgressionClassification ClassifyActiveSavedProgression(
+        SDK::UWorld* world, SDK::ACrGameStateBase* gameState, std::int32_t radiation);
+
+    /** Reads authoritative radiation through the generic reflected world-subsystem lookup. */
+    static bool ReadNativeRadiationLevel(SDK::UWorld* world, std::int32_t* radiation);
 
     /** Matches one captured terminal callback to the current native completion cycle.
      * @param state Current FE1 lifecycle identities and pre-forward station snapshot.

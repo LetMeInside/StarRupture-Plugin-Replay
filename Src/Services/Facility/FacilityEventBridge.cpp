@@ -134,7 +134,7 @@ void FacilityEventBridge::HandleWorldBeginPlay(SDK::UWorld* world)
     {
         FacilityVacancyLifecycle::BeginWorld(facility->RuntimeState(), world);
     }
-    LogWorldBoundary("world BeginPlay=%s", world != nullptr ? world->GetName().c_str() : "<null>");
+    LogWorldBoundary("world BeginPlay = %s", world != nullptr ? world->GetName().c_str() : "<null>");
 }
 
 /** Records world teardown before its pointer can outlive the callback. */
@@ -150,7 +150,7 @@ void FacilityEventBridge::HandleWorldEndPlay(SDK::UWorld* world, const char* wor
         FacilityVacancyLifecycle::EndWorld(facility->RuntimeState(), world);
         facility->OnWorldEnding(world);
     }
-    LogWorldBoundary("world EndPlay=%s", worldName != nullptr ? worldName : "<unknown>");
+    LogWorldBoundary("world EndPlay = %s", worldName != nullptr ? worldName : "<unknown>");
 }
 
 void FacilityEventBridge::LogWorldBoundary(const char* format, const char* worldName)

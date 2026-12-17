@@ -81,18 +81,18 @@ SDK::UTexture2D* CompletionArtwork::GetTexture(IPluginSelf* self)
     std::vector<std::uint8_t> pixels;
     if (!DecodeArtworkPixels(pixels))
     {
-        self->logger->Warn(self, "Replay: embedded %s completion artwork decode failed; using native image", _definition.FacilityName);
+        self->logger->Warn(self, "Replay: embedded %s completion artwork decode failed, using native image", _definition.FacilityName);
         return nullptr;
     }
     SDK::UTexture2D* texture = CreateArtworkTexture(pixels);
     if (texture == nullptr || !RetainArtworkTexture(texture))
     {
-        self->logger->Warn(self, "Replay: %s completion artwork texture creation failed; using native image", _definition.FacilityName);
+        self->logger->Warn(self, "Replay: %s completion artwork texture creation failed, using native image", _definition.FacilityName);
         return nullptr;
     }
     _texture = texture;
     self->logger->Info(self,
-        "Replay: %s completion artwork texture ready; source=%dx%d canvas=%dx%d format=PF_B8G8R8A8",
+        "Replay: %s completion artwork texture ready, source = %dx%d, canvas = %dx%d, format = PF_B8G8R8A8",
         _definition.FacilityName, _definition.SourceWidth, _definition.SourceHeight,
         _definition.CanvasWidth, _definition.CanvasHeight);
     return _texture;
@@ -315,7 +315,7 @@ void CompletionArtwork::ReleaseTexture(IPluginSelf* self)
             if (self != nullptr && self->logger != nullptr)
             {
                 self->logger->Warn(self,
-                    "Replay: native artwork reference release was interrupted; engine retains texture ownership");
+                    "Replay: native artwork reference release was interrupted, engine retains texture ownership");
             }
         }
     }
@@ -323,7 +323,7 @@ void CompletionArtwork::ReleaseTexture(IPluginSelf* self)
     if (self != nullptr && self->logger != nullptr)
     {
         self->logger->Info(self,
-            "Replay: artwork reference retirement returned=%s; popup or engine references may remain",
+            "Replay: artwork reference retirement returned = %s, popup or engine references may remain",
             releaseCallReturned ? "yes" : "no");
     }
 #endif

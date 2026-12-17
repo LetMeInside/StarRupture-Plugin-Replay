@@ -66,7 +66,7 @@ void __fastcall RadiationProtectionService::SetRadiationLevelDetour(
     const std::int32_t current = *currentLevel;
     if (RadiationProtectionPolicy::ShouldSuppressDecrease(current, requestedLevel))
     {
-        LOG_WARN("Replay: lower native radiation request suppressed current=%d requested=%d",
+        LOG_WARN("Replay: lower native radiation request suppressed current = %d, requested = %d",
             current, requestedLevel);
         return;
     }

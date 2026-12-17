@@ -70,7 +70,7 @@ bool LogRecoveryDeferral(std::uint64_t controller, const char* reason)
     {
         RecoveryDeferrals.push_back({ controller, reason, now });
     }
-    LOG_INFO("Replay: reconnect recovery deferred controller-id=%llu reason=%s",
+    LOG_INFO("Replay: reconnect recovery deferred controllerId = %llu, reason = %s",
         static_cast<unsigned long long>(controller), reason);
     return true;
 }
@@ -107,7 +107,7 @@ void PlayerRecoveryService::OnPlayerJoined(void* playerController, SDK::UWorld* 
     if (_policy.Arm(identity))
     {
 #ifdef _DEBUG
-        LOG_INFO("Replay: reconnect recovery candidate armed controller-id=%llu reason=player-joined",
+        LOG_INFO("Replay: reconnect recovery candidate armed controllerId = %llu, reason = player joined",
             static_cast<unsigned long long>(identity));
 #endif
     }
@@ -434,7 +434,7 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
         if (_policy.RetainQualifiedRegion(participant.ParticipantIdentity, matchedDefinition))
         {
 #ifdef _DEBUG
-            LOG_INFO("Replay: reconnect recovery eligibility retained controller-id=%llu reason=saved-arrival-inside-with-Control-Room-NoPower",
+            LOG_INFO("Replay: reconnect recovery eligibility retained controllerId = %llu, reason = saved arrival inside with Control Room NoPower",
                 static_cast<unsigned long long>(participant.ParticipantIdentity));
 #endif
         }
@@ -455,7 +455,7 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
                 : "qualified recovery position temporarily outside vertical bounds";
             if (LogRecoveryDeferral(participant.ParticipantIdentity, reason))
             {
-                LOG_INFO("Replay: reconnect recovery evidence controller=%p pawn=%p restoration=%s saved-arrival=%s root-known=%s inside=%s execution-ready=%s door=%s actual-state=%d target-cell=%s",
+                LOG_INFO("Replay: reconnect recovery evidence controller = %p, pawn = %p, restoration = %s, savedArrival = %s, rootKnown = %s, inside = %s, executionReady = %s, door = %s, actualState = %d, targetCell = %s",
                     controller, pawn, restorationComplete ? "yes" : "no",
                     savedFacilityArrival ? "yes" : "no", rootPositionKnown ? "yes" : "no",
                     insideRegion ? "yes" : "no", evidence.ExecutionReady ? "yes" : "no",
@@ -467,12 +467,12 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
         else
         {
             const char* reason = !evidence.AuthoritativeWorld
-                ? "world-not-authoritative"
-                : !insideRegion ? "restoration-resolved-outside-configured-regions"
+                ? "world is not authoritative"
+                : !insideRegion ? "restoration resolved outside configured regions"
                 : doorEvidence == PlayerRecoveryDoorEvidence::Other
-                    ? "shared-Control-Room-door-not-NoPower"
-                : "recovery-policy-retired-candidate";
-            LOG_INFO("Replay: reconnect recovery candidate retired controller-id=%llu reason=%s",
+                    ? "shared Control Room door is not NoPower"
+                : "recovery policy retired the candidate";
+            LOG_INFO("Replay: reconnect recovery candidate retired controllerId = %llu, reason = %s",
                 static_cast<unsigned long long>(participant.ParticipantIdentity), reason);
             ClearRecoveryDeferral(participant.ParticipantIdentity);
         }
@@ -492,7 +492,7 @@ PlayerRecoveryCandidateDecision PlayerRecoveryService::EvaluateCandidate(SDK::UW
     }
 
 #ifdef _DEBUG
-    LOG_INFO("Replay: reconnect recovery admitted controller=%p pawn=%p exit=NoPower root=(%.3f,%.3f,%.3f) aligned=(%.3f,%.3f)",
+    LOG_INFO("Replay: reconnect recovery admitted controller = %p, pawn = %p, exit = NoPower, root = (%.3f,%.3f,%.3f), aligned = (%.3f,%.3f)",
         controller, pawn, rootPosition.X, rootPosition.Y, rootPosition.Z, alignedU, alignedV);
 #endif
     return PlayerRecoveryCandidateDecision::Relocate;
@@ -505,7 +505,7 @@ bool PlayerRecoveryService::RelocatePlayer(SDK::AActor* pawn,
     if (pawn == nullptr || root == nullptr || teleportFunction == nullptr)
     {
 #ifdef _DEBUG
-        LOG_INFO("Replay: reconnect recovery relocation outcome=ambiguous preflight identity changed; candidate consumed");
+        LOG_INFO("Replay: reconnect recovery relocation outcome = ambiguous preflight identity changed, candidate consumed");
 #endif
         return false;
     }
@@ -515,7 +515,7 @@ bool PlayerRecoveryService::RelocatePlayer(SDK::AActor* pawn,
     destination.Y = definition.DestinationY;
     destination.Z = definition.DestinationZ;
 #ifdef _DEBUG
-    LOG_INFO("Replay: reconnect recovery native teleport entering pawn=%p destination=(%.3f,%.3f,%.3f)",
+    LOG_INFO("Replay: reconnect recovery native teleport entering pawn = %p, destination = (%.3f,%.3f,%.3f)",
         pawn, destination.X, destination.Y, destination.Z);
 #endif
     bool nativeResult = false;
@@ -532,20 +532,20 @@ bool PlayerRecoveryService::RelocatePlayer(SDK::AActor* pawn,
     catch (...)
     {
 #ifdef _DEBUG
-        LOG_INFO("Replay: reconnect recovery relocation outcome=ambiguous native-exception; candidate consumed");
+        LOG_INFO("Replay: reconnect recovery relocation outcome = ambiguous native exception, candidate consumed");
 #endif
         return false;
     }
 
 #ifdef _DEBUG
-    LOG_INFO("Replay: reconnect recovery native teleport returned result=%s pawn=%p",
+    LOG_INFO("Replay: reconnect recovery native teleport returned result = %s, pawn = %p",
         nativeResult ? "true" : "false", pawn);
 #endif
     const auto* currentRootField = NativeApi::Functions().Mapped.ActorRootComponent.In(pawn);
     if (currentRootField == nullptr || *currentRootField != root)
     {
 #ifdef _DEBUG
-        LOG_INFO("Replay: reconnect recovery relocation outcome=ambiguous root-component changed; candidate consumed");
+        LOG_INFO("Replay: reconnect recovery relocation outcome = ambiguous root component changed, candidate consumed");
 #endif
         return false;
     }
@@ -567,7 +567,7 @@ bool PlayerRecoveryService::RelocatePlayer(SDK::AActor* pawn,
     const bool completed = nativeResult && positionKnown && rotationKnown
         && positionError <= 2.0 && rotationError <= 0.01;
 #ifdef _DEBUG
-    LOG_INFO("Replay: reconnect recovery relocation native-result=%s validated=%s actual=(%.3f,%.3f,%.3f) position-error=%.3f rotation-error=%.4f",
+    LOG_INFO("Replay: reconnect recovery relocation nativeResult = %s, validated = %s, actual = (%.3f,%.3f,%.3f), positionError = %.3f, rotationError = %.4f",
         nativeResult ? "true" : "false", completed ? "yes" : "no",
         actualPosition.X, actualPosition.Y, actualPosition.Z, positionError, rotationError);
 #endif

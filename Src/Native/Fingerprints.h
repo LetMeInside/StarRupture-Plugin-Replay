@@ -63,6 +63,9 @@ struct MappedReplayFields
     PluginField<std::int32_t> RadiationBordersCurrentLevel;
     PluginField<void> ItemNeededToUnlock;
     PluginField<void> TimelineCurrentState;
+#ifdef _DEBUG
+    PluginField<bool> TimelineAllEnemiesMustBeDead;
+#endif
     PluginField<void> SimpleItemCount;
     PluginField<void> SimpleItemDataBase;
     PluginField<void> SimpleItemId;
@@ -196,6 +199,8 @@ struct ResolvedAddresses
     std::uintptr_t RetainObject = 0;
     std::uintptr_t ReleaseObject = 0;
 #ifdef _DEBUG
+    std::uintptr_t TimelineEventOnPlay = 0;
+    std::uintptr_t TimelineEventOnCompleted = 0;
     std::uintptr_t GetWorldTimerManager = 0;
     std::uintptr_t FindTimer = 0;
     std::uintptr_t ClearTimer = 0;

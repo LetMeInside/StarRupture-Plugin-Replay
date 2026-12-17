@@ -230,12 +230,12 @@ namespace Replay
         }
 
         _prepared = true;
-        LOG_INFO("Replay: Mass spawner reset preflight GUID=%08X-%08X-%08X-%08X executed=%s entity-records=%llu resident-authored-spawners=%llu action=%s observed-guid-preserved=%s executed-count=%d entity-registry-count=%d",
+        LOG_INFO("Replay: Mass spawner reset preflight GUID = %08X-%08X-%08X-%08X, executed = %s, entityRecords = %llu, residentAuthoredSpawners = %llu, action = %s, observedGuidPreserved = %s, executedCount = %d, entityRegistryCount = %d",
             _target.SpawnerGuid[0], _target.SpawnerGuid[1], _target.SpawnerGuid[2], _target.SpawnerGuid[3],
             _targetExecuted ? "yes" : "no",
             static_cast<unsigned long long>(_targetEntityRecordCount),
             static_cast<unsigned long long>(_residentTargetSpawnerCount),
-            requiresRearm ? "remove-target-guid" : "preserve-native-state",
+            requiresRearm ? "remove target guid" : "preserve native state",
             _preservedGuidExecuted ? "yes" : "no", _executedNativeCount, _entityRegistryCount);
         return true;
     }
@@ -334,7 +334,7 @@ namespace Replay
             && registryCountAfter == _entityRegistryCount
             && targetEntityRecordsAfter == _targetEntityRecordCount
             && residentSpawnersAfter == _residentTargetSpawnerCount;
-        LOG_INFO("Replay: Mass spawner native rearm postcondition verified=%s target-guid-present=%s observed-guid-preserved=%s unrelated-executed-keys-preserved=%s executed-count=%d->%d entity-records=%llu resident-spawners=%llu",
+        LOG_INFO("Replay: Mass spawner native rearm postcondition verified = %s, targetGuidPresent = %s, observedGuidPreserved = %s, unrelatedExecutedKeysPreserved = %s, executedCount = %d->%d, entityRecords = %llu, residentSpawners = %llu",
             verified ? "yes" : "no", targetExecutedAfter ? "yes" : "no",
             preservedGuidExecutedAfter == _preservedGuidExecuted ? "yes" : "no",
             verified ? "yes" : "no", _executedNativeCount, executedCountAfter,
@@ -377,7 +377,7 @@ namespace Replay
     /** Stops the coordinated reset and records the exact failed admission or mutation stage. */
     bool MassSpawnerRearm::Fail(const char* reason) const
     {
-        LOG_WARN("Replay: Mass spawner spawner regeneration denied; reason=%s", reason);
+        LOG_WARN("Replay: Mass spawner spawner regeneration denied, reason = %s", reason);
         return false;
     }
 }

@@ -35,7 +35,7 @@ public:
 
     /** Distinguishes the two qualified inactive CL-131596 FE1 progression states. */
     static Classification ClassifyInactiveProgression(bool globalInactive,
-        bool replicatedInactive, std::int8_t radiation,
+        bool replicatedInactive, std::int32_t radiation,
         bool exactStationClaimsCompletion)
     {
         if (!globalInactive || !replicatedInactive || exactStationClaimsCompletion)
@@ -70,11 +70,11 @@ public:
     }
 
     /** Allows startup reset admission only for a qualified completed authoritative save. */
-    static bool IsCompletedSaveEligible(bool completedSaveClassification,
+    static bool IsStartupCompletedSaveEligible(bool startupCompletedSaveClassification,
         bool authoritative, bool initializedForWorld, bool sameWorld)
     {
         return authoritative && initializedForWorld && sameWorld
-            && completedSaveClassification;
+            && startupCompletedSaveClassification;
     }
 
     /** Accepts only one native completion transition from a qualified captured cycle. */

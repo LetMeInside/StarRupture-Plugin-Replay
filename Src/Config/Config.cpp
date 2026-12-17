@@ -23,14 +23,21 @@ namespace
             "DisableCommonAliens",
             ConfigValueType::Boolean,
             "false",
-            "Suppress non-finale aliens inside Forgotten Engine facilities when they load"
+            "Suppress non finale aliens inside Forgotten Engine facilities when they load"
+        },
+        {
+            "Debug",
+            "DisableEventAliens",
+            ConfigValueType::Boolean,
+            "false",
+            "Suppress Forgotten Engine finale wave enemies while retaining native wave timelines"
         },
         {
             "Debug",
             "DisableDoorResets",
             ConfigValueType::Boolean,
             "false",
-            "Skip facility-local door regeneration and replay-only RedKeycard restrictions"
+            "Skip facility local door regeneration and Replay only RedKeycard restrictions"
         },
         {
             "Debug",
@@ -107,11 +114,11 @@ bool ReplayConfig::Initialize(IPluginSelf* self)
     {
         if (!self->config->WriteBool(self, "Debug", "DisableCommonAliens", true))
         {
-            LOG_WARN("Replay: legacy DisableCommonAliens=on could not be migrated; the reset will use the Boolean value exposed by ModLoader");
+            LOG_WARN("Replay: legacy DisableCommonAliens = on could not be migrated, the reset will use the Boolean value exposed by ModLoader");
         }
         else
         {
-            LOG_INFO("Replay: migrated legacy DisableCommonAliens=on to Boolean true");
+            LOG_INFO("Replay: migrated legacy DisableCommonAliens = on to Boolean true");
         }
     }
     LOG_INFO("Replay: Debug DisableCommonAliens will be read when the ordinary reset begins");
@@ -174,6 +181,16 @@ bool ReplayConfig::ReadDisableCommonAliens(IPluginSelf* self)
 {
     return self != nullptr && self->config != nullptr
         && self->config->ReadBool(self, "Debug", "DisableCommonAliens", false);
+}
+
+/** Reads the current Debug Boolean without caching it during PluginInit.
+ * @param self Plugin identity whose live configuration is queried.
+ * @return Whether finale wave combat is suppressed, defaulting to false.
+ */
+bool ReplayConfig::ReadDisableEventAliens(IPluginSelf* self)
+{
+    return self != nullptr && self->config != nullptr
+        && self->config->ReadBool(self, "Debug", "DisableEventAliens", false);
 }
 
 /** Reads the current Debug Boolean without caching it during PluginInit.

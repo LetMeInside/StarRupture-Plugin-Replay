@@ -90,7 +90,7 @@ bool NativeApi::Initialize(const ResolvedAddresses& addresses)
         if (auto* self = GetSelf(); self && self->logger)
         {
             self->logger->Error(self,
-                "Replay: native binding readiness rejected; see failure-only binding and field diagnostics above");
+                "Replay: native binding readiness rejected, see failure only binding and field diagnostics above");
         }
         return false;
     }
@@ -250,7 +250,15 @@ bool NativeApi::SetForgottenEngineState(SDK::UWorld* world,
 
 SDK::UCrMegamachinesSubsystem* NativeApi::GetMegamachinesSubsystem(SDK::UWorld* world)
 {
-    if (world == nullptr)
+    return static_cast<SDK::UCrMegamachinesSubsystem*>(GetWorldSubsystem(world,
+        SDK::UCrMegamachinesSubsystem::StaticClass()));
+}
+
+/** Invokes the generic reflected subsystem lookup for the supplied world and class. */
+SDK::UWorldSubsystem* NativeApi::GetWorldSubsystem(SDK::UWorld* world,
+    SDK::UClass* subsystemClassObject)
+{
+    if (!_ready || world == nullptr || subsystemClassObject == nullptr)
     {
         return nullptr;
     }
@@ -262,11 +270,6 @@ SDK::UCrMegamachinesSubsystem* NativeApi::GetMegamachinesSubsystem(SDK::UWorld* 
     auto* context = parameters.Param("ContextObject");
     auto* subsystemClassField = parameters.Param("Class_0");
     auto* returnValue = parameters.Param("ReturnValue");
-    SDK::UClass* subsystemClassObject = SDK::UCrMegamachinesSubsystem::StaticClass();
-    if (subsystemClassObject == nullptr)
-    {
-        return nullptr;
-    }
     SDK::TSubclassOf<SDK::UWorldSubsystem> subsystemClass(subsystemClassObject);
     if (!parameters || context == nullptr || subsystemClassField == nullptr
         || returnValue == nullptr
@@ -294,7 +297,7 @@ SDK::UCrMegamachinesSubsystem* NativeApi::GetMegamachinesSubsystem(SDK::UWorld* 
     }
     SDK::UWorldSubsystem* subsystem = nullptr;
     std::memcpy(&subsystem, returnValue, sizeof(subsystem));
-    return static_cast<SDK::UCrMegamachinesSubsystem*>(subsystem);
+    return subsystem;
 }
 
 const NativeApi::AssetLookupFunctions& NativeApi::AssetLookup()
@@ -331,6 +334,12 @@ bool NativeApi::BindAssetLookup(const IPluginEngineEvents& engine)
 void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses& addresses)
 {
     candidate.MainEngineCompleted = reinterpret_cast<MainEngineCompletedFunction>(addresses.MainEngineCompleted);
+#ifdef _DEBUG
+    candidate.TimelineEventOnPlay = reinterpret_cast<TimelineEventCallback>(
+        addresses.TimelineEventOnPlay);
+    candidate.TimelineEventOnCompleted = reinterpret_cast<TimelineEventCallback>(
+        addresses.TimelineEventOnCompleted);
+#endif
     candidate.IsPlayerInForgottenEngine = reinterpret_cast<IsPlayerInForgottenEngineFunction>(addresses.IsPlayerInForgottenEngine);
     candidate.ReadActorNetMode = reinterpret_cast<ReadActorNetModeFunction>(addresses.ReadActorNetMode);
     candidate.GetGameplayTimeSeconds = reinterpret_cast<GetGameplayTimeSecondsFunction>(addresses.GetGameplayTimeSeconds);
@@ -425,7 +434,7 @@ bool NativeApi::IsMappedFieldLayout(const PluginFieldSpec& field, IPluginSelf* s
         if (self && self->logger)
         {
             self->logger->Error(self,
-                "Replay: mapped field ABI rejected key=%s offset=%d offset-remainder=%d actual-size=%u expected-size=%u alignment=%u",
+                "Replay: mapped field ABI rejected key = %s, offset = %d, offsetRemainder = %d, actualSize = %u, expectedSize = %u, alignment = %u",
                 field.key, field.offset,
                 field.offset % static_cast<std::int32_t>(alignof(T)), field.resolvedSize,
                 static_cast<unsigned>(sizeof(T)), static_cast<unsigned>(alignof(T)));
@@ -512,6 +521,10 @@ bool NativeApi::AreMappedReplayFieldsComplete(const NativeFunctions& functions, 
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::State)>(functions.Mapped.TimelineDeviceState, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::FMegamachineTimelineDeviceSaveData::CurrentTime)>(functions.Mapped.TimelineDeviceTime, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::ACrTimelineEvent::CurrentState)>(functions.Mapped.TimelineCurrentState, self) && fieldsValid;
+#ifdef _DEBUG
+    fieldsValid = IsMappedFieldLayout<bool>(
+        functions.Mapped.TimelineAllEnemiesMustBeDead, self) && fieldsValid;
+#endif
     fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlow)>(functions.Mapped.FlowCurrent, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<decltype(SDK::UCrFlowSubsystem::CurrentFlowEvent)>(functions.Mapped.FlowCurrentEvent, self) && fieldsValid;
     fieldsValid = IsMappedFieldLayout<std::int32_t>(functions.Mapped.FlowCurrentEventIndex, self) && fieldsValid;
@@ -553,7 +566,7 @@ bool NativeApi::AreMappedRegenerationFieldsComplete(const NativeFunctions& funct
     if (!actorInBounds && self && self->logger)
     {
         self->logger->Error(self,
-            "Replay: mapped field bounds rejected key=FMassActorFragment::Actor offset=%u actual-size=%u class-size=%u",
+            "Replay: mapped field bounds rejected key = FMassActorFragment::Actor, offset = %u, actualSize = %u, classSize = %u",
             actorOffset, actorSize, fragmentSize);
     }
     return actorInBounds;
@@ -611,7 +624,7 @@ bool NativeApi::CheckNativeBindings(const NativeBindingCheck* bindings, std::siz
             complete = false;
             if (auto* self = GetSelf(); self && self->logger)
             {
-                self->logger->Error(self, "Replay: required native binding missing key=%s", bindings[index].Key);
+                self->logger->Error(self, "Replay: required native binding missing key = %s", bindings[index].Key);
             }
         }
     }
@@ -684,7 +697,18 @@ bool NativeApi::AreSharedBindingsComplete(const NativeFunctions& functions)
         { "TSet<FGuid>::Remove", functions.RemoveExecutedGuid != nullptr },
         { "ACrMegamachineMainEngine::OnCompleted", functions.MainEngineCompleted != nullptr }
     };
-    return CheckNativeBindings(bindings, std::size(bindings));
+    const bool sharedBindingsComplete = CheckNativeBindings(bindings, std::size(bindings));
+#ifdef _DEBUG
+    const NativeBindingCheck debugBindings[]{
+        { "ACrTimelineEvent::OnPlay", functions.TimelineEventOnPlay != nullptr },
+        { "ACrTimelineEvent::OnCompleted", functions.TimelineEventOnCompleted != nullptr }
+    };
+    const bool debugBindingsComplete = CheckNativeBindings(debugBindings,
+        std::size(debugBindings));
+    return sharedBindingsComplete && debugBindingsComplete;
+#else
+    return sharedBindingsComplete;
+#endif
 }
 
 /** Resolves the same UFunction that will receive the mapped parameter block. */
@@ -792,7 +816,7 @@ bool NativeApi::AreParameterMappingsComplete(const NativeFunctions& functions, I
     if (!teleportLayout && self && self->logger)
     {
         self->logger->Error(self,
-            "Replay: K2_TeleportTo mapped layout rejected block=%u location=%d/%u rotation=%d/%u result=%d/%u mask=0x%02X",
+            "Replay: K2_TeleportTo mapped layout rejected block = %u, location = %d/%u, rotation = %d/%u, result = %d/%u, mask = 0x%02X",
             functions.TeleportSize.resolvedSize, functions.TeleportLocation.offset,
             functions.TeleportLocation.resolvedSize, functions.TeleportRotation.offset,
             functions.TeleportRotation.resolvedSize, functions.TeleportResult.offset,
@@ -842,7 +866,7 @@ bool NativeApi::IsResolvedParameter(const PluginFieldSpec& field)
         if (auto* self = GetSelf(); self && self->logger)
         {
             self->logger->Error(self,
-                "Replay: required parameter mapping unresolved key=%s offset=%d size=%u",
+                "Replay: required parameter mapping unresolved key = %s, offset = %d, size = %u",
                 field.key, field.offset, field.resolvedSize);
         }
     }
@@ -859,7 +883,7 @@ bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
         complete = false;
         if (auto* self = GetSelf(); self && self->logger)
         {
-            self->logger->Error(self, "Replay: native class-size validation failed key=ACrMegamachineDoor actual-size=0");
+            self->logger->Error(self, "Replay: native class size validation failed key = ACrMegamachineDoor, actualSize = 0");
         }
     }
     complete = AreMappedReplayFieldsComplete(functions, GetSelf()) && complete;
@@ -870,7 +894,7 @@ bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
         complete = false;
         if (auto* self = GetSelf(); self && self->logger)
         {
-            self->logger->Error(self, "Replay: native class-size validation failed key=FMassEnemySpawnerFragment actual-size=0");
+            self->logger->Error(self, "Replay: native class size validation failed key = FMassEnemySpawnerFragment, actualSize = 0");
         }
     }
     if (functions.MassActorFragmentSize == 0)
@@ -878,7 +902,7 @@ bool NativeApi::IsCompleteNativeFunctions(const NativeFunctions& functions)
         complete = false;
         if (auto* self = GetSelf(); self && self->logger)
         {
-            self->logger->Error(self, "Replay: native class-size validation failed key=FMassActorFragment actual-size=0");
+            self->logger->Error(self, "Replay: native class size validation failed key = FMassActorFragment, actualSize = 0");
         }
     }
     complete = IsResolvedField(functions.HandlerSpawners, "UMassEnemyAiHandlerSubsystem::Spawners") && complete;
@@ -912,7 +936,7 @@ bool NativeApi::IsResolvedField(const ResolvedNativeField& field, const char* ke
         if (auto* self = GetSelf(); self && self->logger)
         {
             self->logger->Error(self,
-                "Replay: required native field binding invalid key=%s offset=%d size=%u",
+                "Replay: required native field binding invalid key = %s, offset = %d, size = %u",
                 key, field.Offset, field.Size);
         }
     }

@@ -92,7 +92,7 @@ bool PlayerRestorationService::Initialize(IPluginSelf* self)
         LOG_ERROR("Replay: native login and restoration observer installation failed");
         return false;
     }
-    LOG_INFO("Replay: event-driven login observers installed; saved-position readiness remains fail-closed");
+    LOG_INFO("Replay: Login observers installed, saved position readiness remains fail closed");
     return true;
 }
 
@@ -174,7 +174,7 @@ void PlayerRestorationService::Shutdown()
 #ifdef _DEBUG
     if (!_debugAdmissions.empty() || !_debugPawns.empty())
     {
-        LOG_INFO("Replay: restore-diag shutdown unresolved admissions=%zu controllers=%zu pawns=%zu",
+        LOG_INFO("Replay: Player restoration service shutting down: pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
             _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(_world)),
             _pendingControllers.size(), _pendingPositionPawns.size());
     }
@@ -318,7 +318,7 @@ void PlayerRestorationService::OnPlayerJoined(void* playerController, SDK::UWorl
         const double elapsedAdmission = diagnosticAdmission != nullptr
             && diagnosticAdmission->ArmedAtSeconds >= 0.0
             ? joinedAt - diagnosticAdmission->ArmedAtSeconds : -1.0;
-        LOG_INFO("Replay: restore-diag controller-joined event-time=%.3f elapsed-admission=%.3f admission-id=%llu connection-id=%llu controller-id=%llu pawn-id=%llu world=%p controller=%p pawn=%p roster=%d network=%s local=%s identity-qualified=%s handoff=%s pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+        LOG_INFO("Replay: Player joined during restoration tracking: eventTime = %.3f, elapsedAdmission = %.3f, admissionId = %llu, connectionId = %llu, controllerId = %llu, pawnId = %llu, world = %p, controller = %p, pawn = %p, rosterSize = %d, networkConnection = %s, localPlayer = %s, identityQualified = %s, handoff = %s, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
             joinedAt, elapsedAdmission,
             static_cast<unsigned long long>(admissionDiagnosticId),
             static_cast<unsigned long long>(diagnosticAdmission != nullptr
@@ -330,7 +330,7 @@ void PlayerRestorationService::OnPlayerJoined(void* playerController, SDK::UWorl
             connection != nullptr ? "yes" : "no", localPlayer ? "yes" : "no",
             connection != nullptr && identityQualifiedForLog ? "yes"
                 : connection != nullptr ? "no" : "n/a",
-            loginIdentityMatched ? "matched" : connection != nullptr ? "unmatched" : "not-network",
+            loginIdentityMatched ? "matched" : connection != nullptr ? "unmatched" : "not network",
             _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(world)),
             _pendingControllers.size(), _pendingPositionPawns.size());
     }
@@ -392,7 +392,7 @@ void PlayerRestorationService::OnPlayerLeft(void* playerController)
         {
             return record.Controller == playerController && record.CleanupObserved;
         }), _debugAdmissions.end());
-    LOG_INFO("Replay: restore-diag controller-left admission-id=%llu controller-id=%llu world=%p controller=%p pawn=%p pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+    LOG_INFO("Replay: Player left during restoration tracking: admissionId = %llu, controllerId = %llu, world = %p, controller = %p, pawn = %p, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
         static_cast<unsigned long long>(admissionDiagnosticId),
         static_cast<unsigned long long>(controllerDiagnosticId), _world,
         playerController, pawn,
@@ -407,7 +407,7 @@ void PlayerRestorationService::OnWorldEnding(SDK::UWorld* world)
 #ifdef _DEBUG
     if (world == nullptr || world == _world)
     {
-        LOG_INFO("Replay: restore-diag world-retired world=%p diagnostic-records-retired=%zu pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+        LOG_INFO("Replay: Restoration observations retired with world: world = %p, diagnosticRecords = %zu, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
             world,
             static_cast<std::size_t>(std::count_if(_debugAdmissions.begin(), _debugAdmissions.end(),
                 [world](const DebugAdmission& record) { return world == nullptr || record.World == world; })),
@@ -525,7 +525,7 @@ void __fastcall PlayerRestorationService::LoadPlayerCharacterDataDetour(
 #ifdef _DEBUG
     DebugPawn* diagnosticPawn = FindDebugPawn(character, false, -1.0);
     const double now = DebugClockSeconds();
-    LOG_INFO("Replay: restore-diag character-load-return pawn-id=%llu load-elapsed=%.3f facility-protection=%s flags=(%s,%s) pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+    LOG_INFO("Replay: Native character load returned: pawnId = %llu, loadElapsed = %.3f, facilityProtection = %s, firstFlag = %s, secondFlag = %s, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
         static_cast<unsigned long long>(diagnosticPawn != nullptr ? diagnosticPawn->Id : 0),
         diagnosticPawn != nullptr && diagnosticPawn->LoadStartedAtSeconds >= 0.0 && now >= 0.0
             ? now - diagnosticPawn->LoadStartedAtSeconds : -1.0,
@@ -579,9 +579,9 @@ bool __fastcall PlayerRestorationService::GetCharacterPlayerSaveDataDetour(
                     diagnostic->SavedPositionZ = position.Z;
                 }
             }
-            LOG_INFO("Replay: restore-diag saved-destination=%s pawn=%p",
+            LOG_INFO("Replay: Saved character destination classified: destination = %s, pawn = %p",
                 entry->Destination == SavedFacilityDestination::Inside ? "inside"
-                : entry->Destination == SavedFacilityDestination::Outside ? (found ? "outside" : "no-save") : "unknown",
+                : entry->Destination == SavedFacilityDestination::Outside ? (found ? "outside" : "no save") : "unknown",
                 character);
 #endif
         }
@@ -629,7 +629,7 @@ void __fastcall PlayerRestorationService::PreLoginAsyncDetour(SDK::ACrGameModeBa
 #endif
     }
 #ifdef _DEBUG
-    LOG_INFO("Replay: restore-diag admission-armed login-id=%llu time=%.3f armed=%s identity-qualified=%s pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+    LOG_INFO("Replay: Player restoration admission armed: loginId = %llu, eventTime = %.3f, armed = %s, identityQualified = %s, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
         static_cast<unsigned long long>(diagnosticAdmission != nullptr ? diagnosticAdmission->Id : 0),
         armedAtSeconds, loginArmed ? "yes" : "no", identityQualified ? "yes" : "no",
         _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(world)),
@@ -694,9 +694,9 @@ void __fastcall PlayerRestorationService::NetConnectionCleanUpDetour(
             }
         }
         const char* matchName = cleanupMatch == ConnectionAdmissionPolicy::CleanupMatch::AcceptedConnection
-            ? "accepted-connection" : cleanupMatch == ConnectionAdmissionPolicy::CleanupMatch::PendingAttempt
-                ? "pending-attempt" : "none";
-        LOG_INFO("Replay: restore-diag connection-cleanup login-id=%llu connection-id=%llu match=%s identity-qualified=%s game-thread=yes pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+            ? "accepted connection" : cleanupMatch == ConnectionAdmissionPolicy::CleanupMatch::PendingAttempt
+                ? "pending attempt" : "none";
+        LOG_INFO("Replay: Player connection cleanup observed: loginId = %llu, connectionId = %llu, match = %s, identityQualified = %s, gameThread = yes, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
             static_cast<unsigned long long>(diagnosticId),
             static_cast<unsigned long long>(connectionDiagnosticId), matchName,
             identityQualified ? "yes" : "no",
@@ -707,7 +707,7 @@ void __fastcall PlayerRestorationService::NetConnectionCleanUpDetour(
 #ifdef _DEBUG
     else
     {
-        LOG_INFO("Replay: restore-diag connection-cleanup login-id=0 connection-id=%llu match=skipped game-thread=%s world=%s pending-counts=unavailable",
+        LOG_INFO("Replay: Player connection cleanup could not match an admission: connectionId = %llu, gameThread = %s, world = %s, pendingCounts = unavailable",
             static_cast<unsigned long long>(NextDebugId()),
             gameThread ? "yes" : "no", world != nullptr ? "available" : "unavailable");
     }
@@ -769,7 +769,7 @@ void PlayerRestorationService::ObserveFacilityDestinations(SDK::UWorld* world)
         {
             entry.Arrived = true;
 #ifdef _DEBUG
-            LOG_INFO("Replay: restore-diag facility-destination-arrived pawn=%p", entry.Pawn);
+            LOG_INFO("Replay: Player arrived at the saved facility destination: pawn = %p", entry.Pawn);
 #endif
         }
     }
@@ -825,7 +825,7 @@ void PlayerRestorationService::RecordUnresolvedRestoreOperation(
     }
 #ifdef _DEBUG
     DebugPawn* diagnosticPawn = FindDebugPawn(character, true, DebugClockSeconds());
-    LOG_INFO("Replay: restore-diag character-load-begin pawn-id=%llu world=%p pawn=%p load-time=%.3f result=unresolved pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+    LOG_INFO("Replay: Native character load began: pawnId = %llu, world = %p, pawn = %p, loadTime = %.3f, result = unresolved, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
         static_cast<unsigned long long>(diagnosticPawn != nullptr ? diagnosticPawn->Id : 0),
         world, character,
         diagnosticPawn != nullptr ? diagnosticPawn->LoadStartedAtSeconds : -1.0,
@@ -899,6 +899,14 @@ PlayerRestorationService::DebugPawn* PlayerRestorationService::FindDebugPawn(
     return &_debugPawns.back();
 }
 
+/** Retires a resolved pawn snapshot without changing native restoration barriers. */
+void PlayerRestorationService::RetireDebugPawn(const SDK::AActor* pawn)
+{
+    _debugPawns.erase(std::remove_if(_debugPawns.begin(), _debugPawns.end(),
+        [pawn](const DebugPawn& record) { return record.Pawn == pawn; }),
+        _debugPawns.end());
+}
+
 /** Formats saved coordinates captured by the native lookup, including missing records. */
 void PlayerRestorationService::FormatDebugSavedPosition(const DebugPawn& record,
     char* output, std::size_t capacity)
@@ -910,7 +918,7 @@ void PlayerRestorationService::FormatDebugSavedPosition(const DebugPawn& record,
     }
     else
     {
-        std::snprintf(output, capacity, "%s", record.SavedLookupCompleted ? "unavailable(no-valid-save)" : "lookup-pending");
+        std::snprintf(output, capacity, "%s", record.SavedLookupCompleted ? "unavailable" : "lookup pending");
     }
 }
 
@@ -951,11 +959,11 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             || now - admission.LastSampleSeconds >= SamplePeriodSeconds)
         {
             admission.LastSampleSeconds = now;
-            LOG_INFO("Replay: restore-diag admission-pending login-id=%llu age=%.3f identity-qualified=%s connection=%s controller=%s pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+            LOG_INFO("Replay: Player restoration admission remains pending: loginId = %llu, age = %.3f, identityQualified = %s, connection = %s, controller = %s, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
                 static_cast<unsigned long long>(admission.Id), age,
                 admission.Identity.empty() ? "no" : "yes",
                 admission.Connection != nullptr ? "associated" : "unassociated",
-                admission.Controller != nullptr ? "joined" : "not-joined",
+                admission.Controller != nullptr ? "joined" : "not joined",
                 _connectionPolicy.PendingAttemptCount(reinterpret_cast<std::uintptr_t>(world)),
                 _pendingControllers.size(), _pendingPositionPawns.size());
         }
@@ -972,10 +980,10 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
         const bool possessionAvailable = pawn != nullptr;
         if (pawn != pending.LastObservedPawn)
         {
-            DebugPawn* observedPawn = pawn != nullptr ? FindDebugPawn(pawn, true, -1.0) : nullptr;
+            DebugPawn* observedPawn = pawn != nullptr ? FindDebugPawn(pawn, false, -1.0) : nullptr;
             pending.LastObservedPawn = pawn;
             pending.LastSampleSeconds = now;
-            LOG_INFO("Replay: restore-diag possession-change admission-id=%llu controller-id=%llu pawn-id=%llu possession=%s world=%p controller=%p pawn=%p elapsed-login=%.3f pending-admission=%zu pending-controller=%zu pending-pawn=%zu",
+            LOG_INFO("Replay: Player possession changed during restoration observation: admissionId = %llu, controllerId = %llu, pawnId = %llu, possession = %s, world = %p, controller = %p, pawn = %p, elapsedLogin = %.3f, pendingAdmissions = %zu, pendingControllers = %zu, pendingPawns = %zu",
                 static_cast<unsigned long long>(pending.AdmissionId),
                 static_cast<unsigned long long>(pending.DiagnosticId),
                 static_cast<unsigned long long>(observedPawn != nullptr ? observedPawn->Id : 0),
@@ -989,7 +997,7 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             continue;
         }
 
-        DebugPawn* record = FindDebugPawn(pawn, true, -1.0);
+        DebugPawn* record = FindDebugPawn(pawn, false, -1.0);
         if (record == nullptr)
         {
             continue;
@@ -1036,7 +1044,9 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             || now - record->LastSampleSeconds >= SamplePeriodSeconds);
         if (stateChanged || periodicSample)
         {
-            const char* event = stateChanged ? "player-state-change" : "player-sample";
+            const char* description = stateChanged
+                ? "Player restoration state changed"
+                : "Player restoration remains unresolved";
             char positionX[32] = "n/a";
             char positionY[32] = "n/a";
             char positionZ[32] = "n/a";
@@ -1052,8 +1062,8 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
                 ? admission->ArmedAtSeconds : pending.JoinedAtSeconds;
             char savedPosition[128]{};
             FormatDebugSavedPosition(*record, savedPosition, sizeof(savedPosition));
-            LOG_INFO("Replay: restore-diag %s admission-id=%llu controller-id=%llu pawn-id=%llu elapsed-login=%.3f elapsed-load=%.3f world=%p controller=%p pawn=%p possession=%s root=%s position=%s world-position=(%s,%s,%s) forgotten-engine=%s facility=%s trapped-region=%s saved-position=%s movement-state=unavailable(no-qualified-UCrCharacterMovementComponent-floor-identity-floor-resolution-active-teleport-state-field-contract) streaming-floor-association=unavailable(no-qualified-floor-to-streaming-cell-contract) completion-boundary=unavailable(no-qualified-restoration-specific-state-or-callback) facility-protection=%s",
-                event, static_cast<unsigned long long>(pending.AdmissionId),
+            LOG_INFO("Replay: %s: admissionId = %llu, controllerId = %llu, pawnId = %llu, elapsedLogin = %.3f, elapsedLoad = %.3f, world = %p, controller = %p, pawn = %p, possession = %s, root = %s, position = %s, worldPosition = (%s, %s, %s), forgottenEngine = %s, facility = %s, trappedRegion = %s, savedPosition = %s, movementState = unavailable, streamingFloor = unavailable, completionBoundary = unavailable, facilityProtection = %s",
+                description, static_cast<unsigned long long>(pending.AdmissionId),
                 static_cast<unsigned long long>(pending.DiagnosticId),
                 static_cast<unsigned long long>(record->Id),
                 now >= 0.0 && admissionStart >= 0.0 ? now - admissionStart : -1.0,
@@ -1082,6 +1092,10 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
         record->LastTrappedAvailable = trappedAvailable;
         record->LastTrappedInside = trappedInside;
         record->StateObserved = true;
+        if (!protectionPending)
+        {
+            RetireDebugPawn(pawn);
+        }
     }
 
     for (const PendingPosition& position : _pendingPositionPawns)
@@ -1093,7 +1107,7 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
         if (!hasControllerObserver && pawn != nullptr
             && GameplayAuthorityService::IsActorInWorld(pawn, world))
         {
-            DebugPawn* record = FindDebugPawn(pawn, true, -1.0);
+            DebugPawn* record = FindDebugPawn(pawn, false, -1.0);
             if (record == nullptr)
             {
                 continue;
@@ -1148,8 +1162,11 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
                 }
                 char savedPosition[128]{};
                 FormatDebugSavedPosition(*record, savedPosition, sizeof(savedPosition));
-                LOG_INFO("Replay: restore-diag %s admission-id=0 controller-id=0 pawn-id=%llu elapsed-login=-1.000 elapsed-load=%.3f world=%p controller=unavailable pawn=%p possession=unavailable root=%s position=%s world-position=(%s,%s,%s) forgotten-engine=%s facility=%s trapped-region=%s saved-position=%s movement-state=unavailable(no-qualified-UCrCharacterMovementComponent-floor-identity-floor-resolution-active-teleport-state-field-contract) streaming-floor-association=unavailable(no-qualified-floor-to-streaming-cell-contract) completion-boundary=unavailable(no-qualified-restoration-specific-state-or-callback) facility-protection=%s",
-                    stateChanged ? "player-state-change" : "player-sample",
+                const char* description = stateChanged
+                    ? "Player restoration state changed"
+                    : "Player restoration remains unresolved";
+                LOG_INFO("Replay: %s: admissionId = unavailable, controllerId = unavailable, pawnId = %llu, elapsedLogin = unavailable, elapsedLoad = %.3f, world = %p, controller = unavailable, pawn = %p, possession = unavailable, root = %s, position = %s, worldPosition = (%s, %s, %s), forgottenEngine = %s, facility = %s, trappedRegion = %s, savedPosition = %s, movementState = unavailable, streamingFloor = unavailable, completionBoundary = unavailable, facilityProtection = %s",
+                    description,
                     static_cast<unsigned long long>(record->Id), observationAge, world, pawn,
                     rootAvailable ? "available" : "unavailable",
                     positionAvailable ? "available" : "unavailable", positionX, positionY, positionZ,
@@ -1172,6 +1189,10 @@ void PlayerRestorationService::ObservePendingDebug(SDK::UWorld* world)
             record->LastTrappedAvailable = trappedAvailable;
             record->LastTrappedInside = trappedInside;
             record->StateObserved = true;
+            if (!protectionPending)
+            {
+                RetireDebugPawn(pawn);
+            }
         }
     }
 }

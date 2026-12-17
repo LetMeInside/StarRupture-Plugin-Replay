@@ -53,7 +53,7 @@ InfectionRegeneration::~InfectionRegeneration()
 {
     const double elapsedMilliseconds = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - _started).count();
-    LOG_INFO("Replay: infection batch cysts catalog=%llu resolved=%llu destroyed=%llu already-intact=%llu absent-intact=%llu restored=%llu area-volumes selected=%llu resolved=%llu destroyed=%llu already-intact=%llu absent-intact=%llu restored=%llu native-writes=%llu excluded=%llu unrelated-records=%llu unrelated-preserved=%s failures=%llu elapsed=%.2fms",
+    LOG_INFO("Replay: infection batch cysts catalog = %llu, resolved = %llu, destroyed = %llu, alreadyIntact = %llu, absentIntact = %llu, restored = %llu area volumes, selected = %llu, resolved = %llu, destroyed = %llu, alreadyIntact = %llu, absentIntact = %llu, restored = %llu, nativeWrites = %llu, excluded = %llu, unrelatedRecords = %llu, unrelatedPreserved = %s, failures = %llu, elapsed = %.2fms",
         static_cast<unsigned long long>(_targets.size()),
         static_cast<unsigned long long>(_resolved),
         static_cast<unsigned long long>(_destroyed),
@@ -71,7 +71,7 @@ InfectionRegeneration::~InfectionRegeneration()
         static_cast<unsigned long long>(_excluded),
         static_cast<unsigned long long>(_recordsBefore - _targetRecords
             - (_includeDoorProgressionVolumes ? _volumeRecords : 0)),
-        _unrelatedPreserved ? "yes" : "not-verified",
+        _unrelatedPreserved ? "yes" : "not verified",
         static_cast<unsigned long long>(_failures), elapsedMilliseconds);
 }
 
@@ -136,7 +136,7 @@ InfectionRegeneration::CommitResult InfectionRegeneration::Commit()
     if (!_unrelatedPreserved)
     {
         ++_failures;
-        LOG_ERROR("Replay: native infection commit verification failed; cyst-records-restored=%llu area-volume-records-restored=%llu native-writes=%llu",
+        LOG_ERROR("Replay: native infection commit verification failed, cystRecordsRestored = %llu, areaVolumeRecordsRestored = %llu, nativeWrites = %llu",
             static_cast<unsigned long long>(_restored),
             static_cast<unsigned long long>(_volumeRestored),
             static_cast<unsigned long long>(_nativeWrites));
@@ -563,7 +563,7 @@ std::array<std::uint32_t, 4> InfectionRegeneration::CopyGuid(const SDK::FGuid& g
 bool InfectionRegeneration::Fail(const char* reason)
 {
     ++_failures;
-    LOG_WARN("Replay: infection preparation denied; reason=%s catalog=%llu resolved=%llu excluded=%llu",
+    LOG_WARN("Replay: infection preparation denied, reason = %s, catalog = %llu, resolved = %llu, excluded = %llu",
         reason, static_cast<unsigned long long>(_targets.size()),
         static_cast<unsigned long long>(_resolved), static_cast<unsigned long long>(_excluded));
     return false;

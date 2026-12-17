@@ -135,6 +135,9 @@ private:
     /** Finds the pending saved-load diagnostic for a pawn, creating it only when requested. */
     static DebugPawn* FindDebugPawn(SDK::AActor* pawn, bool create, double loadStartedAt);
 
+    /** Retires only the resolved pawn's diagnostic snapshot. */
+    static void RetireDebugPawn(const SDK::AActor* pawn);
+
     /** Formats the captured native saved position or its lookup status for diagnostics. */
     static void FormatDebugSavedPosition(const DebugPawn& record, char* output, std::size_t capacity);
 

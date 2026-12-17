@@ -245,7 +245,7 @@ void __fastcall GameplayCompletionService::FlowExecuteDetour(
     const bool isActive = REPLAY_MAPPED_VALUE(FlowActive, flow, bool);
     const bool accepted = candidateIsCurrent && !wasActive && isActive;
     const bool popupMatched = accepted && CurrentFlowContainsPopup(flow, *policy);
-    LOG_INFO("Replay: completion flow accepted=%s authored-popup=%s classification=%u",
+    LOG_INFO("Replay: completion flow accepted = %s, authoredPopup = %s, classification = %u",
         accepted ? "yes" : "no", popupMatched ? "yes" : "no",
         static_cast<unsigned int>(candidate.Classification));
     if (popupMatched)
@@ -415,7 +415,7 @@ void __fastcall GameplayCompletionService::WaitFlowEventExecuteDetour(
     _replayWaitEvent = nullptr;
     event->Complete();
 #ifdef _DEBUG
-    LOG_INFO("Replay: native completion wait Complete call returned at event index=3");
+    LOG_INFO("Replay: native completion wait Complete call returned at event index = 3");
 #endif
 }
 }

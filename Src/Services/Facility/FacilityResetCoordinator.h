@@ -24,7 +24,7 @@ struct FacilityResetPlan
     std::span<const std::string_view> InfectionCells;
     FoundableLootDefinition Foundables;
     MassSpawnerRearmTarget MassSpawner;
-    bool (*IsResetEligible)(SDK::UWorld* world);
+    bool (*HasCompletedNativeState)(SDK::UWorld* world);
     bool (*HasSharedRegenerationAdmission)(SDK::UWorld* world);
     bool (*ConfirmNoResidentTimelineDevice)(IPluginSelf* self, SDK::UWorld* world);
     bool (*ConfirmNoResidentDoors)(SDK::UWorld* world);
@@ -60,7 +60,7 @@ private:
     /** Clears the completed attempt's facility-local guards before a new vacancy attempt. */
     void RetireCompletedVacancyAttempt();
 
-    /** Checks the game-thread, facility eligibility and native subsystem admission contract. */
+    /** Checks the game thread, current completed native state and finale admission contract. */
     bool IsNativeResetAdmissionReady(SDK::UWorld* world);
 
     /** Applies the verified native mutation and retains its exact GUIDs for later observation. */

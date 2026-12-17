@@ -56,7 +56,7 @@ void FE1Diagnostics::ObserveActor(SDK::AActor* actor)
 /** Reports the exact exterior panel identity and its unchanged native transaction fields. */
 void FE1Diagnostics::ObserveAccessPanel(SDK::AActor* panel, const std::string& className)
 {
-    Logf("exterior panel BeginPlay class=%s actor=%s", className.c_str(), panel->GetFullName().c_str());
+    Logf("exterior panel BeginPlay class = %s, actor = %s", className.c_str(), panel->GetFullName().c_str());
     ReportCurrentWorldMatch(panel, "exterior panel");
     WritePropertyLine(panel, "ItemNeededToUnlock", "panel ItemNeededToUnlock");
     WritePropertyLine(panel, "bWasActivated", "panel bWasActivated");
@@ -95,12 +95,12 @@ void FE1Diagnostics::ReportCurrentWorldMatch(SDK::AActor* actor, const char* lab
     SDK::UWorld* currentWorld = FacilityInspection::CurrentWorld(_self);
     if (actorWorld == nullptr || currentWorld == nullptr)
     {
-        Logf("%s current-world-match unavailable: actor world or GWorld is null", label);
+        Logf("%s current world match unavailable: actor world or GWorld is null", label);
         return;
     }
 
     const bool isCurrentWorld = actorWorld == currentWorld;
-    Logf("%s current-world-match=%s; net mode omitted", label, isCurrentWorld ? "yes" : "no");
+    Logf("%s currentWorldMatch = %s, net mode omitted", label, isCurrentWorld ? "yes" : "no");
 }
 
 /** Prints a reflected scalar or object property, omitting unsupported container formats. */
@@ -118,25 +118,25 @@ void FE1Diagnostics::WritePropertyLine(void* object, const char* propertyName, c
     double floatingPoint = 0.0;
     if (kind == PluginPropertyKind::Bool && _self->hooks->ObjectProperties->GetBoolProperty(object, property, &boolValue))
     {
-        Logf("%s=%s", label, boolValue ? "true" : "false");
+        Logf("%s = %s", label, boolValue ? "true" : "false");
         return;
     }
 
     if (kind == PluginPropertyKind::Int && _self->hooks->ObjectProperties->GetIntProperty(object, property, &integerValue))
     {
-        Logf("%s=%lld", label, static_cast<long long>(integerValue));
+        Logf("%s = %lld", label, static_cast<long long>(integerValue));
         return;
     }
 
     if (kind == PluginPropertyKind::Float && _self->hooks->ObjectProperties->GetFloatProperty(object, property, &floatingPoint))
     {
-        Logf("%s=%.3f", label, floatingPoint);
+        Logf("%s = %.3f", label, floatingPoint);
         return;
     }
 
     if (kind == PluginPropertyKind::Enum && ReadEnumProperty(object, property, &integerValue))
     {
-        Logf("%s=%lld", label, static_cast<long long>(integerValue));
+        Logf("%s = %lld", label, static_cast<long long>(integerValue));
         return;
     }
 
@@ -148,7 +148,7 @@ void FE1Diagnostics::WritePropertyLine(void* object, const char* propertyName, c
             const std::string referenceName = referencedObject != nullptr
                 ? static_cast<SDK::UObject*>(referencedObject)->GetFullName()
                 : "<null>";
-            Logf("%s=%s", label, referenceName.c_str());
+            Logf("%s = %s", label, referenceName.c_str());
             return;
         }
     }
