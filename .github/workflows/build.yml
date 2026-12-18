@@ -140,6 +140,7 @@ jobs:
             throw "Could not verify whether tag $env:VERSION_TAG exists: $($tagQuery -join ' ')"
           }
           Write-Host "Release tag is available for commit $env:GITHUB_SHA."
+          exit 0
 
       - name: Verify interface range and SDK metadata
         shell: pwsh
