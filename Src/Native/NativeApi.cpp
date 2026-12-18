@@ -378,6 +378,9 @@ void NativeApi::BindGameplay(NativeFunctions& candidate, const ResolvedAddresses
     candidate.GetWorldTimerManager = reinterpret_cast<GetWorldTimerManagerFunction>(addresses.GetWorldTimerManager);
     candidate.FindTimer = reinterpret_cast<FindTimerFunction>(addresses.FindTimer);
     candidate.ClearTimer = reinterpret_cast<ClearTimerFunction>(addresses.ClearTimer);
+    candidate.SpawnerActivated = addresses.SpawnerActivated;
+    candidate.SpawnerTriggersDisabled = addresses.SpawnerTriggersDisabled;
+    candidate.SpawnerSpawnData = addresses.SpawnerSpawnData;
 #endif
     candidate.LiveDoorWasOpened = addresses.LiveDoorWasOpened;
     candidate.LiveDoorClassSize = addresses.LiveDoorClassSize;

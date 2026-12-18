@@ -170,6 +170,13 @@ bool PlayerRecoveryService::Observe(SDK::UWorld* world, std::uint64_t worldLoadI
         return false;
     }
 
+#ifdef _DEBUG
+    if (ReplayConfig::ReadDisableDoorResets(FacilityLifecycle::RuntimeSelf()))
+    {
+        return false;
+    }
+#endif
+
     bool relocated = false;
     std::size_t pendingIndex = 0;
     while (pendingIndex < _policy.PendingCandidates().size())

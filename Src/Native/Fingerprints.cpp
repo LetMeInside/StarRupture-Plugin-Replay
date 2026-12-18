@@ -2,6 +2,7 @@
 #include "Fingerprints.h"
 #include "NativeApi.h"
 #include "plugin.h"
+#include "plugin_helpers.h"
 #include "plugin_map.h"
 
 #include <iterator>
@@ -122,7 +123,6 @@ namespace
         "48 89 5C 24 08 48 89 54 24 10 57 48 83 EC 20 48 8B DA 48 8B F9 E8 ?? ?? ?? ?? 84 C0 75 ?? 4C 8D";
     constexpr char ActiveAiCountPattern[] =
         "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B DA 48 8B F1 48 8B CB BA 10 00 00 00 E8 ?? ?? ?? ?? 4C 8B C3 48 8D 4E 30 8B D0 E8 ?? ?? ?? ?? 83 F8 FF 75 ?? 48 8D 05 ?? ?? ?? ?? 41 B9 A9 00 00";
-
     constexpr std::pair<std::string_view, PluginScanCandidate> HotfixBuild131596Locators[]{
 #ifdef MODLOADER_CLIENT_BUILD
         { "UCrRadiationBordersSubsystem::SetRadiationLevel",
@@ -217,6 +217,13 @@ void Fingerprints::Resolve(IPluginSelf* self, IPluginHookScanner* scanner, Resol
 
     const bool mappedContractsReady = ResolveMappedContracts(self, scanner, addresses);
     const bool requiredFunctionsReady = ResolveRequired(self, scanner, addresses);
+#ifdef _DEBUG
+    const bool debugSpawnerFragmentFieldsReady = ResolveDebugSpawnerFragmentFields(self, scanner, addresses);
+    if (!debugSpawnerFragmentFieldsReady)
+    {
+        LOG_WARN("Replay: Debug Mass spawner fragment field observations incomplete, mapped fields did not resolve");
+    }
+#endif
     const bool mainEngineCompletedReady = BindAddress(scanner, self, addresses.MainEngineCompleted,
         "ACrMegamachineMainEngine::OnCompleted", MainEngineCompletedPattern);
     const bool flowExecuteReady = BindAddress(scanner, self, addresses.FlowExecute,
@@ -1381,6 +1388,39 @@ bool Fingerprints::ResolveDebugTimers(IPluginSelf* self, IPluginHookScanner* sca
             ClearTimerLocator,
             PLUGIN_SCAN_FUNCTION_START);
     return addresses.GetWorldTimerManager && addresses.FindTimer && addresses.ClearTimer;
+}
+
+bool Fingerprints::ResolveDebugSpawnerFragmentFields(IPluginSelf* self, IPluginHookScanner* scanner,
+    ResolvedAddresses& addresses)
+{
+    // PDB-verified Client and Server CL-131596 fallbacks for private fragment members.
+    const PluginFieldCandidate activatedCandidates[]{
+        { 131596, 0x14, sizeof(bool), 0, nullptr }
+    };
+    const PluginFieldCandidate triggersDisabledCandidates[]{
+        { 131596, 0x88, sizeof(bool), 0, nullptr }
+    };
+    const PluginFieldCandidate spawnDataCandidates[]{
+        { 131596, 0x120, sizeof(SDK::FMassEnemySpawnerPreset), 0, nullptr }
+    };
+    bool activated = false;
+    bool triggersDisabled = false;
+    bool spawnData = false;
+    activated = ResolveNativeField(scanner, self, "FMassEnemySpawnerFragment::bActivated",
+        "FMassEnemySpawnerFragment", "bActivated", PLUGIN_FIELD_NATIVE, sizeof(bool), -1,
+        activatedCandidates, static_cast<std::uint32_t>(std::size(activatedCandidates)),
+        &addresses.SpawnerActivated.Offset, &addresses.SpawnerActivated.Size);
+    triggersDisabled = ResolveNativeField(scanner, self,
+        "FMassEnemySpawnerFragment::bTriggersDisabled", "FMassEnemySpawnerFragment",
+        "bTriggersDisabled", PLUGIN_FIELD_NATIVE, sizeof(bool), -1, triggersDisabledCandidates,
+        static_cast<std::uint32_t>(std::size(triggersDisabledCandidates)),
+        &addresses.SpawnerTriggersDisabled.Offset, &addresses.SpawnerTriggersDisabled.Size);
+    spawnData = ResolveNativeField(scanner, self, "FMassEnemySpawnerFragment::SpawnData",
+        "FMassEnemySpawnerFragment", "SpawnData", PLUGIN_FIELD_NATIVE,
+        sizeof(SDK::FMassEnemySpawnerPreset), -1, spawnDataCandidates,
+        static_cast<std::uint32_t>(std::size(spawnDataCandidates)),
+        &addresses.SpawnerSpawnData.Offset, &addresses.SpawnerSpawnData.Size);
+    return activated && triggersDisabled && spawnData;
 }
 #endif
 

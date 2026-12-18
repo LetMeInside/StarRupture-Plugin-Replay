@@ -101,6 +101,10 @@ bool FacilityEventBridge::Initialize(IPluginSelf* self)
         _self->hooks->Actors->RegisterOnActorBeginPlay(HandleActorBeginPlay);
     }
 
+#ifdef _DEBUG
+    FE1Diagnostics::InitializeOrdinarySpawnerObservation(_self);
+#endif
+
     if (_self->hooks->World != nullptr)
     {
         _self->hooks->World->RegisterOnWorldBeginPlay(HandleWorldBeginPlay);
@@ -131,6 +135,9 @@ void FacilityEventBridge::Shutdown()
 {
     FE1Progression::ClearClassClassificationCache();
     FE1Diagnostics::ClearClassClassificationCache();
+#ifdef _DEBUG
+    FE1Diagnostics::ShutdownOrdinarySpawnerObservation(_self);
+#endif
     if (_self != nullptr && _self->hooks != nullptr)
     {
         if (_self->hooks->Actors != nullptr)
@@ -275,6 +282,7 @@ void FacilityEventBridge::HandleEngineTick(float deltaSeconds)
     }
 
 #ifdef _DEBUG
+    FE1Diagnostics::ObserveOrdinarySpawners(world, 1.0f);
     StartupWorkTimer timer(g_startupWorkMeasurement.BoundedObservationCalls,
         g_startupWorkMeasurement.BoundedObservationElapsed);
     PlayerRestorationService::ObservePendingDebug(world);
@@ -361,6 +369,9 @@ void FacilityEventBridge::HandleExperienceLoadComplete()
     REPLAY_PERF_FLUSH_AFTER_EXIT("experience load complete");
     Instance().RequestImmediateObservation();
     SDK::UWorld* world = FacilityInspection::CurrentWorld(Instance()._self);
+#ifdef _DEBUG
+    FE1Diagnostics::ObserveEffectiveEnemySettings(world, "experience load complete");
+#endif
     GameplayAuthorityService::MarkWorldExperienceReady(world);
     const GameplayAuthorityMode mode = GameplayAuthorityService::ReadMode(world);
     const CompletionMessageClassification classification =

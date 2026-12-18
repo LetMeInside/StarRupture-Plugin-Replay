@@ -38,7 +38,7 @@ namespace
             "DisableDoorResets",
             ConfigValueType::Boolean,
             "false",
-            "Skip facility local door regeneration and Replay only RedKeycard restrictions"
+            "Skip facility door regeneration, Red Keycard restrictions, and player recovery from restricted areas"
         },
         {
             "Debug",

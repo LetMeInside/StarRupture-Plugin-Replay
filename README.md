@@ -75,6 +75,8 @@ StarRupture Update 3.
 
 [AlienX Mod Loader](https://www.nexusmods.com/starrupture/mods/89) v1.28.1 or later.
 
+For the best multiplayer experience, we recommend installing Replay on the Host or Dedicated Server and on all connected clients. Installation on remote clients is optional, but enables the best client experience.
+
 ## Installation
 
 1. Install AlienX Mod Loader and download the Client Release ZIP for client or hosted play, or the Server Release ZIP for a Dedicated Server, from the repository's Releases page.

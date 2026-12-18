@@ -104,6 +104,9 @@ public:
     /** Cancels pending or admitted state when its exact world ends. */
     static void CancelSaveLoadRearm(SDK::UWorld* world);
 
+    /** Checks whether a GUID belongs to the completed reset batch without changing its state. */
+    static bool WasResetSpawnerGuid(const SDK::FGuid& spawnerGuid);
+
 #ifdef _DEBUG
     /** Reports diagnostics for the previous native forwarding decision. */
     static void ReportKeycardValidation(SDK::ACrMegamachineDoor* door,
@@ -267,9 +270,6 @@ private:
 
     /** Checks whether this GUID has already been reported during the admitted world. */
     static bool HasObservedSpawnerGuid(const SDK::FGuid& spawnerGuid);
-
-    /** Checks copied native GUID words selected by the batch that actually completed. */
-    static bool WasResetSpawnerGuid(const SDK::FGuid& spawnerGuid);
 
     /** Records spawner evidence only in the already-admitted world and authored bounds. */
     static void ObserveEligibleSpawner(SDK::AActor* actor, SDK::UWorld* actorWorld,

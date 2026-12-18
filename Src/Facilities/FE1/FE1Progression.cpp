@@ -1670,6 +1670,18 @@ void FE1Progression::ObserveResetSpawnerBeginPlay(SDK::AActor* actor,
     auto* massSpawner = static_cast<SDK::AMassEnemyAiSpawner*>(actor);
     const SDK::FVector location = (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor)) == nullptr
         ? SDK::FVector{} : (*NativeApi::Functions().Mapped.ActorRootComponent.In(actor))->K2_GetComponentLocation();
+#ifdef _DEBUG
+    const SDK::FGuid& referencedSpawnerGuid = massSpawner->RefSpawnerGuid;
+    LOG_INFO("Replay: Reset spawner authored reference observed: guid = %08X-%08X-%08X-%08X, bTriggerActive = %s, bActivateOnRefSpawnerFinish = %s, RefSpawnerGuid = %08X-%08X-%08X-%08X",
+        static_cast<unsigned int>(spawnerGuid.A), static_cast<unsigned int>(spawnerGuid.B),
+        static_cast<unsigned int>(spawnerGuid.C), static_cast<unsigned int>(spawnerGuid.D),
+        massSpawner->bTriggerActive ? "true" : "false",
+        massSpawner->bActivateOnRefSpawnerFinish ? "true" : "false",
+        static_cast<unsigned int>(referencedSpawnerGuid.A),
+        static_cast<unsigned int>(referencedSpawnerGuid.B),
+        static_cast<unsigned int>(referencedSpawnerGuid.C),
+        static_cast<unsigned int>(referencedSpawnerGuid.D));
+#endif
     LOG_INFO("Replay: Reset spawner native BeginPlay observed: identity = %s, guid = %08X-%08X-%08X-%08X, state = %d, active = %d, spawned = %d, location = (%.1f, %.1f, %.1f)",
         actor->GetFullName().c_str(), static_cast<unsigned int>(spawnerGuid.A),
         static_cast<unsigned int>(spawnerGuid.B), static_cast<unsigned int>(spawnerGuid.C),

@@ -242,6 +242,9 @@ public:
         GetWorldTimerManagerFunction GetWorldTimerManager = nullptr;
         FindTimerFunction FindTimer = nullptr;
         ClearTimerFunction ClearTimer = nullptr;
+        ResolvedNativeField SpawnerActivated;
+        ResolvedNativeField SpawnerTriggersDisabled;
+        ResolvedNativeField SpawnerSpawnData;
 #endif
 
         ResolvedNativeField LiveDoorWasOpened;

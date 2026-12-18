@@ -204,6 +204,9 @@ struct ResolvedAddresses
     std::uintptr_t GetWorldTimerManager = 0;
     std::uintptr_t FindTimer = 0;
     std::uintptr_t ClearTimer = 0;
+    ResolvedNativeField SpawnerActivated;
+    ResolvedNativeField SpawnerTriggersDisabled;
+    ResolvedNativeField SpawnerSpawnData;
 #endif
     ResolvedNativeField LiveDoorWasOpened;
     std::uint32_t LiveDoorClassSize = 0;
@@ -407,6 +410,8 @@ private:
 #ifdef _DEBUG
     /** Checks the three Debug timer primitives. */
     static bool ResolveDebugTimers(IPluginSelf* self, IPluginHookScanner* scanner,
+        ResolvedAddresses& addresses);
+    static bool ResolveDebugSpawnerFragmentFields(IPluginSelf* self, IPluginHookScanner* scanner,
         ResolvedAddresses& addresses);
 #endif
 

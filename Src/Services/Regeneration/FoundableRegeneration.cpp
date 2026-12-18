@@ -9,6 +9,7 @@
 #include "Native/NativeApi.h"
 
 #include <algorithm>
+#include <cmath>
 #include <new>
 #include <string>
 #include <type_traits>
@@ -1099,20 +1100,57 @@ FoundableRegeneration::~FoundableRegeneration()
         "Replay: foundables catalog = %zu, targets = %zu, presets = %zu, resolved = %zu, previouslyEmpty = %zu, "
         "previouslyNonempty = %zu, confirmedPartial = %zu, regenerated = %zu, emptyRowExclusions = %zu, "
         "itemClasses = %zu, lemRowsSelected = %zu, presetPlacementsApplied = %zu, generatedStacks = %zu, "
-        "authoredCapacityLimitedRows = %zu, failures = %zu, elapsedMs = %.2f",
+        "capacityLimitedRows = %zu, omittedCapacityItems = %zu, skippedTargets = %zu, failures = %zu, elapsedMs = %.2f",
         _definition.ConsideredCount, _targets.size(), _definition.Presets.size(), _resolved, _empty,
         _withRemainingLoot, _partiallyLooted, _committed,
         _definition.EmptyRowExclusionCount,
         _classesResolved, _lemRowsSelected, _presetPlacementsApplied, _generatedStacks,
-        _capacityLimitedRows, _failures, elapsed);
+        _capacityLimitedRows, _omittedCapacityItems, _skippedTargets, _failures, elapsed);
 }
 
-/** Records the validation failure and returns false to the reset coordinator. */
+/** Records a failed operation; callers decide whether the isolated target remains containable. */
 bool FoundableRegeneration::Fail(const char* reason)
 {
     ++_failures;
-    _self->logger->Warn(_self, "Replay: foundable reset denied: %s", reason);
+    _lastFailureReason = reason;
+    _self->logger->Warn(_self, "Replay: foundable operation failed: %s", reason);
     return false;
+}
+
+/** Records an isolated target that is safely left with its original inventory. */
+void FoundableRegeneration::SkipTarget(Target& target, const char* reason,
+    std::uint32_t persistentId)
+{
+    if (target.Skipped)
+    {
+        return;
+    }
+    if (target.PersistentId == 0)
+    {
+        target.PersistentId = persistentId;
+    }
+    target.Skipped = true;
+    if (target.Committed)
+    {
+        target.Committed = false;
+        --_committed;
+    }
+    ++_skippedTargets;
+    std::int64_t stagedItemsDiscarded = 0;
+    for (const auto quantity : target.GeneratedQuantities)
+    {
+        stagedItemsDiscarded += quantity;
+    }
+    _self->logger->Warn(_self,
+        "Replay: foundable target skipped, guid = %08X-%08X-%08X-%08X, persistentId = %u, "
+        "stagedItemsDiscarded = %lld, omittedRows = %d, capacityLimitedRows = %d, omittedCapacityItems = %d, "
+        "mutationAttempted = %s, reason = %s",
+        target.SpawnerGuid[0], target.SpawnerGuid[1], target.SpawnerGuid[2],
+        target.SpawnerGuid[3], target.PersistentId,
+        static_cast<long long>(stagedItemsDiscarded), target.OmittedRows,
+        target.CapacityLimitedRows,
+        target.OmittedCapacityItems, target.MutationAttempted ? "yes" : "no",
+        reason ? reason : "target could not be prepared safely");
 }
 
 /** Resolves all data and exercises native removal and insertion before commit. */
@@ -1525,7 +1563,11 @@ bool FoundableRegeneration::ResolveItems(SDK::UWorld* world)
         if (!_items[index] || REPLAY_MAPPED_VALUE(ItemUiType, _items[index], decltype(SDK::UAuItemDataBase::UIItemType)) == SDK::EUIItemType::BlueprintItem
             || REPLAY_MAPPED_VALUE(ItemMaxStack, _items[index], decltype(SDK::UAuItemDataBase::MaxStack)) <= 0)
         {
-            return Fail("authored item CDO or effective native MaxStack failed validation");
+            ++_failures;
+            _self->logger->Warn(_self,
+                "Replay: foundable loot row unavailable, itemClass = %ls, reason = authored item definition or effective native MaxStack failed validation",
+                _definition.ItemClassPaths[index]);
+            continue;
         }
         NativeApi::Functions().FoundableRegister(itemDatabase, _items[index]);
         ++_classesResolved;
@@ -1640,7 +1682,16 @@ bool FoundableRegeneration::ResolveTargets(SDK::UWorld* world, void* entityManag
             return false;
         }
     }
-    return _resolved == _targets.size() || Fail("one or more supported GUIDs have no live persistent inventory");
+    for (std::size_t index = 0; index < _targets.size(); ++index)
+    {
+        auto& target = _targets[index];
+        if (target.PersistentId == 0 && !target.Skipped)
+        {
+            target.SpawnerGuid = _definition.Placements[index].SpawnerGuid;
+            SkipTarget(target, "supported GUID has no live persistent inventory");
+        }
+    }
+    return true;
 }
 
 /** Reacquires and stages each saved destination without retaining its fragment pointer. */
@@ -1648,9 +1699,15 @@ bool FoundableRegeneration::PrepareResolvedTargets(SDK::UWorld* world)
 {
     for (auto& target : _targets)
     {
+        if (target.Skipped)
+        {
+            continue;
+        }
+        _lastFailureReason = nullptr;
         if (!PrepareResolvedTarget(world, target))
         {
-            return false;
+            _residentDeferral = false;
+            SkipTarget(target, _lastFailureReason);
         }
     }
     return true;
@@ -1679,8 +1736,9 @@ bool FoundableRegeneration::PrepareResolvedTarget(SDK::UWorld* world,
     if (Native::HasResidentRepresentation(entityManager, handle, actorType,
         *storage, &storageOwnerValid, &actorRepresentationValid))
     {
-        return DeferPreparedTarget(target, handle, storageOwnerValid,
+        DeferPreparedTarget(target, handle, storageOwnerValid,
             actorRepresentationValid);
+        return false;
     }
     if (!ReacquireTarget(world, target, &entityManager, &actorType,
         &storage, &handle))
@@ -1718,6 +1776,10 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     const auto& placement = _definition.Placements[targetIndex];
     const auto& expectedGuid = placement.SpawnerGuid;
     auto& target = _targets[targetIndex];
+    if (target.Skipped)
+    {
+        return true;
+    }
     SDK::FMassEntityHandle handle{};
     auto persistentEntry = REPLAY_MAPPED_VALUE(PersistentIdMap, &ids, decltype(SDK::UCrMassPersistentIDSubsystem::IDHandleMap)).Find(persistentId, Native::SamePersistentId);
     if (target.PersistentId != 0 || target.Staged
@@ -1725,7 +1787,11 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
         || !Native::ResolveHandle(ids, (*persistentEntry).Key(),
             (*persistentEntry).Value(), entityManager, handle))
     {
-        return Fail("duplicate or invalid persistent identity for a supported GUID");
+        target.SpawnerGuid = expectedGuid;
+        Fail("duplicate or invalid persistent identity for a supported GUID");
+        SkipTarget(target, _lastFailureReason, REPLAY_MAPPED_VALUE(PersistentEntityId,
+            &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID)));
+        return true;
     }
     const auto* foundable = static_cast<const SDK::FCrMassFoundableFragment*>(
         NativeApi::Functions().FoundableFragment(entityManager, handle, foundableType));
@@ -1735,7 +1801,11 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     if (!foundable || !inventory || !Native::Matches(REPLAY_MAPPED_VALUE(FoundableSpawnerGuid, foundable, decltype(SDK::FCrMassFoundableFragment::OwningSpawnerGuid)), expectedGuid)
         || !Native::WasExecuted(executed, expectedGuid))
     {
-        return Fail("foundable template ownership, executed marker or inventory validation failed");
+        target.SpawnerGuid = expectedGuid;
+        Fail("foundable template ownership, executed marker or inventory validation failed");
+        SkipTarget(target, _lastFailureReason, REPLAY_MAPPED_VALUE(PersistentEntityId,
+            &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID)));
+        return true;
     }
     target.UsesInputContainer = placement.Inventory == FoundableInventorySelection::PreferPopulatedInput
         && REPLAY_MAPPED_VALUE(StorageItems,
@@ -1750,7 +1820,11 @@ bool FoundableRegeneration::ResolveTargetEntry(const SDK::FCrMassPersistentEntit
     if (!DeferResidentTarget(target, persistentId, expectedGuid,
         entityManager, actorType, handle, storage))
     {
-        return false;
+        _residentDeferral = false;
+        SkipTarget(target, _lastFailureReason,
+            REPLAY_MAPPED_VALUE(PersistentEntityId,
+                &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID)));
+        return true;
     }
     target.PersistentId = REPLAY_MAPPED_VALUE(PersistentEntityId, &persistentId, decltype(SDK::FCrMassPersistentEntityID::ID));
     target.SpawnerGuid = expectedGuid;
@@ -1807,11 +1881,6 @@ bool FoundableRegeneration::PrepareTarget(Target& target,
     {
         return false;
     }
-    if (Native::IsKnownCapacityLimitedPlacement(placement)
-        && (target.UsesInputContainer || !Native::HasPreservedCapacityLayout(*target.Staged)))
-    {
-        return Fail("known capacity-limited lootbox has an unexpected existing slot layout");
-    }
     if (_withRemainingLoot != previouslyNonempty && authoredLootShortfall)
     {
         ++_partiallyLooted;
@@ -1819,6 +1888,12 @@ bool FoundableRegeneration::PrepareTarget(Target& target,
     if (!InsertPlacementRows(target, placement))
     {
         return false;
+    }
+    if ((target.OmittedRows != 0 || target.OmittedCapacityItems != 0)
+        && std::ranges::all_of(target.GeneratedQuantities,
+        [](std::int64_t quantity) { return quantity == 0; }))
+    {
+        return Fail("no loot could be staged within the native inventory capacity");
     }
 #ifdef _DEBUG
     DebugLogCompletedStaging(target);
@@ -1838,7 +1913,7 @@ bool FoundableRegeneration::InsertPlacementRows(Target& target,
     const auto authoredRows = _definition.GetLootRows(placement);
     for (std::size_t index = 0; index < authoredRows.size(); ++index)
     {
-        if (!InsertLootRow(target, placement, authoredRows[index], true, index))
+        if (!InsertLootRow(target, placement, authoredRows[index]))
         {
             return false;
         }
@@ -1846,7 +1921,7 @@ bool FoundableRegeneration::InsertPlacementRows(Target& target,
     const auto presetRows = _definition.GetPresetRows(placement);
     for (std::size_t index = 0; index < presetRows.size(); ++index)
     {
-        if (!InsertLootRow(target, placement, presetRows[index], false, index))
+        if (!InsertLootRow(target, placement, presetRows[index]))
         {
             return false;
         }
@@ -2083,99 +2158,181 @@ bool FoundableRegeneration::RemoveStoredItems(SDK::FCrItemsStorageContainer& sto
     return true;
 }
 
-/** Rolls one final stack, retaining only the two verified vanilla capacity overflows. */
+/** Rolls one final stack and contains unavailable optional rows without affecting other targets. */
 bool FoundableRegeneration::InsertLootRow(Target& target, const FoundablePlacement& placement,
-    const FoundableLootRow& row, bool authoredRow, std::size_t rowIndex)
+    const FoundableLootRow& row)
 {
+    if (row.ItemClassIndex >= _selectedItems.size()
+        || row.MinimumQuantity <= 0 || row.MaximumQuantity < row.MinimumQuantity
+        || !std::isfinite(row.ProbabilityOfSpawn)
+        || row.ProbabilityOfSpawn < 0.0f || row.ProbabilityOfSpawn > 100.0f)
+    {
+        ++target.OmittedRows;
+        ++_failures;
+        const auto* rowItemPath = row.ItemClassIndex < _definition.ItemClassPaths.size()
+            ? _definition.ItemClassPaths[row.ItemClassIndex] : L"<invalid>";
+        _self->logger->Warn(_self,
+            "Replay: foundable loot row omitted, guid = %08X-%08X-%08X-%08X, persistentId = %u, lootRowItem = %ls, reason = authored row fields are invalid",
+            placement.SpawnerGuid[0], placement.SpawnerGuid[1], placement.SpawnerGuid[2],
+            placement.SpawnerGuid[3], target.PersistentId, rowItemPath);
+        return true;
+    }
     if (row.ProbabilityOfSpawn < 100.0f
         && std::uniform_real_distribution<float>(0.0f, 100.0f)(_random) >= row.ProbabilityOfSpawn)
     {
         return true;
     }
     auto* item = _selectedItems[row.ItemClassIndex];
-    const int quantity = std::uniform_int_distribution<int>(row.MinimumQuantity, row.MaximumQuantity)(_random);
-    if (!item || REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) <= 0 || quantity <= 0)
+    if (!item || REPLAY_MAPPED_VALUE(ItemMaxStack, item,
+        decltype(SDK::UAuItemDataBase::MaxStack)) <= 0)
     {
-        return Fail("loot row item or effective native MaxStack is invalid");
+        ++target.OmittedRows;
+        ++_failures;
+        _self->logger->Warn(_self,
+            "Replay: foundable loot row omitted, guid = %08X-%08X-%08X-%08X, persistentId = %u, "
+            "lootRowItem = %ls, reason = item definition is unavailable",
+            placement.SpawnerGuid[0], placement.SpawnerGuid[1], placement.SpawnerGuid[2],
+            placement.SpawnerGuid[3], target.PersistentId,
+            _definition.ItemClassPaths[row.ItemClassIndex]);
+        return true;
+    }
+    const int quantity = std::uniform_int_distribution<int>(row.MinimumQuantity, row.MaximumQuantity)(_random);
+    if (quantity <= 0)
+    {
+        ++target.OmittedRows;
+        ++_failures;
+        _self->logger->Warn(_self,
+            "Replay: foundable loot row omitted, guid = %08X-%08X-%08X-%08X, persistentId = %u, "
+            "lootRowItem = %ls, reason = authored probability or quantity is invalid",
+            placement.SpawnerGuid[0], placement.SpawnerGuid[1], placement.SpawnerGuid[2],
+            placement.SpawnerGuid[3], target.PersistentId,
+            _definition.ItemClassPaths[row.ItemClassIndex]);
+        return true;
     }
     int remaining = quantity;
+    int insertedQuantity = 0;
     while (remaining > 0)
     {
         const int stackQuantity = remaining < REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack)) ? remaining : REPLAY_MAPPED_VALUE(ItemMaxStack, item, decltype(SDK::UAuItemDataBase::MaxStack));
         std::int32_t uninserted = 0;
         if (!InsertNativeStack(target, item, stackQuantity, uninserted))
         {
-            return Fail("the native item ID generator returned an empty identity");
+            ++target.OmittedRows;
+            ++_failures;
+            _self->logger->Warn(_self,
+                "Replay: foundable loot row partially omitted, guid = %08X-%08X-%08X-%08X, "
+                "persistentId = %u, lootRowItem = %ls, requested = %d, inserted = %d, omitted = %d, "
+                "reason = native item identity generation failed",
+                placement.SpawnerGuid[0], placement.SpawnerGuid[1], placement.SpawnerGuid[2],
+                placement.SpawnerGuid[3], target.PersistentId,
+                _definition.ItemClassPaths[row.ItemClassIndex], quantity,
+                insertedQuantity, remaining);
+            return true;
         }
         if (uninserted != 0)
         {
-            if (IsAllowedCapacityOverflow(target, placement, row, authoredRow,
-                rowIndex, stackQuantity, uninserted))
+            if (uninserted < 0 || uninserted > stackQuantity)
             {
-                ++_capacityLimitedRows;
-                return true;
+                _self->logger->Error(_self,
+                    "Replay: native inventory insertion returned an invalid remainder, guid = %08X-%08X-%08X-%08X, persistentId = %u, lootRowItem = %ls, requested = %d, uninserted = %d",
+                    placement.SpawnerGuid[0], placement.SpawnerGuid[1],
+                    placement.SpawnerGuid[2], placement.SpawnerGuid[3],
+                    target.PersistentId, _definition.ItemClassPaths[row.ItemClassIndex],
+                    stackQuantity, uninserted);
+                return Fail("native inventory insertion returned an invalid remainder");
             }
-            SDK::FAuSimpleItem rejectedStack{};
-            REPLAY_MAPPED_VALUE(SimpleItemDataBase, &rejectedStack,
-                decltype(SDK::FAuSimpleItem::ItemDataBase)) = item;
-            REPLAY_MAPPED_VALUE(SimpleItemCount, &rejectedStack,
-                decltype(SDK::FAuSimpleItem::Count)) = stackQuantity;
-            ReportInsertionFailure(target, placement, row, rejectedStack, uninserted);
-            return Fail("staged inventory could not accept an entire loot row stack");
+            const auto inserted = stackQuantity - uninserted;
+            if (!IsNativeCapacityExhausted(*target.Staged, item))
+            {
+                SDK::FAuSimpleItem rejectedStack{};
+                REPLAY_MAPPED_VALUE(SimpleItemDataBase, &rejectedStack,
+                    decltype(SDK::FAuSimpleItem::ItemDataBase)) = item;
+                REPLAY_MAPPED_VALUE(SimpleItemCount, &rejectedStack,
+                    decltype(SDK::FAuSimpleItem::Count)) = stackQuantity;
+                ReportInsertionFailure(target, placement, row, rejectedStack, uninserted);
+                return Fail("native inventory insertion failed for a reason other than full compatible slots");
+            }
+            target.GeneratedQuantities[row.ItemClassIndex] += inserted;
+            insertedQuantity += inserted;
+            const auto omitted = remaining - inserted;
+            target.OmittedCapacityItems += omitted;
+            ++target.CapacityLimitedRows;
+            ++_capacityLimitedRows;
+            _self->logger->Warn(_self,
+                "Replay: foundable loot row limited by native capacity, guid = %08X-%08X-%08X-%08X, "
+                "persistentId = %u, container = %s, lootRowItem = %ls, requested = %d, "
+                "inserted = %d, omitted = %d",
+                placement.SpawnerGuid[0], placement.SpawnerGuid[1], placement.SpawnerGuid[2],
+                placement.SpawnerGuid[3], target.PersistentId,
+                target.UsesInputContainer ? "input" : "main",
+                _definition.ItemClassPaths[row.ItemClassIndex], quantity,
+                insertedQuantity, omitted);
+            return true;
         }
         target.GeneratedQuantities[row.ItemClassIndex] += stackQuantity;
+        insertedQuantity += stackQuantity;
         remaining -= stackQuantity;
     }
     return true;
 }
 
-/** Allows only the two authored second-row overflows already verified on native one-slot lootboxes. */
-bool FoundableRegeneration::IsAllowedCapacityOverflow(const Target& target,
-    const FoundablePlacement& placement, const FoundableLootRow& row,
-    bool authoredRow, std::size_t rowIndex, int stackQuantity,
-    int32_t uninserted) const
+/** Confirms every enabled slot that accepts this item is already full. */
+bool FoundableRegeneration::IsNativeCapacityExhausted(
+    const SDK::FCrItemsStorageContainer& storage, SDK::UAuItemDataBase* item) const
 {
-    const auto authoredRows = _definition.GetLootRows(placement);
-    static constexpr std::array<std::uint32_t, 4> clearCapsuleBox{
-        0x21ACED5Du, 0x4D6F9C48u, 0xAFE84CBFu, 0x401DD951u};
-    static constexpr std::array<std::uint32_t, 4> antidoteBox{
-        0xB6BE630Au, 0x4F9B1D92u, 0xD16083B4u, 0x7C966A69u};
-    const bool clearOverflow = placement.SpawnerGuid == clearCapsuleBox
-        && authoredRows.size() == 2 && authoredRows[0].ItemClassIndex == 14
-        && authoredRows[1].ItemClassIndex == 21
-        && row.MinimumQuantity == 1 && row.MaximumQuantity == 1;
-    const bool antidoteOverflow = placement.SpawnerGuid == antidoteBox
-        && authoredRows.size() == 2 && authoredRows[0].ItemClassIndex == 4
-        && authoredRows[1].ItemClassIndex == 21
-        && row.MinimumQuantity == 2 && row.MaximumQuantity == 2;
-    const auto& slots = REPLAY_MAPPED_VALUE(StorageItems, target.Staged,
-        decltype(SDK::FCrItemsStorageContainer::Items));
-    const auto* preserved = slots.Num() == 1
-        ? &REPLAY_MAPPED_VALUE(StorageItem, &slots[0],
-            decltype(SDK::FCrStorageItem::Item)) : nullptr;
-    if (!authoredRows.size() || preserved == nullptr)
+    if (!item || REPLAY_MAPPED_VALUE(ItemMaxStack, item,
+        decltype(SDK::UAuItemDataBase::MaxStack)) <= 0)
     {
         return false;
     }
-    const auto& preservedItem = REPLAY_MAPPED_VALUE(StorageItem, preserved,
-        decltype(SDK::FCrStorageItem::Item));
-    return authoredRow && rowIndex == 1
-        && Native::IsKnownCapacityLimitedPlacement(placement)
-        && !target.UsesInputContainer && target.OriginalSlotCount == 1
-        && Native::HasPreservedCapacityLayout(*target.Staged)
-        && authoredRows.size() == 2
-        && authoredRows[0].ProbabilityOfSpawn == 100.0f
-        && authoredRows[0].MinimumQuantity == 1 && authoredRows[0].MaximumQuantity == 1
-        && row.ProbabilityOfSpawn == 100.0f && row.ItemClassIndex == 21
-        && authoredRows[0].ItemClassIndex != row.ItemClassIndex
-        && (clearOverflow || antidoteOverflow) && uninserted == stackQuantity
-        && REPLAY_MAPPED_VALUE(SimpleItemDataBase, &preservedItem,
-            decltype(SDK::FAuSimpleItem::ItemDataBase))
-            == _selectedItems[authoredRows[0].ItemClassIndex]
-        && REPLAY_MAPPED_VALUE(SimpleItemCount, &preservedItem,
-            decltype(SDK::FAuSimpleItem::Count)) == authoredRows[0].MinimumQuantity
-        && Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId, &preservedItem,
-            decltype(SDK::FAuSimpleItem::ItemId)));
+    const auto& slots = REPLAY_MAPPED_VALUE(StorageItems, &storage,
+        decltype(SDK::FCrItemsStorageContainer::Items));
+    bool hasCompatibleSlot = false;
+    for (const auto& slot : slots)
+    {
+        if (REPLAY_MAPPED_VALUE(StorageDisabled, &slot,
+            decltype(SDK::FCrStorageItem::bIsDisabled)))
+        {
+            continue;
+        }
+        const auto& filter = REPLAY_MAPPED_VALUE(StorageItemTypeFilter, &slot,
+            decltype(SDK::FCrStorageItem::ItemTypeFilter));
+        bool filterAcceptsItem = filter.Num() == 0;
+        for (const auto* allowedItem : filter)
+        {
+            filterAcceptsItem |= allowedItem == item;
+        }
+        if (!filterAcceptsItem)
+        {
+            continue;
+        }
+        hasCompatibleSlot = true;
+        const auto& stored = REPLAY_MAPPED_VALUE(StorageItem, &slot,
+            decltype(SDK::FCrStorageItem::Item));
+        const auto count = REPLAY_MAPPED_VALUE(SimpleItemCount, &stored,
+            decltype(SDK::FAuSimpleItem::Count));
+        auto* storedItem = REPLAY_MAPPED_VALUE(SimpleItemDataBase, &stored,
+            decltype(SDK::FAuSimpleItem::ItemDataBase));
+        const bool hasIdentity = Native::HasItemId(REPLAY_MAPPED_VALUE(SimpleItemId,
+            &stored, decltype(SDK::FAuSimpleItem::ItemId)));
+        if (count == 0 && !storedItem && !hasIdentity)
+        {
+            return false;
+        }
+        if (count <= 0 || !storedItem || !hasIdentity
+            || count > REPLAY_MAPPED_VALUE(ItemMaxStack, storedItem,
+                decltype(SDK::UAuItemDataBase::MaxStack)))
+        {
+            return false;
+        }
+        if (storedItem == item
+            && count < REPLAY_MAPPED_VALUE(ItemMaxStack, item,
+                decltype(SDK::UAuItemDataBase::MaxStack)))
+        {
+            return false;
+        }
+    }
+    return hasCompatibleSlot;
 }
 
 /** Reports the exact rejected row and the native occupancy and filter state after insertion. */
@@ -2242,13 +2399,20 @@ bool FoundableRegeneration::Commit(SDK::UWorld* world)
     _commitAttempted = true;
     for (auto& target : _targets)
     {
+        if (target.Skipped)
+        {
+            continue;
+        }
+        _lastFailureReason = nullptr;
         if (!CommitTarget(world, target))
         {
-            return false;
+            SkipTarget(target, _lastFailureReason);
+            continue;
         }
+        target.Committed = true;
         ++_committed;
     }
-    return _committed == _targets.size();
+    return _committed + _skippedTargets == _targets.size();
 }
 
 /** Resolves the exact persistent target afresh and reports unavailable identity as a hard failure. */
@@ -2327,6 +2491,7 @@ bool FoundableRegeneration::CommitTarget(SDK::UWorld* world, Target& target)
         "immediately before publication", ownerValid, actorValid);
 #endif
     const auto owner = storage->Owner;
+    target.MutationAttempted = true;
     Native::CopyPublishedContents(*storage, *target.Staged, _storageType);
     if (!ReacquireTarget(world, target, &entityManager, &actorType,
         &storage, &handle, false))
@@ -2363,6 +2528,15 @@ bool FoundableRegeneration::VerifyTarget(SDK::UWorld* world,
     {
         return false;
     }
+    if (!Native::HasSameInventoryLayout(*target.Staged, *storage))
+    {
+#ifdef _DEBUG
+        DebugLogReferenceInventory(target, *storage, handle, stage,
+            ownerValid, actorValid);
+#endif
+        return ReportIntegrityFailure(target, stage,
+            "authoritative inventory layout differs from the accepted staged layout");
+    }
     if (!Native::HasSameInventoryContents(*target.Staged, *storage))
     {
 #ifdef _DEBUG
@@ -2382,16 +2556,20 @@ bool FoundableRegeneration::VerifyTarget(SDK::UWorld* world,
 /** Verifies the whole batch after later native reset operations and the Inactive transition. */
 bool FoundableRegeneration::VerifyCommitted(SDK::UWorld* world, const char* stage)
 {
-    if (!_prepared || !_commitAttempted || _committed != _targets.size())
+    if (!_prepared || !_commitAttempted || _committed + _skippedTargets != _targets.size())
     {
         return ReportIntegrityFailure(_targets.empty() ? Target{} : _targets.front(),
             stage, "complete foundable batch was not committed and verified");
     }
-    for (const auto& target : _targets)
+    for (auto& target : _targets)
     {
+        if (target.Skipped)
+        {
+            continue;
+        }
         if (!VerifyTarget(world, target, stage))
         {
-            return false;
+            SkipTarget(target, _lastFailureReason);
         }
     }
     return true;
@@ -2402,8 +2580,9 @@ bool FoundableRegeneration::ReportIntegrityFailure(const Target& target,
     const char* stage, const char* reason)
 {
     ++_failures;
+    _lastFailureReason = reason;
     _self->logger->Error(_self,
-        "Replay: foundable inventory integrity failed, stage = %s, guid = %08X-%08X-%08X-%08X, persistentId = %u, reason = %s",
+        "Replay: foundable target operation failed, stage = %s, guid = %08X-%08X-%08X-%08X, persistentId = %u, reason = %s",
         stage, target.SpawnerGuid[0], target.SpawnerGuid[1], target.SpawnerGuid[2],
         target.SpawnerGuid[3], target.PersistentId, reason);
     return false;

@@ -97,7 +97,13 @@ private:
         std::uint32_t PersistentId = 0;
         std::array<std::uint32_t, 4> SpawnerGuid{};
         std::int32_t OriginalSlotCount = 0;
+        std::int32_t CapacityLimitedRows = 0;
+        std::int32_t OmittedCapacityItems = 0;
+        std::int32_t OmittedRows = 0;
         bool UsesInputContainer = false;
+        bool Skipped = false;
+        bool MutationAttempted = false;
+        bool Committed = false;
     };
 
     /** Loads the catalog-authored item CDOs and registers them with the authoritative item database. */
@@ -154,11 +160,12 @@ private:
     /** Counts staged stacks and emits the reference target's staging observation. */
     void CompleteTargetStaging(const Target& target);
 
-    /** Recognizes only the two previously verified native one-slot overflow exceptions. */
-    bool IsAllowedCapacityOverflow(const Target& target,
-        const FoundablePlacement& placement, const FoundableLootRow& row,
-        bool authoredRow,
-        std::size_t rowIndex, int stackQuantity, int32_t uninserted) const;
+    /** Confirms native insertion stopped only because every compatible slot is full. */
+    bool IsNativeCapacityExhausted(const SDK::FCrItemsStorageContainer& storage,
+        SDK::UAuItemDataBase* item) const;
+
+    /** Retains the exact target identity while reporting a safely contained skip. */
+    void SkipTarget(Target& target, const char* reason, std::uint32_t persistentId = 0);
 
     /** Confirms staged quantities match the successful generation operations for this target. */
     bool VerifyStagedInventory(const Target& target,
@@ -200,7 +207,7 @@ private:
 
     /** Rolls one catalog row once; only the two verified one-slot authored overflows are best-effort. */
     bool InsertLootRow(Target& target, const FoundablePlacement& placement,
-        const FoundableLootRow& row, bool authoredRow, std::size_t rowIndex);
+        const FoundableLootRow& row);
 
     /** Logs the rejected stack and the staged slots that native insertion could inspect. */
     void ReportInsertionFailure(const Target& target, const FoundablePlacement& placement,
@@ -289,8 +296,11 @@ private:
     std::size_t _presetPlacementsApplied = 0;
     std::size_t _generatedStacks = 0;
     std::size_t _capacityLimitedRows = 0;
+    std::size_t _omittedCapacityItems = 0;
+    std::size_t _skippedTargets = 0;
     std::size_t _committed = 0;
     std::size_t _failures = 0;
+    const char* _lastFailureReason = nullptr;
     bool _prepared = false;
     bool _commitAttempted = false;
     bool _residentDeferral = false;

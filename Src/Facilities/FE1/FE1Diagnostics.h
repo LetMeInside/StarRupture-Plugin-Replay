@@ -20,7 +20,10 @@ namespace SDK
 {
     class AActor;
     class ACrSimpleFoundableMassSpawner;
+    class UMassEnemyAiHandlerSubsystem;
+    struct FMassEntityHandle;
     class UWorld;
+    struct FGuid;
 }
 
 namespace Replay
@@ -37,6 +40,21 @@ public:
 
     /** Retires cached class identities at world and plugin lifecycle boundaries. */
     static void ClearClassClassificationCache();
+
+#ifdef _DEBUG
+    /** Enables passive snapshots for catalog spawners observed by the existing actor callback. */
+    static void InitializeOrdinarySpawnerObservation(IPluginSelf* self);
+
+    /** Drops weak actor identities when the Debug diagnostic lifecycle ends. */
+    static void ShutdownOrdinarySpawnerObservation(IPluginSelf* self);
+
+    /** Samples retained catalog spawners without enumerating global UObject or Mass storage. */
+    static void ObserveOrdinarySpawners(SDK::UWorld* world, float deltaSeconds);
+
+    /** Records native custom game settings after experience and save restoration. */
+    static void ObserveEffectiveEnemySettings(SDK::UWorld* world, const char* boundary);
+
+#endif
 
 private:
     /** Reports the exterior panel's properties without changing its interaction behavior. */
@@ -86,6 +104,11 @@ private:
     /** @return True when the storage width is supported. */
     bool ReadEnumProperty(void* object, PluginPropertyHandle property, int64_t* value) const;
 
+#ifdef _DEBUG
+    /** Copies a supported scalar property into the transition snapshot. */
+    std::string ReadPropertyText(void* object, const char* propertyName) const;
+#endif
+
     /** Writes one formatted observation line to ModLoader.log. */
     /** @param line Message text without the `Replay:` prefix. */
     static void WriteLine(const char* line);
@@ -93,6 +116,33 @@ private:
     /** Formats one observation line and writes it through the plugin logger. */
     /** @param format printf-style message format. */
     static void Logf(const char* format, ...);
+
+#ifdef _DEBUG
+    /** Reads and logs one exact ordinary catalog spawner state snapshot. */
+    static void ObserveOrdinarySpawner(SDK::AActor* actor, const char* boundary, bool force);
+
+    /** Joins one authored GUID to its current native Mass owners and queued requests. */
+    static std::string ReadMassSpawnerState(SDK::UWorld* world, const SDK::FGuid& guid);
+
+    /** Formats a registered handler entry after native handle validation. */
+    static std::string FormatSpawnerRegistrationState(SDK::UMassEnemyAiHandlerSubsystem* handler,
+        void* manager, const SDK::FGuid& guid, const SDK::FMassEntityHandle& handle);
+
+    /** Reports both native finished collections without changing either owner. */
+    static std::string ReadSpawnerPersistentState(SDK::UWorld* world, const SDK::FGuid& guid);
+    /** Copies queued request counts once without retaining native map storage. */
+    static void RefreshPendingSpawnerRequests(SDK::UWorld* world);
+
+    /** Logs each distinct spawner trigger discovery failure once per Debug observation lifecycle. */
+    static void ReportSpawnerTriggerDiscoveryFailureIfChanged();
+
+    /** Formats the copied native request count for one exact authored GUID. */
+    static std::string ReadSpawnerRequestState(const SDK::FGuid& guid);
+
+    /** Compares native GUID words without relying on SDK equality operators. */
+    static bool SameGuid(const SDK::FGuid& first, const SDK::FGuid& second);
+
+#endif
 
     IPluginSelf* _self;
 };
